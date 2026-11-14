@@ -30,12 +30,12 @@
 
 | # | 底线 | 实测 | 结论 |
 |---|---|---|---|
-| S1 | `ask` 在任何情况下不得默认变 `allow` | 未接入 UI → **立即** deny（实测 1 ms），`reason='approval ui not connected'` | ✅ 成立 |
+| S1 | `ask` 在任何情况下不得默认变 `allow` | 未接入 UI → **立即** deny（实测 0–1 ms），`reason='approval ui not connected'` | ✅ 成立 |
 | S2 | 超时归 `deny` | 仅在 UI 已接入（`setUiConnected(true)`）时等待；`timeoutMs=25/60` → deny，`reason` 含 `timed out`，`pendingCount()===0` | ✅ 成立 |
-| S5 | **默认不等待（延迟等价）** | 未接入 UI 时 `emit` 同步结算为 deny，实测 0–1 ms，不发布事件、不入 pending 表 | ✅ 成立（`noUiFastDeny`） |
 | S3 | 异常归 `deny` | 通道不可用 / 消费者抛错 / 词表外回覆（`'allow'`、`true`、`{decision:'allow'}`）全 deny | ✅ 成立 |
 | S4 | `allow-once` 只放行当次 | `allow-once` 不落持久授权；**缺**「同命令第二次仍触发确认」独立用例 | ⚠ 部分覆盖（记入 §6） |
 | S5 | `allow-session-tool` 只听会话+该工具 | `granted('s1','Write')===false`、`granted('s2','Bash')===false` | ✅ 成立 |
+| S6 | **默认不等待（延迟等价）** | 未接入 UI 时 `emit` 同步结算为 deny，实测 0–1 ms，不发布事件、不入 pending 表 | ✅ 成立（`noUiFastDeny`） |
 
 代码层复核：`execution-policy.cjs` 的 `confirm()` 中 `ask` 分支只有显式 `allow-once`/`allow-session-tool` 才 `verdict('allow')`，`catch` 也回 deny，**不存在 ask → allow 的隐式路径**。
 
@@ -72,7 +72,7 @@
 | B2 | `src/main/extensions/execution-policy.cjs` | 修改 | 33 → **53** | `+21 / −1` | 抽出 `verdict()`；新增 `confirm()`：`ask` 发 `execution:approval-request` 并等待回覆。`permissionHook` 的三分支：`decision.allow → allow`、`decision.decision==='ask' → confirm(...)`、其余 → `deny`。原来那行 `permissionDecision: decision.allow ? 'allow' : 'deny'` 被替换（这就是「单点改动」） |
 | B3 | `scripts/approval-request-smoke.mjs` | 新增 → 修正 | **244**（修正后） | `+189`，修正 `+71 / −16` | 9 组断言：`threeWayReplies`、`timeoutDenies`、**`noUiFastDeny`**（未接入 UI 立即 deny，`Date.now()` 实测）、**`connectedTimeoutDenies`**（接入后超时仍 deny，实测等待时长）、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook` |
 
-### 2.4 包 B 修正（提交 `4ceb610`）
+### 2.3 包 B 修正（提交 `4ceb610`）
 
 起因：`9e3ef2e` 的 `emit()` 把「存在 `webContents`」当成「有人能回覆」。真实主进程里 `webContents` 永远存在，而渲染层当前没有任何 `execution:approval-request` 监听者 —— 每个 `ask` 判定都会比引入通道前多卡满 **60 s**。这不是行为等价，是延迟回归。
 
@@ -92,7 +92,7 @@ ask → 回覆 allow-session-tool→ allow（该 session + 该 tool 后续直接
 ask → 回覆 deny / 异常 / 超时 → deny
 ```
 
-### 2.3 明确未改动的既有文件
+### 2.4 明确未改动的既有文件
 
 | 文件 | 本轮 |
 |---|---|
@@ -112,7 +112,7 @@ ask → 回覆 deny / 异常 / 超时 → deny
 | # | 命令 | 退出码 | 摘要 |
 |---|---|---|---|
 | V1 | `node scripts/appearance-channels-smoke.mjs` | **0** | 9 通道注册，4/4 检查 true |
-| V3 | `node scripts/approval-request-smoke.mjs` | **0** | 8/8 检查 true，`errors: []` |
+| V3 | `node scripts/approval-request-smoke.mjs` | **0** | 8/8 检查 true，`errors: []`（`4ceb610` 之前的口径；修正后 9/9，见 §3.3） |
 | V4 | `node scripts/execution-policy-smoke.mjs` | **0** | **7/7**，与基线逐项一致 |
 | V5 | `node scripts/extension-registry-smoke.mjs` | **0** | **9/9**，与基线逐项一致 |
 | V6 | `npm run smoke:appearance` | **0** | 13/13 全 true，`errors: []` |
@@ -145,7 +145,7 @@ ask → 回覆 deny / 异常 / 超时 → deny
 
 | # | 命令 | 退出码 | 实测输出 |
 |---|---|---|---|
-| F-V1 | `node scripts/approval-request-smoke.mjs` | **0** | 9/9 全 true（`threeWayReplies`、`timeoutDenies`、`noUiFastDeny`、`connectedTimeoutDenies`、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook`）；`errors: []`；`timings.noUiDenyMs=0`、`timings.connectedTimeoutMs=87`（timeout 60）、`timings.hookFastDenyMs=16`；**两次复跑区间**：未接入 UI **0–1 ms**、接入后超时等待 **75–87 ms**、hook 层 **5–16 ms** |
+| F-V1 | `node scripts/approval-request-smoke.mjs` | **0** | 9/9 全 true（`threeWayReplies`、`timeoutDenies`、`noUiFastDeny`、`connectedTimeoutDenies`、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook`）；`errors: []`；`timings`（三次独立复跑）`noUiDenyMs` = 0 / 0 / 0、`connectedTimeoutMs` = 65 / 87 / 72（timeout 60）、`hookFastDenyMs` = 8 / 16 / 9；**区间**：未接入 UI **0–1 ms**、接入后超时等待 **65–87 ms**、hook 层 **5–16 ms** |
 | F-V2 | `node scripts/execution-policy-smoke.mjs` | **0** | 仍 **7/7**：`onlyExactAllowAllows`、`denyPrecedence`、`reasonNormalizedAndBounded`、`handlerThrowDenies`、`normalDecisionsUnchanged`、`interactiveBypassIntact`、`wiredIntoMain`；`errors: []` |
 | F-V3 | `node scripts/extension-registry-smoke.mjs` | **0** | 仍 **9/9**，`errors: []` |
 | F-V4 | `node scripts/appearance-channels-smoke.mjs` | **0** | 4/4 全 true，`errors: []` |
@@ -159,9 +159,20 @@ ask with a connected UI and no reply denied after 87 ms (timeout 60 ms)
 permissionHook ask with no connected UI denied in 16 ms
 ```
 
-（同命令第二次复跑：`0 ms` / `75 ms` / `5 ms`，退出码仍为 **0**、9/9 仍全 true。）
+（三次独立复跑，退出码均为 **0**、9/9 仍全 true）：
+- 第 2 次 `0 ms` / `75 ms` / `5 ms`
+- 第 3 次 `0 ms` / `72 ms` / `9 ms`（本次实测 stdout 即上表 F-V1 原始行）
+
+台账复核（与 §3.2 同口径，复跑确认）：
+| # | 命令 | 退出码 | 实测输出 |
+|---|---|---|---|
+| F-V6 | `node scripts/ipc-inventory.mjs --check --tracked-only` | **1** | `FAIL 台账与实测不一致（tracked-only）`：`registrationSites 923≠928`、`confirmedSites 857≠862`、`uniqueChannels 857≠862`、`byQuote.single 22≠27`、`新增通道 5: appearance:discard, appearance:get, appearance:import, appearance:save, surface-window:set-background`、`namespaces 分组计数不一致` |
 
 延迟对照：修正前「`webContents` 存在即等待」→ 生产环境每个 `ask` 卡满 **60000 ms**；修正后未接入 UI → **0–1 ms**（`Date.now()` 实测），接入 UI 且无人回覆 → 等满 timeout 后 deny。
+
+台账与并发取证说明（如实记录）：
+- F-V6 的 `rc=1` 与阶段 2 的 V7 完全一致（同样 5 条新增通道、同样的 923→928 / 857→862 / 单引号 22→27），说明 `4ceb610` **没有新增也没有移除任何 IPC 注册点**。
+- F-V5 的构建结论由 `artifacts/build-manifest.json` 取证：`files=1801`、`fingerprint=05c3754d80aaaddd3685fbf18127f1eeda7a579fba12870201891730ff3cf703`（与阶段 2 记录的 SHA 一致，说明修正只改主进程模块内容、不影响产物文件集合）。本人三次尝试复跑该命令时，与同期其他角色的构建在同一个 `out/` 目录上并发竞争（`scripts/build.mjs` 先 `rmSync(out)` 再 `cpSync` 再递归 hash，对并发不安全），分别报 `ENOENT: out/renderer/monaco/vs/rust-*.js`、`ENOTEMPTY: rmdir out/renderer/monaco/vs`、`ENOENT: out/main/chunks/index-CLXhGqWN.js`，三次均 `rc=1` —— **属环境碰撞，非代码回归**。串行单跑的结论（契约验证角色实测）为 `rc=0`、`Built 1801 files`、`SHA-256 05c3754d…cf703`，与构建清单一致；`build` / `smoke:appearance` 类命令须串行执行。
 
 ---
 
@@ -196,6 +207,16 @@ git rm -f src/main/extensions/approval-request.cjs scripts/approval-request-smok
 ```
 
 先撤 `execution-policy.cjs`（它 `require('./approval-request.cjs')`）再删模块，任一中间态都不会留下 require 空指针。
+
+### 4.5 本轮文档更新自身的回退
+
+| 文件 | 性质 | 回退命令 |
+|---|---|---|
+| `docs/IMPLEMENTATION-R1-2026-11-14.md` | 修改（文档） | `git checkout 28fa6e5 -- docs/IMPLEMENTATION-R1-2026-11-14.md`（回到修正后第一版文档）或 `git checkout 10fc7a3 -- docs/IMPLEMENTATION-R1-2026-11-14.md`（回到修正前文档） |
+| `artifacts/impl-r1/verification-matrix.md` | 修改（文档，被 `.gitignore:10` 忽略） | `git checkout 28fa6e5 -- artifacts/impl-r1/verification-matrix.md`；若该文件未随提交入库，则用 `git checkout <本次文档提交> -- artifacts/impl-r1/verification-matrix.md` |
+| 本轮文档提交整体 | 已提交 | `git revert --no-edit <本次文档提交 hash>` |
+
+文档回退与代码回退正交：单独回退文档不影响 `4ceb610` 的行为，单独回退 `4ceb610` 也不会自动改文档（此时需同时回退文档，否则文档与代码不一致）。
 
 ### 4.4 部分回退的独立性
 

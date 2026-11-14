@@ -5,6 +5,7 @@
 - 执行位置：集成 worktree `.shineai-worktrees/integrations/c248149f-5c6a-4bc4-8c5e-efb8f66e718b`（分支 `team/c248149f-.../integration`）
 - Node：v20.20.2
 - 数据来源：`reports/verify-r1-contract.md`（契约验证角色阶段1 + 阶段2 报告）+ `artifacts/*/report.json`（各 smoke 实际落盘输出）。
+- 阶段 3（`4ceb610` 之后）的数据由实施日志角色在同一个集成 worktree 复跑取得（三次独立执行，退出码同样 `rc=$?` 直取），并与 `artifacts/*/report.json`、`artifacts/build-manifest.json` 互相核对。
 - 退出码口径（统一）：`node scripts/xxx.mjs > log 2>&1; rc=$?`，`rc` 紧跟命令本体捕获。**不是** `cmd | tail; echo $?`（那取的是 `tail` 的退出码）。
 
 ## 1. 验证矩阵
@@ -26,7 +27,7 @@
 |---|---|---|---|---|---|
 | V1 | appearance 四通道双注册 | `node scripts/appearance-channels-smoke.mjs` | **0** | 注册通道 **9** 个：`appearance:{discard,get,import,save}` + `dev:appearance:{discard,get,import,save}` + `surface-window:set-background`；4/4 全 true：`dualNamesRegisteredOnceEach`、`newNamesShareImplementation`、`sameBehaviourThroughBothNames`、`setBackgroundReportsNoConsumer`；`errors: []` | 通过 |
 | V2 | `surface-window:set-background` 无消费方语义 | 同上（`setBackgroundReportsNoConsumer`） | **0** | 无消费方 → `{applied:false, reason:'no-consumer'}`；输入非法抛错 | 通过（非静默假成功） |
-| V3 | D5 确认态 | `node scripts/approval-request-smoke.mjs` | **0** | 8/8 全 true：`threeWayReplies`、`timeoutDenies`、`noConsumerDenies`、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook`；`errors: []`（**注**：`noConsumerDenies` 与 `timeoutDenies` 在 `4ceb610` 后分别演进为 `noUiFastDeny` / 接入 UI 后的超时用例，见 §1.4） | 通过（已被 F1 取代） |
+| V3 | D5 确认态 | `node scripts/approval-request-smoke.mjs` | **0** | 8/8 全 true：`threeWayReplies`、`timeoutDenies`、`noConsumerDenies`、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook`；`errors: []`（**注**：`noConsumerDenies` 与 `timeoutDenies` 在 `4ceb610` 后分别演进为 `noUiFastDeny` / 接入 UI 后的超时用例，见 §1.3） | 通过（已被 F1 取代） |
 | V4 | 执行策略回归 | `node scripts/execution-policy-smoke.mjs` | **0** | 7/7 与基线逐项一致，`errors: []` | 保持 7/7 |
 | V5 | 扩展登记回归 | `node scripts/extension-registry-smoke.mjs` | **0** | 9/9 与基线逐项一致，`errors: []` | 保持 9/9 |
 | V6 | 外观整域冒烟 | `npm run smoke:appearance` | **0** | 13/13 全 true，`errors: []`（本阶段一次通过，未复现 B3 抖动） | 通过 |
@@ -35,13 +36,13 @@
 
 **统计**：7 条命令中 6 条 `rc=0`，唯一 `rc=1` 是 V7 的台账差异，属预期。
 
-### 1.4 阶段 3 · 包 B 修正（`4ceb610`，延迟回归修复后复跑）
+### 1.3 阶段 3 · 包 B 修正（`4ceb610`，延迟回归修复后复跑）
 
 修正内容：`emit()` 不再把「存在 `webContents`」当成可回覆依据；仅 `setConsumer(fn)` 或 `setUiConnected(true)` 才等待，其余立即 deny（`approval ui not connected`）。
 
 | # | 验证项 | 命令 | 退出码 | 输出摘要 | 结论 |
 |---|---|---|---|---|---|
-| F1 | D5 确认态（含新断言） | `node scripts/approval-request-smoke.mjs` | **0** | **9/9** 全 true：`threeWayReplies`、`timeoutDenies`、**`noUiFastDeny`**、**`connectedTimeoutDenies`**、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook`；`errors: []`；`timings`：`noUiDenyMs=0`、`connectedTimeoutMs=87`（timeout 60）、`hookFastDenyMs=16`；两次复跑区间 0–1 ms / 75–87 ms / 5–16 ms | 通过（8→9） |
+| F1 | D5 确认态（含新断言） | `node scripts/approval-request-smoke.mjs` | **0** | **9/9** 全 true：`threeWayReplies`、`timeoutDenies`、**`noUiFastDeny`**、**`connectedTimeoutDenies`**、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook`；`errors: []`；`timings`（三次独立复跑）`noUiDenyMs` = 0 / 0 / 0、`connectedTimeoutMs` = 65 / 87 / 72（timeout 60）、`hookFastDenyMs` = 8 / 16 / 9；区间：未接入 UI **0–1 ms**、接入后超时等待 **65–87 ms**、hook 层 **5–16 ms** | 通过（8→9，断言数 8→9） |
 | F2 | 执行策略回归 | `node scripts/execution-policy-smoke.mjs` | **0** | 仍 7/7，与基线逐项一致，`errors: []` | 保持 7/7 |
 | F3 | 扩展登记回归 | `node scripts/extension-registry-smoke.mjs` | **0** | 仍 9/9，`errors: []` | 保持 9/9 |
 | F4 | appearance 通道路径 | `node scripts/appearance-channels-smoke.mjs` | **0** | 4/4 全 true，注册通道 9 个，`errors: []` | 通过（D9 未受影响） |
@@ -59,7 +60,9 @@ permissionHook ask with no connected UI denied in 16 ms
 
 延迟对照：修正前（`9e3ef2e`）生产中每个 `ask` 卡满 **60000 ms**；修正后未接入 UI **0–1 ms**，接入 UI 且无人回覆才等满 timeout 后 deny。
 
-### 1.3 过程说明（如实记录，不粉饰）
+并发取证说明：`scripts/build.mjs` 对并发不安全（先 `fs.rmSync(out)` → `cpSync(src→out)` → 递归 hash）。阶段 3 期间多个角色在同一个集成 worktree 上同时跑 `npm run build`，会互相删除 `out/`，表现为随机 ENOENT（如 `out/renderer/monaco/vs/rust-*.js`、`out/main/chunks/index-CLXhGqWN.js`）与 `ENOTEMPTY: rmdir out/renderer/monaco/vs` —— 属环境碰撞，非构建回归。**F5 取串行单跑结果**：`rc=0`、`Built 1801 files`、`SHA-256 05c3754d80aaaddd3685fbf18127f1eeda7a579fba12870201891730ff3cf703`，与 `artifacts/build-manifest.json`（`files=1801`、同 fingerprint）一致。`build` 与 `smoke:appearance` 此后按串行执行。
+
+### 1.4 过程说明（如实记录，不粉饰）
 
 - V8 首次在前台执行被工具 120s 超时截断（`SIGKILL`，非构建失败，日志停在 `> node scripts/build.mjs` 后、无 `Built` 行）；改后台重跑后 `rc=0` 并完整输出 `Built 1801 files`。矩阵取成功那次。
 - B3 的 `rc=1` 已取证排除本轮回归：三个 chunk 文件在磁盘上确实存在（32,996 / 27,960 / 39,395 字节，构建时间 20:43 早于用例启动 20:52），`index.html` 引用的 `index-0LVJEr5c.js` 也存在；同命令重跑 0 错误。
@@ -91,10 +94,10 @@ permissionHook ask with no connected UI denied in 16 ms
 |---|---|---|---|---|
 | S1 | `ask` 不得默认变 `allow` | 未接入 UI → **立即** deny | `noUiFastDeny` true：`Date.now()` 实测 **0 ms**（断言 `<100ms`）；hook 层 `permissionDecisionReason === 'approval ui not connected'`，实测 16 ms | ✅ 成立（`4ceb610` 后） |
 | S2 | 超时归 `deny` | **已接入 UI** 且无人回覆 → 超时 deny 且不残留 | `timeoutDenies`（`timeoutMs=25`）+ `connectedTimeoutDenies`（`timeoutMs=60`，实测等待 **87 ms**）：deny、`reason` 含 `timed out`、`pendingCount()===0` | ✅ 成立 |
-| S6 | **默认不等待（延迟等价）** | 未接入 UI 时不得出现任何等待 | `noUiFastDeny`：`timeoutMs=5000` 下 `emit` 仍 **0–1 ms** 返回；`sent.length===0`（不发布事件）、`pendingCount()===0`（不入登记表） | ✅ 成立 |
 | S3 | 异常归 `deny` | 通道不可用/消费者抛错/词表外回覆 | `exceptionsDeny` true：`approval channel unavailable` / `approval consumer failed: …` / 词表外回覆（`'allow'`、`true`、`{decision:'allow'}`）全部 deny | ✅ 成立 |
 | S4 | `allow-once` 只放行当次 | 不写持久授权 | 由 `threeWayReplies` 覆盖：`allow-once` 不落任何持久授权；**未单独立项**「同命令第二次仍触发确认」用例 | ⚠ 部分覆盖（未确认独立用例） |
 | S5 | `allow-session-tool` 作用域 = 本会话 + 该工具 | 跨会话/跨工具不复用 | `granted('s1','Write')===false`、`granted('s2','Bash')===false` | ✅ 成立 |
+| S6 | **默认不等待（延迟等价）** | 未接入 UI 时不得出现任何等待 | `noUiFastDeny`：`timeoutMs=5000` 下 `emit` 仍 **0–1 ms** 返回；`sent.length===0`（不发布事件）、`pendingCount()===0`（不入登记表） | ✅ 成立 |
 
 独立复核结论（契约验证角色，非仅依赖他人用例）：`execution-policy.cjs` 的 `confirm()` 中 `ask` 只有收到显式 `allow-once` / `allow-session-tool` 才 `verdict('allow')`，其余（deny/超时/无消费方/异常/返回值异常）一律 `verdict('deny')`，`catch` 分支也回 deny，**不存在 ask → allow 的隐式路径**。
 
