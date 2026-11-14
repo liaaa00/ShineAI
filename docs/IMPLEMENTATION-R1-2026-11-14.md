@@ -1,7 +1,7 @@
 # R1 实施日志 · D9 通道正式化 + D5 确认态（主进程外部前置）
 
 - 基线：`main@12aa008`
-- 集成链：`12aa008` → **`9e3ef2e`**（包 B · D5 approval-request）→ **`e332fcd`**（包 A · D9 双注册 + `surface-window:set-background`）
+- 集成链：`12aa008` → **`9e3ef2e`**（包 B · D5 approval-request）→ **`e332fcd`**（包 A · D9 双注册 + `surface-window:set-background`）→ `10fc7a3`（文档）→ **`4ceb610`**（包 B 修正：未接入 UI 时 ask 立即 deny）→ 修正文档提交
 - 依据设计文档：`docs/PRODUCT-DESIGN-BY-MODULE-2026-11-14.md`
   - §5「四条前置关系说明」**第 1 条**（D9 必须最先：主题变量/间距刻度/焦点环/滚动条不定，其余九域各自发明一套）
   - §5「四条前置关系说明」**第 2 条**（D5 的唯一外部前置：`execution:approval-request` 事件通道 + `execution-policy.cjs` 单点改动）
@@ -23,15 +23,16 @@
 |---|---|---|---|
 | D9 通道正式化 | §2.9 ⑤ 需新增① / D-09 选项 A | `appearance:{get,save,import,discard}` 与 `dev:appearance:*` **指向同一 handler 实例**（不复制逻辑）；旧名全部保留在原位 | 撤 `dev:` 前缀；pet 2 个等其他 `dev:` 通道 |
 | D9 逐窗口背景开关 | §2.9 ⑤ 需新增② | 新增 `surface-window:set-background`，无消费方返回 `{applied:false, reason:'no-consumer'}` | 真实应用背景（消费方在渲染层） |
-| D5 确认态通道 | §2.5 ⑤ 需新增① / D-06 选项 A | `execution:approval-request` 出站事件 + pending 登记表 + 三态回覆 + 超时/取消，超时与无消费方均归 deny | 确认框 UI；`respond/cancel` 的 `ipcMain` 接线 |
-| D5 门禁单点改动 | §2.5 ① 结论 / D-06 | `permissionHook` 判定为 `ask` 时发事件并等待，无消费方/超时/异常一律 deny | 改 `tool-gate-policy.cjs` 判定语义（明确不做） |
+| D5 确认态通道 | §2.5 ⑤ 需新增① / D-06 选项 A | `execution:approval-request` 出站事件 + pending 登记表 + 三态回覆 + 超时/取消，超时与异常均归 deny；**未接入 UI 时立即 deny，不等待** | 确认框 UI；`respond/cancel` 的 `ipcMain` 接线 |
+| D5 门禁单点改动 | §2.5 ① 结论 / D-06 | `permissionHook` 判定为 `ask` 时，**UI 已接入才发事件并等待**；未接入/超时/异常一律 deny（与引入通道前等价） | 改 `tool-gate-policy.cjs` 判定语义（明确不做） |
 
 ### 1.3 安全底线复核结论
 
 | # | 底线 | 实测 | 结论 |
 |---|---|---|---|
-| S1 | `ask` 在任何情况下不得默认变 `allow` | 无消费方 → deny，`reason='no approval consumer'` | ✅ 成立 |
-| S2 | 超时归 `deny` | `timeoutMs=20` → deny，`reason` 含 `timed out`，`pendingCount()===0` | ✅ 成立 |
+| S1 | `ask` 在任何情况下不得默认变 `allow` | 未接入 UI → **立即** deny（实测 1 ms），`reason='approval ui not connected'` | ✅ 成立 |
+| S2 | 超时归 `deny` | 仅在 UI 已接入（`setUiConnected(true)`）时等待；`timeoutMs=25/60` → deny，`reason` 含 `timed out`，`pendingCount()===0` | ✅ 成立 |
+| S5 | **默认不等待（延迟等价）** | 未接入 UI 时 `emit` 同步结算为 deny，实测 0–1 ms，不发布事件、不入 pending 表 | ✅ 成立（`noUiFastDeny`） |
 | S3 | 异常归 `deny` | 通道不可用 / 消费者抛错 / 词表外回覆（`'allow'`、`true`、`{decision:'allow'}`）全 deny | ✅ 成立 |
 | S4 | `allow-once` 只放行当次 | `allow-once` 不落持久授权；**缺**「同命令第二次仍触发确认」独立用例 | ⚠ 部分覆盖（记入 §6） |
 | S5 | `allow-session-tool` 只听会话+该工具 | `granted('s1','Write')===false`、`granted('s2','Bash')===false` | ✅ 成立 |
@@ -67,9 +68,29 @@
 
 | # | 文件 | 性质 | 行数 | 改动 | 作用 |
 |---|---|---|---|---|---|
-| B1 | `src/main/extensions/approval-request.cjs` | 新增 | **188** | `+188` | `emit` + pending 登记表（结算时 `clearTimeout` + 删除，二次 `respond`/未知 id 返回 `false`）+ 三态回覆（`allow-once`/`allow-session-tool`/`deny`）+ `cancel` + 超时（默认 60000 ms，`configure({timeoutMs})` 或 `SHINEAI_APPROVAL_TIMEOUT_MS` 覆盖）+ `setConsumer(fn)`。**超时、无消费方、通道抛错、消费者抛错、词表外回覆全部归 deny** |
+| B1 | `src/main/extensions/approval-request.cjs` | 新增 → 修正 | **218**（修正后） | `+188`，修正 `+34 / −4` | `emit` + pending 登记表（结算时 `clearTimeout` + 删除，二次 `respond`/未知 id 返回 `false`）+ 三态回覆（`allow-once`/`allow-session-tool`/`deny`）+ `cancel` + 超时（默认 60000 ms，`configure({timeoutMs})` 或 `SHINEAI_APPROVAL_TIMEOUT_MS` 覆盖）+ `setConsumer(fn)` + **`setUiConnected(bool)`：等待是显式声明的，`webContents` 存在与否不构成等待依据**。**未接入 UI、超时、通道抛错、消费者抛错、词表外回覆全部归 deny** |
 | B2 | `src/main/extensions/execution-policy.cjs` | 修改 | 33 → **53** | `+21 / −1` | 抽出 `verdict()`；新增 `confirm()`：`ask` 发 `execution:approval-request` 并等待回覆。`permissionHook` 的三分支：`decision.allow → allow`、`decision.decision==='ask' → confirm(...)`、其余 → `deny`。原来那行 `permissionDecision: decision.allow ? 'allow' : 'deny'` 被替换（这就是「单点改动」） |
-| B3 | `scripts/approval-request-smoke.mjs` | 新增 | **189** | `+189` | 8 组断言：`threeWayReplies`、`timeoutDenies`、`noConsumerDenies`、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook` |
+| B3 | `scripts/approval-request-smoke.mjs` | 新增 → 修正 | **244**（修正后） | `+189`，修正 `+71 / −16` | 9 组断言：`threeWayReplies`、`timeoutDenies`、**`noUiFastDeny`**（未接入 UI 立即 deny，`Date.now()` 实测）、**`connectedTimeoutDenies`**（接入后超时仍 deny，实测等待时长）、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook` |
+
+### 2.4 包 B 修正（提交 `4ceb610`）
+
+起因：`9e3ef2e` 的 `emit()` 把「存在 `webContents`」当成「有人能回覆」。真实主进程里 `webContents` 永远存在，而渲染层当前没有任何 `execution:approval-request` 监听者 —— 每个 `ask` 判定都会比引入通道前多卡满 **60 s**。这不是行为等价，是延迟回归。
+
+| # | 文件 | 类型 | 修正后行数 | 变更量 | 要点 |
+|---|---|---|---|---|---|
+| F1 | `src/main/extensions/approval-request.cjs` | 修改 | **218** | `+34 / −4` | 新增 `uiConnected` 状态与 `setUiConnected(bool)` / `isUiConnected()`；`emit()` 在**未声明接入**时立刻 `settle('deny','approval ui not connected')`：既不 `send`，也不入 pending 表；只有 `setConsumer(fn)`（主进程侧 hook）或 `setUiConnected(true)`（UI 真正订阅后）才进入等待分支，此时才启动 60 s 计时器（`SHINEAI_APPROVAL_TIMEOUT_MS` 覆盖保留） |
+| F2 | `scripts/approval-request-smoke.mjs` | 修改 | **244** | `+71 / −16` | 原「靠 `fakeContents` 就会等待」的用例改为显式 `setUiConnected(true)`；新增 `noUiFastDeny` 与 `connectedTimeoutDenies` 两组断言，并把实测毫秒数写进 `report.timings` 与 stdout |
+| — | `execution-policy.cjs` | **未改动** | 53 | 0 | `ask` 分支仍是「发事件 + 等回覆」，安全语义不变；`4ceb610` 无 `ask → allow` 路径 |
+
+等待语义（修正后）：
+
+```text
+ask → 未接入 UI（默认）      → deny，reason='approval ui not connected'，0–1 ms
+ask → UI 已接入但无人回覆    → 等 timeout 后 deny，reason 含 'timed out'
+ask → 回覆 allow-once        → allow（当次）
+ask → 回覆 allow-session-tool→ allow（该 session + 该 tool 后续直接放行）
+ask → 回覆 deny / 异常 / 超时 → deny
+```
 
 ### 2.3 明确未改动的既有文件
 
@@ -118,6 +139,32 @@
 
 ---
 
+### 3.3 修正后复跑（`4ceb610`，集成 worktree，真实退出码）
+
+命令均直接执行、不经管道，退出码取自 `$?`：
+
+| # | 命令 | 退出码 | 实测输出 |
+|---|---|---|---|
+| F-V1 | `node scripts/approval-request-smoke.mjs` | **0** | 9/9 全 true（`threeWayReplies`、`timeoutDenies`、`noUiFastDeny`、`connectedTimeoutDenies`、`pendingRegistryExact`、`exceptionsDeny`、`hookAskThroughChannel`、`allowDenyPathsUnchanged`、`wiredIntoHook`）；`errors: []`；`timings.noUiDenyMs=0`、`timings.connectedTimeoutMs=87`（timeout 60）、`timings.hookFastDenyMs=16`；**两次复跑区间**：未接入 UI **0–1 ms**、接入后超时等待 **75–87 ms**、hook 层 **5–16 ms** |
+| F-V2 | `node scripts/execution-policy-smoke.mjs` | **0** | 仍 **7/7**：`onlyExactAllowAllows`、`denyPrecedence`、`reasonNormalizedAndBounded`、`handlerThrowDenies`、`normalDecisionsUnchanged`、`interactiveBypassIntact`、`wiredIntoMain`；`errors: []` |
+| F-V3 | `node scripts/extension-registry-smoke.mjs` | **0** | 仍 **9/9**，`errors: []` |
+| F-V4 | `node scripts/appearance-channels-smoke.mjs` | **0** | 4/4 全 true，`errors: []` |
+| F-V5 | `npm run build` | **0** | `Built 1801 files; SHA-256 05c3754d80aaaddd3685fbf18127f1eeda7a579fba12870201891730ff3cf703` |
+
+stdout 关键三行（`approval-request-smoke`，原样）：
+
+```text
+ask denied without a connected UI in 0 ms (reason: approval ui not connected)
+ask with a connected UI and no reply denied after 87 ms (timeout 60 ms)
+permissionHook ask with no connected UI denied in 16 ms
+```
+
+（同命令第二次复跑：`0 ms` / `75 ms` / `5 ms`，退出码仍为 **0**、9/9 仍全 true。）
+
+延迟对照：修正前「`webContents` 存在即等待」→ 生产环境每个 `ask` 卡满 **60000 ms**；修正后未接入 UI → **0–1 ms**（`Date.now()` 实测），接入 UI 且无人回覆 → 等满 timeout 后 deny。
+
+---
+
 ## 4. 回退方法（逐文件独立可回退）
 
 > 全部在仓库根执行。新增文件分「已提交」与「未提交」，命令不同不可混用。
@@ -136,6 +183,7 @@
 |---|---|---|
 | `src/main/extensions/execution-policy.cjs` | 修改 | `git checkout 12aa008 -- src/main/extensions/execution-policy.cjs` |
 | `src/main/extensions/approval-request.cjs` | 新增（已提交） | `git rm -f src/main/extensions/approval-request.cjs` |
+| 包 B 修正 `4ceb610` | 已提交 | `git revert --no-edit 4ceb610`（回到「`webContents` 存在即等 60s」的旧语义，**不建议**：那正是本次要修的延迟回归） |
 | `src/main/extensions/approval-request.cjs` | 新增（未提交） | `rm -f src/main/extensions/approval-request.cjs` |
 | `scripts/approval-request-smoke.mjs` | 新增（已提交） | `git rm -f scripts/approval-request-smoke.mjs` |
 | `scripts/approval-request-smoke.mjs` | 新增（未提交） | `rm -f scripts/approval-request-smoke.mjs` |
@@ -178,7 +226,7 @@ git rm -f src/main/extensions/approval-request.cjs scripts/approval-request-smok
 
 | # | 项 | 状态 / 建议 |
 |---|---|---|
-| R1 | **无渲染层消费者**：真实主进程里 `ask` 会广播事件后等满超时（默认 **60s**）再 deny | 今日 `ask` 在生产不可达（`createPermissionHandler` 只回 allow/deny），故无实际挂起风险；**一旦引入 ask 生产者，UI 必须同时接通道 + `respond`**。建议 UI 上线时把默认超时下调（30s 内） |
+| R1 | **无渲染层消费者**：~~`ask` 会广播事件后等满超时（默认 60s）再 deny~~ **已修正（`4ceb610`）** | 现状：**默认不等待** —— 未接入 UI 时 `ask` 立即 deny（`approval ui not connected`，实测 0–1 ms），与引入通道前行为完全等价；**只有 UI 真正接上（订阅 CHANNEL 后调用 `setUiConnected(true)`）才进入等待**，此时仍有 60 s 超时（可用 `SHINEAI_APPROVAL_TIMEOUT_MS` 下调）。UI 上线时若想要更短等待，只需设该环境变量或 `configure({timeoutMs})` |
 | R2 | **`respond`/`cancel` 尚无 `ipcMain` 接线** | 已导出但无注册点；接线需改 `index.js`/`preload`（本轮硬约束禁止），属下轮，届时与新 IPC 台账一起决策 |
 | R3 | **IPC 台账差异未重生成** | `docs/IPC_INVENTORY.md` 保持 `12aa008` 状态（857 通道），实际已 862。是否重生成由 Leader 上报用户决定 |
 | R4 | **S4 用例缺口** | `allow-once` 只放行当次由 `threeWayReplies` 间接覆盖，缺「同命令第二次仍触发确认」独立断言；建议随确认态 UI 一起补 |
