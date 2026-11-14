@@ -64,15 +64,15 @@ function registerAppearance({app,ipcMain,protocol,dialog,BrowserWindow,config}) 
   };
   const snapshot=async()=>({config:state,media:state.media?await metadata(state.media).catch(()=>null):null});
   const respond=handler=>async(...args)=>{try{await ready;return {success:true,...await handler(...args)};}catch(error){return {success:false,error:error.code==='ENOENT'?'背景文件已丢失，请重新导入':error.message};}};
-  ipcMain.handle('dev:appearance:get',respond(async()=>snapshot()));
-  ipcMain.handle('dev:appearance:discard',respond(async(_event,id)=>{
+  const get=respond(async()=>snapshot());
+  const discard=respond(async(_event,id)=>{
     if(id===state.media)throw Error('正在使用的背景不能丢弃');
     await metadata(id);
     await fs.rm(path.join(mediaRoot,id),{force:true});
     await fs.rm(path.join(mediaRoot,id+'.json'),{force:true});
     return {};
-  }));
-  ipcMain.handle('dev:appearance:import',respond(async(event)=>{
+  });
+  const importMedia=respond(async(event)=>{
     const result=await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender),{title:'选择背景图片或视频',properties:['openFile'],filters:[{name:'图片或视频',extensions:['png','jpg','jpeg','webp','gif','mp4','webm']}]});
     if(result.canceled||!result.filePaths.length)return {canceled:true};
     const source=result.filePaths[0],extension=path.extname(source).toLowerCase(),type=TYPES[extension];
@@ -91,8 +91,8 @@ function registerAppearance({app,ipcMain,protocol,dialog,BrowserWindow,config}) 
       return {media:await metadata(id)};
     }catch(error){if(destination){await fs.rm(destination,{force:true});await fs.rm(destination+'.json',{force:true});}throw error;}
     finally {await handle.close();}
-  }));
-  ipcMain.handle('dev:appearance:save',respond(async(_event,input)=>{
+  });
+  const save=respond(async(_event,input)=>{
     const next=normalize(input);
     const operation=queue.then(async()=>{
       if(next.media)await metadata(next.media);
@@ -102,6 +102,26 @@ function registerAppearance({app,ipcMain,protocol,dialog,BrowserWindow,config}) 
       for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('dev:appearance:changed',saved);
       refreshWindowMaterial();return saved;
     });queue=operation.catch(()=>{});return operation;
+  });
+  // appearance:* is the final name; dev:appearance:* stays registered during the
+  // transition so the current renderer keeps working. Both names point at the same
+  // handler instance, so behaviour cannot drift. The channel strings stay literal
+  // because scripts/ipc-inventory.mjs extracts channels statically.
+  ipcMain.handle('appearance:get',get);
+  ipcMain.handle('dev:appearance:get',get);
+  ipcMain.handle('appearance:save',save);
+  ipcMain.handle('dev:appearance:save',save);
+  ipcMain.handle('appearance:import',importMedia);
+  ipcMain.handle('dev:appearance:import',importMedia);
+  ipcMain.handle('appearance:discard',discard);
+  ipcMain.handle('dev:appearance:discard',discard);
+  // surface-window:set-background — the requested background description object is
+  // accepted but the window-surface layer has no renderer consumer yet. Answering
+  // {applied:false} instead of a bare success keeps callers honest; whoever wires the
+  // consumer must replace this fixed branch with the real apply path.
+  ipcMain.handle('surface-window:set-background',respond(async(_event,background)=>{
+    if(!background||typeof background!=='object'||Array.isArray(background))throw Error('背景描述无效');
+    return {applied:false,reason:'no-consumer'};
   }));
   app.whenReady().then(()=>protocol.handle(SCHEME,async request=>{
     await ready;
