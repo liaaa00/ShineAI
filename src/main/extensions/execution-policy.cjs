@@ -21,11 +21,13 @@ function directorySkill(gateway, command) {
 function permissionHook(adapter, id, config) {
   const check=adapter.createPermissionHandler(id,config.autoAccept,config.sessionMode,config.permissionMode,config.disallowedTools,config.planModeEnabled);
   return {matcher:'.*',hooks:[async input=>{
+    // The snapshot barrier stays outside the gate: a cancelled turn must still
+    // fail loudly instead of being reduced to a permission denial.
     await require('./turn-snapshot.cjs').beforeTool(id,input.tool_name);
     // Interactive questions and plan approval keep their dedicated SDK callbacks.
     if (['AskUserQuestion','ExitPlanMode'].includes(input.tool_name)) return {continue:true};
-    const result=await check(input.tool_name,input.tool_input || {});
-    return {hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:result.behavior==='allow'?'allow':'deny',...(result.message?{permissionDecisionReason:result.message}:{})}};
+    const decision=await require('./tool-gate-policy.cjs').evaluate(()=>check(input.tool_name,input.tool_input || {}));
+    return {hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:decision.allow?'allow':'deny',...(decision.reason?{permissionDecisionReason:decision.reason}:{})}};
   }]};
 }
 module.exports = { permission, runtimePermission, skillRecord, skillEnabled, directorySkill, permissionHook };
