@@ -61,6 +61,8 @@ permissionHook ask with no connected UI denied in 16 ms
 延迟对照：修正前（`9e3ef2e`）生产中每个 `ask` 卡满 **60000 ms**；修正后未接入 UI **0–1 ms**，接入 UI 且无人回覆才等满 timeout 后 deny。
 
 并发取证说明：`scripts/build.mjs` 对并发不安全（先 `fs.rmSync(out)` → `cpSync(src→out)` → 递归 hash）。阶段 3 期间多个角色在同一个集成 worktree 上同时跑 `npm run build`，会互相删除 `out/`，表现为随机 ENOENT（如 `out/renderer/monaco/vs/rust-*.js`、`out/main/chunks/index-CLXhGqWN.js`）与 `ENOTEMPTY: rmdir out/renderer/monaco/vs` —— 属环境碰撞，非构建回归。**F5 取串行单跑结果**：`rc=0`、`Built 1801 files`、`SHA-256 05c3754d80aaaddd3685fbf18127f1eeda7a579fba12870201891730ff3cf703`，与 `artifacts/build-manifest.json`（`files=1801`、同 fingerprint）一致。`build` 与 `smoke:appearance` 此后按串行执行。
+阈值敏感性（实测，需知晓）：本角色共执行 `approval-request-smoke` **9 次**，其中 **8 次 `rc=0`**（9/9 全 true，`hookFastDenyMs` 5–39 ms），**1 次 `rc=1`** —— 发生在同一 shell 里连跑 5 条命令、且同期还有他域并发构建时，`hookFastDenyMs` 实测 **117 ms**，触发用例里 `hookMs < 100` 的断言（`noUiFastDeny` 的 `<100ms` 断言本身未失败，`timings.noUiDenyMs` 仍为 0）。判定：**阈值敏感（机器负载），不是 `ask → allow` 或等待回归**；`ask` 的语义仍是立即 deny。如后续在高负载 CI 上想消除抖动，可把 hook 层阈值放宽到 200 ms 或改为「无 pending 登记 + 不 send」的结构性断言（属下一轮可选项，本轮未改代码）。
+
 
 ### 1.4 过程说明（如实记录，不粉饰）
 

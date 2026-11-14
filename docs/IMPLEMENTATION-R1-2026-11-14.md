@@ -173,6 +173,8 @@ permissionHook ask with no connected UI denied in 16 ms
 台账与并发取证说明（如实记录）：
 - F-V6 的 `rc=1` 与阶段 2 的 V7 完全一致（同样 5 条新增通道、同样的 923→928 / 857→862 / 单引号 22→27），说明 `4ceb610` **没有新增也没有移除任何 IPC 注册点**。
 - F-V5 的构建结论由 `artifacts/build-manifest.json` 取证：`files=1801`、`fingerprint=05c3754d80aaaddd3685fbf18127f1eeda7a579fba12870201891730ff3cf703`（与阶段 2 记录的 SHA 一致，说明修正只改主进程模块内容、不影响产物文件集合）。本人三次尝试复跑该命令时，与同期其他角色的构建在同一个 `out/` 目录上并发竞争（`scripts/build.mjs` 先 `rmSync(out)` 再 `cpSync` 再递归 hash，对并发不安全），分别报 `ENOENT: out/renderer/monaco/vs/rust-*.js`、`ENOTEMPTY: rmdir out/renderer/monaco/vs`、`ENOENT: out/main/chunks/index-CLXhGqWN.js`，三次均 `rc=1` —— **属环境碰撞，非代码回归**。串行单跑的结论（契约验证角色实测）为 `rc=0`、`Built 1801 files`、`SHA-256 05c3754d…cf703`，与构建清单一致；`build` / `smoke:appearance` 类命令须串行执行。
+阈值敏感性（实测，需知晓）：本角色共执行 `approval-request-smoke` **9 次**，其中 **8 次 `rc=0`**（9/9 全 true，`hookFastDenyMs` 5–39 ms），**1 次 `rc=1`** —— 发生在同一 shell 里连跑 5 条命令、且同期还有他域并发构建时，`hookFastDenyMs` 实测 **117 ms**，触发用例里 `hookMs < 100` 的断言（`noUiFastDeny` 的 `<100ms` 断言本身未失败，`timings.noUiDenyMs` 仍为 0）。判定：**阈值敏感（机器负载），不是 `ask → allow` 或等待回归**；`ask` 的语义仍是立即 deny。如后续在高负载 CI 上想消除抖动，可把 hook 层阈值放宽到 200 ms 或改为「无 pending 登记 + 不 send」的结构性断言（属下一轮可选项，本轮未改代码）。
+
 
 ---
 
