@@ -10,8 +10,9 @@ const { permissionHook } = require('../src/main/extensions/execution-policy.cjs'
 const report = {
   date: new Date().toISOString(),
   checks: {},
+  timings: {},
   errors: [],
-  scope: 'The real approval-request.cjs and the real execution-policy.cjs permissionHook, driven by stubbed permission handlers and a fake webContents. No Electron, no SDK, no model calls, no files written outside artifacts/.'
+  scope: 'The real approval-request.cjs and the real execution-policy.cjs permissionHook, driven by stubbed permission handlers and a fake webContents. No Electron, no SDK, no model calls, no files written outside artifacts/. Waiting is opt-in: without setConsumer/setUiConnected the ask is denied immediately, exactly as before the channel existed.'
 };
 
 // A webContents stand-in: records every send so the smoke can answer by id.
@@ -20,8 +21,11 @@ function fakeContents() {
   return { sent, isDestroyed: () => false, send: (channel, payload) => { sent.push({ channel, payload }); } };
 }
 function handler(result) { return { createPermissionHandler: () => async () => { if (result instanceof Error) throw result; return result; } }; }
-function hookFor(result) {
-  return permissionHook(handler(result), 'smoke-session', { permissionMode: 'manual', autoAccept: false }).hooks[0];
+function hookFor(result, contents = null) {
+  // The hook hands its adapter to emit(); making it webContents-shaped lets a
+  // test drive the "UI is listening" path without Electron.
+  const adapter = Object.assign(handler(result), contents || {});
+  return permissionHook(adapter, 'smoke-session', { permissionMode: 'manual', autoAccept: false }).hooks[0];
 }
 const ask = { behavior: 'ask' };
 
@@ -52,9 +56,11 @@ try {
   }
   report.checks.threeWayReplies = true;
 
-  // 2. Silence is deny: the clock settles a request nobody answers.
+  // 2. Silence is deny: once a UI is connected, the clock settles a request
+  // nobody answers.
   approvals.reset();
   approvals.configure({ timeoutMs: 25 });
+  approvals.setUiConnected(true);
   const quiet = fakeContents();
   const started = Date.now();
   const timedOut = await approvals.emit(quiet, { toolName: 'Bash', toolInput: { command: 'echo gate' } });
@@ -67,20 +73,51 @@ try {
   assert.equal(approvals.pendingCount(), 0, 'a timed-out request must be deregistered');
   report.checks.timeoutDenies = true;
 
-  // 3. No consumer at all fails closed and fails fast.
+  // 2b. Regression guard: waiting is opt-in. A live webContents is always there
+  // in the real app, so it must never be read as "somebody can answer". Without
+  // a declared UI the ask is denied at once and nothing is published.
   approvals.reset();
   approvals.configure({ timeoutMs: 5000 });
-  const idle = Date.now();
+  const unconnected = fakeContents();
+  const fastStart = Date.now();
+  const fast = await approvals.emit(unconnected, { toolName: 'Bash' });
+  const fastMs = Date.now() - fastStart;
+  report.timings.noUiDenyMs = fastMs;
+  console.log('ask denied without a connected UI in ' + fastMs + ' ms (reason: ' + fast.reason + ')');
+  assert.equal(fast.decision, 'deny');
+  assert.equal(fast.reason, 'approval ui not connected');
+  assert.ok(fastMs < 100, 'no connected UI must deny in <100ms, took ' + fastMs + 'ms');
+  assert.equal(unconnected.sent.length, 0, 'nothing is published when nobody is listening');
+  assert.equal(approvals.pendingCount(), 0, 'a fail-fast request is never registered');
+
+  // Same answer without any target at all.
   const orphan = await approvals.emit(null, { toolName: 'Bash' });
   assert.equal(orphan.decision, 'deny');
-  assert.equal(orphan.reason, 'no approval consumer');
-  assert.ok(Date.now() - idle < 1000, 'a request with no consumer must not wait for the timeout');
+  assert.equal(orphan.reason, 'approval ui not connected');
   assert.equal(approvals.pendingCount(), 0);
-  report.checks.noConsumerDenies = true;
+  report.checks.noUiFastDeny = true;
 
-  // 4. The pending table neither loses nor duplicates a request.
+  // 2c. With a UI connected the wait is real, and the clock still ends in deny.
+  approvals.reset();
+  approvals.configure({ timeoutMs: 60 });
+  approvals.setUiConnected(true);
+  const listening = fakeContents();
+  const waitStart = Date.now();
+  const stalled = await approvals.emit(listening, { toolName: 'Bash' });
+  const stalledMs = Date.now() - waitStart;
+  report.timings.connectedTimeoutMs = stalledMs;
+  console.log('ask with a connected UI and no reply denied after ' + stalledMs + ' ms (timeout 60 ms)');
+  assert.equal(stalled.decision, 'deny');
+  assert.match(stalled.reason, /timed out/);
+  assert.ok(stalledMs >= 50, 'a connected UI request must actually wait out the timeout, waited ' + stalledMs + 'ms');
+  assert.equal(listening.sent.length, 1, 'the request reaches the connected UI');
+  assert.equal(approvals.pendingCount(), 0, 'a timed-out request must be deregistered');
+  report.checks.connectedTimeoutDenies = true;
+
+  // 3. The pending table neither loses nor duplicates a request.
   approvals.reset();
   approvals.configure({ timeoutMs: 5000 });
+  approvals.setUiConnected(true);
   const sink = fakeContents();
   const first = approvals.emit(sink, { sessionKey: 's9', toolName: 'Bash' });
   const second = approvals.emit(sink, { sessionKey: 's9', toolName: 'Write' });
@@ -102,9 +139,10 @@ try {
   assert.equal(approvals.cancel('not-a-request'), false);
   report.checks.pendingRegistryExact = true;
 
-  // 5. An exception anywhere is a denial, never a hang and never an allow.
+  // 4. An exception anywhere is a denial, never a hang and never an allow.
   approvals.reset();
   approvals.configure({ timeoutMs: 5000 });
+  approvals.setUiConnected(true);
   const broken = { isDestroyed: () => false, send: () => { throw new Error('channel closed'); } };
   const deadChannel = await approvals.emit(broken, { toolName: 'Bash' });
   assert.equal(deadChannel.decision, 'deny');
@@ -120,13 +158,18 @@ try {
   assert.equal((await approvals.emit(fakeContents(), { toolName: 'Bash' })).decision, 'deny', 'a consumer with no opinion still falls back to the clock and deny');
   report.checks.exceptionsDeny = true;
 
-  // 6. The wired hook: "ask" now goes through the channel, and every failure
-  // mode around that channel still lands on deny.
+  // 5. The wired hook: "ask" goes through the channel, and every failure mode
+  // around that channel still lands on deny.
   approvals.reset();
   approvals.configure({ timeoutMs: 5000 });
+  const hookStart = Date.now();
   const noConsumer = await hookFor(ask)({ tool_name: 'Bash', tool_input: { command: 'echo gate' } });
+  const hookMs = Date.now() - hookStart;
+  report.timings.hookFastDenyMs = hookMs;
+  console.log('permissionHook ask with no connected UI denied in ' + hookMs + ' ms');
   assert.equal(noConsumer.hookSpecificOutput.permissionDecision, 'deny', 'ask must never become allow without a reply');
-  assert.equal(noConsumer.hookSpecificOutput.permissionDecisionReason, 'no approval consumer');
+  assert.equal(noConsumer.hookSpecificOutput.permissionDecisionReason, 'approval ui not connected');
+  assert.ok(hookMs < 100, 'the hook must not stall on an unconnected UI, took ' + hookMs + 'ms');
 
   approvals.setConsumer(() => 'allow-once');
   assert.equal((await hookFor(ask)({ tool_name: 'Bash', tool_input: {} })).hookSpecificOutput.permissionDecision, 'allow');
@@ -143,6 +186,16 @@ try {
   const slow = await hookFor(ask)({ tool_name: 'Bash', tool_input: {} });
   assert.equal(slow.hookSpecificOutput.permissionDecision, 'deny', 'a timed-out ask must deny');
   assert.match(slow.hookSpecificOutput.permissionDecisionReason, /timed out/);
+
+  // Connected UI, no consumer hook, nobody replies: still deny, via the clock.
+  approvals.reset();
+  approvals.configure({ timeoutMs: 30 });
+  approvals.setUiConnected(true);
+  const uiSink = fakeContents();
+  const slowUi = await hookFor(ask, uiSink)({ tool_name: 'Bash', tool_input: {} });
+  assert.equal(slowUi.hookSpecificOutput.permissionDecision, 'deny', 'a connected but silent UI must deny');
+  assert.match(slowUi.hookSpecificOutput.permissionDecisionReason, /timed out/);
+  assert.equal(uiSink.sent.length, 1, 'the connected UI receives the request before the clock expires');
 
   approvals.reset();
   approvals.setConsumer(() => { throw new Error('boom'); });
@@ -162,7 +215,7 @@ try {
   approvals.reset();
   report.checks.hookAskThroughChannel = true;
 
-  // 7. The allow/deny fast paths are untouched by the new branch.
+  // 6. The allow/deny fast paths are untouched by the new branch.
   const allowed = await hookFor({ behavior: 'allow' })({ tool_name: 'Bash', tool_input: {} });
   assert.equal(allowed.hookSpecificOutput.permissionDecision, 'allow');
   assert.equal('permissionDecisionReason' in allowed.hookSpecificOutput, false);
@@ -171,12 +224,14 @@ try {
   assert.equal(denied.hookSpecificOutput.permissionDecisionReason, 'blocked by fixture');
   report.checks.allowDenyPathsUnchanged = true;
 
-  // 8. The channel is actually wired into the hook, not dead code.
+  // 7. The channel is actually wired into the hook, not dead code.
   const policy = fs.readFileSync(path.join(root, 'src/main/extensions/execution-policy.cjs'), 'utf8');
   assert.ok(policy.includes("require('./approval-request.cjs')"), 'permissionHook must reach the approval module');
   assert.ok(policy.includes("decision.decision==='ask'"), 'the ask branch must be the one that waits for a reply');
   const module = fs.readFileSync(path.join(root, 'src/main/extensions/approval-request.cjs'), 'utf8');
   assert.ok(module.includes("'execution:approval-request'"), 'the event channel name is part of the contract');
+  assert.ok(module.includes('function setUiConnected'), 'waiting must be opt-in through an explicit UI declaration');
+  assert.ok(module.includes("'approval ui not connected'"), 'the fail-fast reason is part of the contract');
   report.checks.wiredIntoHook = true;
 } catch (error) {
   report.errors.push(error.stack || String(error));

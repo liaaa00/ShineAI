@@ -8,18 +8,26 @@
 // There is deliberately no path from "ask" to "allow" without an explicit
 // allow-once / allow-session-tool reply. A missing consumer, a timeout, a
 // cancellation or a throw all come back as deny.
-// ponytail: no renderer wiring here (out of scope for this round) — the event
-// is broadcast and the timeout is the floor. Once a UI subscribes to CHANNEL
-// and answers, the wait ends on the reply instead of the clock.
+//
+// Waiting is opt-in. A live webContents proves nothing (in the real app it
+// always exists), so it is never used as the signal that somebody may answer:
+// the UI has to declare itself via setUiConnected(true) — normally from the
+// renderer's subscription to CHANNEL — or a main-side hook via setConsumer.
+// Without that declaration the ask is denied immediately, which is exactly the
+// behaviour that existed before this channel was introduced.
+// ponytail: no renderer wiring here in this round; the later UI calls
+// setUiConnected(true) once it listens on CHANNEL.
 const crypto = require('crypto');
 
 const CHANNEL = 'execution:approval-request';
 const DECISIONS = new Set(['allow-once', 'allow-session-tool', 'deny']);
 const DEFAULT_TIMEOUT_MS = 60000;
+const NOT_CONNECTED = 'approval ui not connected';
 
 const pending = new Map();
 const grants = new Map();
 let consumer = null;
+let uiConnected = false;
 let timeoutMs = envTimeout();
 
 function envTimeout() {
@@ -37,6 +45,18 @@ function configure(options = {}) {
 function setConsumer(fn) {
   consumer = typeof fn === 'function' ? fn : null;
   return consumer !== null;
+}
+
+// Explicit "somebody can answer" declaration, made by the UI once it actually
+// subscribes to CHANNEL. Never inferred from webContents: awaiting a window that
+// does not listen would stall every ask until the timeout.
+function setUiConnected(value) {
+  uiConnected = value === true;
+  return uiConnected;
+}
+
+function isUiConnected() {
+  return uiConnected || consumer !== null;
 }
 
 function keyOf(value) {
@@ -117,8 +137,14 @@ function emit(input, request = {}) {
       resolve({ id, decision: picked, ...(picked === 'deny' ? { reason: reason || 'approval denied' } : reason ? { reason } : {}) });
       return true;
     };
+    // Nobody declared itself able to answer: deny at once, publish nothing.
+    // This keeps the pre-channel behaviour (ask → deny) instead of burning the
+    // timeout on a window that has no listener.
+    if (!isUiConnected()) return settle('deny', NOT_CONNECTED);
+
     const target = alive(contentsOf(input)) ? contentsOf(input) : renderer();
-    if (!consumer && !target) return settle('deny', 'no approval consumer');
+    // A connected UI that vanished is a closed channel, not an approval.
+    if (!consumer && !alive(target)) return settle('deny', 'approval channel unavailable');
 
     const entry = { id, toolName, sessionKey, timer: null, settle };
     pending.set(id, entry);
@@ -167,6 +193,7 @@ function reset() {
   for (const id of pendingIds()) cancel(id, 'approval requests reset');
   grants.clear();
   consumer = null;
+  uiConnected = false;
   timeoutMs = envTimeout();
 }
 
@@ -174,8 +201,11 @@ module.exports = {
   CHANNEL,
   DECISIONS,
   DEFAULT_TIMEOUT_MS,
+  NOT_CONNECTED,
   configure,
   setConsumer,
+  setUiConnected,
+  isUiConnected,
   grant,
   granted,
   revokeSession,
