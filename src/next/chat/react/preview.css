@@ -71,3 +71,14 @@ body {
   min-height: 0;
   overflow-y: auto;
 }
+
+/* 数据来源标记：实机 / 离线夹具，一眼能看出这一页喂的是哪种数据。 */
+.preview-source {
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 999px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}

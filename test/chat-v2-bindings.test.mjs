@@ -121,3 +121,69 @@ test('groupByProject: 按 config.workingDirectory 分组，项目名取末段', 
   );
   assert.equal(groups[1].sessions[0].time, undefined);
 });
+
+// ---- client.mjs：真机读取层（preload session.* 包装）----
+
+import {
+  resolveSessionApi,
+  hasSessionApi,
+  loadSessionList,
+  loadConversation,
+  loadConversationPage,
+  loadQueue,
+  mergeMessages,
+} from '../src/next/chat/bindings/client.mjs';
+
+test('resolveSessionApi: 认 electronAPI.session 与 api.session，都没有返回 null', () => {
+  assert.equal(resolveSessionApi({ electronAPI: { session: { getHistory() {} } } })?.getHistory instanceof Function, true);
+  assert.equal(resolveSessionApi({ api: { session: { getConversation() {} } } })?.getConversation instanceof Function, true);
+  assert.equal(resolveSessionApi({}), null);
+  assert.equal(resolveSessionApi(undefined), null);
+  assert.equal(hasSessionApi({ electronAPI: { session: { getHistory() {} } } }), true);
+  assert.equal(hasSessionApi({}), false);
+});
+
+test('loadSessionList / loadConversation: 通道抛错时返回空数组，不抛给界面', async () => {
+  const boom = { getHistory: () => { throw new Error('channel closed'); }, getConversation: async () => { throw new Error('nope'); } };
+  const errors = [];
+  assert.deepEqual(await loadSessionList(boom, { onError: (e) => errors.push(e.message) }), []);
+  assert.deepEqual(await loadConversation(boom, 's1', { onError: (e) => errors.push(e.message) }), []);
+  assert.deepEqual(errors, ['channel closed', 'nope']);
+  assert.deepEqual(await loadSessionList(null), []);
+  assert.deepEqual(await loadConversation(undefined, 's1'), []);
+});
+
+test('loadConversation: 同时吃「数组」和 { messages } 两种返回', async () => {
+  const asArrayApi = { getConversation: async () => [{ id: 'm1', role: 'user', content: 'x' }] };
+  const asPageApi = { getConversation: async () => ({ messages: [{ id: 'm2', role: 'user', content: 'y' }] }) };
+  assert.equal((await loadConversation(asArrayApi, 's1')).length, 1);
+  assert.equal((await loadConversation(asPageApi, 's1'))[0].id, 'm2');
+  assert.deepEqual(await loadConversation(asArrayApi, ''), []);
+});
+
+test('loadConversationPage / loadQueue: 形状容错 + 默认值', async () => {
+  const api = {
+    getConversationPaged: async (_id, options) => ({ messages: [{ id: 'm1' }], hasMore: true, echoed: options }),
+    getQueue: async () => [{ id: 'q1', text: '排队中', state: 'pending' }],
+  };
+  const page = await loadConversationPage(api, 's1', { beforeId: 'm9', limit: 20 });
+  assert.equal(page.hasMore, true);
+  assert.equal(page.messages.length, 1);
+  assert.deepEqual((await loadQueue(api, 's1')).map((q) => q.id), ['q1']);
+  assert.deepEqual(await loadConversationPage(null, 's1'), { messages: [], hasMore: false });
+  assert.deepEqual(await loadQueue({}, 's1'), []);
+});
+
+test('mergeMessages: 按 id 去重并按 timestamp 升序，无 id 的不去重', async () => {
+  const merged = mergeMessages(
+    [
+      { id: 'b', role: 'user', content: '晚', timestamp: '2026-11-15 12:00:10' },
+      { id: 'a', role: 'user', content: '早', timestamp: '2026-11-15 12:00:00' },
+    ],
+    [
+      { id: 'a', role: 'user', content: '早（重复）', timestamp: '2026-11-15 12:00:00' },
+      { role: 'assistant', content: '无 id', timestamp: '2026-11-15T12:00:05.000Z' },
+    ],
+  );
+  assert.deepEqual(merged.map((m) => m.content), ['早', '无 id', '晚']);
+});

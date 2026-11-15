@@ -1,9 +1,11 @@
-// ChatV2 预览入口（React）：真组件、真样式、真图标。
-// 数据不再是手写 IR —— 而是「真实 IPC 返回形状」的消息数组，经 bindings/projection.mjs
-// 投影成会话流 IR（turn / step / item），侧栏则由 session:get-history 形状的会话列表分组得到。
-// 这样这一页验证的就是真链路里那两层转换，而不是另画一份假数据。
+// ChatV2 预览入口（React）：真组件、真样式、真图标、真契约。
+//
+// 两条数据路径，同一套下游：
+//   实机（Electron 里，preload 注入了 session API）→ bindings/client.mjs 读 get-history / conversation-history
+//   离线（浏览器里跑 vite 产物）→ preview/fixtures 里同形状的夹具
+// 两条都经过 bindings/projection.mjs 投影成轮次 IR / 项目分组，所以这一页验证的就是真链路那两层转换。
 import { createRoot } from 'react-dom/client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import '../vendor/dsh/theme/design-platform.css';
 import '../vendor/dsh/theme/base.css';
 import './preview.css';
@@ -12,6 +14,7 @@ import { IconSprite } from './IconSprite.tsx';
 import { ApprovalPanel } from './ApprovalPanel.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { toTurns, groupByProject } from '../bindings/projection.mjs';
+import { hasSessionApi, resolveSessionApi, loadSessionList, loadConversation } from '../bindings/client.mjs';
 import { SESSION_MESSAGES, PERSISTED_SESSIONS, WORKSPACE } from '../preview/fixtures/session-messages.mjs';
 
 const COLLAPSED_BY_DEFAULT = new Set(['d:\\AI\\docs']);
@@ -20,24 +23,65 @@ function App() {
   const params = new URLSearchParams(location.search);
   const [mode, setMode] = useState(params.get('mode') === 'full' ? 'full' : 'steps');
   const [running, setRunning] = useState(true);
+  // live: 真机数据；fixture: 离线夹具。由宿主有没有 preload 注入决定，不靠开关。
+  const [source, setSource] = useState(hasSessionApi() ? 'live' : 'fixture');
+  const [sessions, setSessions] = useState(PERSISTED_SESSIONS);
+  const [messages, setMessages] = useState(SESSION_MESSAGES);
+  const [selectedId, setSelectedId] = useState(null);
+  const [loadError, setLoadError] = useState(null);
 
-  // 与真链路同一套转换：conversation-history → 轮次 IR。
-  const turns = useMemo(() => toTurns(SESSION_MESSAGES, { running }), [running]);
-  // 与真链路同一套分组：get-history → 项目 → 会话。
+  // 实机：先拿会话列表，再拿当前会话的消息。任何一步为空都退回夹具可见状态，绝不白屏。
+  useEffect(() => {
+    if (source !== 'live') return;
+    const api = resolveSessionApi();
+    let cancelled = false;
+    (async () => {
+      const list = await loadSessionList(api, { limit: 200, onError: (error) => setLoadError(String(error)) });
+      if (cancelled) return;
+      if (!list.length) { setSource('fixture'); return; }
+      setSessions(list);
+      const first = list.find((session) => session.status === 'running') ?? list[0];
+      setSelectedId(first.id);
+      const history = await loadConversation(api, first.id, { onError: (error) => setLoadError(String(error)) });
+      if (cancelled) return;
+      if (!history.length) { setSource('fixture'); return; }
+      setMessages(history);
+    })();
+    return () => { cancelled = true; };
+  }, [source]);
+
+  const openSession = async (sessionId) => {
+    setSelectedId(sessionId);
+    if (source !== 'live') return;
+    const history = await loadConversation(resolveSessionApi(), sessionId, { onError: (error) => setLoadError(String(error)) });
+    setMessages(history);
+  };
+
+  const turns = useMemo(() => toTurns(messages, { running }), [messages, running]);
+
+  const activeDir = useMemo(() => {
+    const current = sessions.find((session) => session.id === selectedId);
+    return current?.config?.workingDirectory ?? WORKSPACE;
+  }, [sessions, selectedId]);
+
   const projects = useMemo(
     () =>
-      groupByProject(PERSISTED_SESSIONS, { activeWorkingDirectory: WORKSPACE }).map((project) => ({
+      groupByProject(sessions, { activeWorkingDirectory: activeDir }).map((project) => ({
         ...project,
         collapsed: COLLAPSED_BY_DEFAULT.has(project.id),
-        sessions: project.sessions.map((session, index) => ({ ...session, selected: project.active && index === 0, time: shortTime(session.time) })),
+        sessions: project.sessions.map((session) => ({
+          ...session,
+          selected: session.id === selectedId || (!selectedId && project.active && session === project.sessions[0]),
+          time: shortTime(session.time),
+        })),
       })),
-    [],
+    [sessions, activeDir, selectedId],
   );
 
   return (
     <div className="shell">
       <IconSprite />
-      <Sidebar projects={projects} />
+      <Sidebar projects={projects} onSelect={openSession} />
       <div className="shell-main">
         <div className="preview-bar">
           <b>会话流 ChatV2</b>
@@ -47,6 +91,9 @@ function App() {
             <input type="checkbox" checked={running} onChange={(event) => setRunning(event.target.checked)} />
             最后一轮在跑
           </label>
+          <span className="preview-source" title={loadError ?? ''}>
+            {source === 'live' ? '实机数据' : '离线夹具'}
+          </span>
         </div>
         <div className="stream">
           <ChatFlow turns={turns} mode={mode} />

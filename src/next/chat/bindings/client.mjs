@@ -1,0 +1,137 @@
+// 真数据读取层：把 preload 暴露的 `session.*` API 包成带类型、永不抛的读取函数。
+//
+// 命名来自 main bundle 里的频道表（三元组 api/channel/params），是权威来源，不是猜的：
+//   api "session.getHistory"            → channel session:get-history,            params (options?: {limit?, offset?})
+//   api "session.getConversation"       → channel session:conversation-history,    params (sessionId)
+//   api "session.getConversationPaged"  → channel session:conversation-history-paged, params (sessionId, {beforeTimestamp?, beforeId?, limit?})
+//   api "session.getQueue"              → channel session:get-queue,               params (sessionId)
+//
+// 三条硬规矩：
+//   1. 读失败一律返回空数组/空页，绝不 throw —— 界面不能因为一条通道挂了变白屏。
+//   2. 不猜字段：返回值只做「数组还是 { messages, hasMore }」这种形状容错，字段原样交给 projection。
+//   3. 不主动调写通道（send/abort/delete），本文件只读。
+
+/** @typedef {import('./ipc.ts').ConversationMessage} ConversationMessage */
+/** @typedef {import('./ipc.ts').PersistedSession} PersistedSession */
+
+/**
+ * 从任意宿主对象上找 preload 注入的 session API。
+ * 兼容两种挂法：window.electronAPI.session（当前 Dice 风格）与 window.api.session。
+ * @param {any} [host]
+ */
+export function resolveSessionApi(host = globalThis) {
+  const candidates = [host?.electronAPI?.session, host?.api?.session, host?.sessionApi];
+  for (const candidate of candidates) {
+    if (candidate && typeof candidate === 'object') return candidate;
+  }
+  return null;
+}
+
+/** 宿主是否已经具备真数据能力（用来决定走真数据还是夹具）。 */
+export function hasSessionApi(host = globalThis) {
+  const api = resolveSessionApi(host);
+  return Boolean(api && (typeof api.getHistory === 'function' || typeof api.getConversation === 'function'));
+}
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+
+/**
+ * 持久化会话列表。侧栏的数据源。
+ * @param {any} api
+ * @param {{ limit?: number, offset?: number, onError?: (error: unknown) => void }} [options]
+ * @returns {Promise<PersistedSession[]>}
+ */
+export async function loadSessionList(api, options = {}) {
+  const { limit = 200, offset = 0, onError } = options;
+  if (!api || typeof api.getHistory !== 'function') return [];
+  try {
+    return asArray(await api.getHistory({ limit, offset }));
+  } catch (error) {
+    onError?.(error);
+    return [];
+  }
+}
+
+/**
+ * 一个会话的完整消息（升序）。会话流的数据源。
+ * 通道返回「数组」，但 paged 返回 `{ messages, hasMore }`；两个都吃，避免上层分叉。
+ * @param {any} api
+ * @param {string} sessionId
+ * @param {{ onError?: (error: unknown) => void }} [options]
+ * @returns {Promise<ConversationMessage[]>}
+ */
+export async function loadConversation(api, sessionId, options = {}) {
+  if (!api || typeof api.getConversation !== 'function' || !sessionId) return [];
+  try {
+    const payload = await api.getConversation(sessionId);
+    return asArray(Array.isArray(payload) ? payload : payload?.messages);
+  } catch (error) {
+    options.onError?.(error);
+    return [];
+  }
+}
+
+/**
+ * 往前翻更早的消息（滚到顶时用）。
+ * @param {any} api
+ * @param {string} sessionId
+ * @param {{ beforeTimestamp?: string, beforeId?: string, limit?: number, onError?: (error: unknown) => void }} [options]
+ * @returns {Promise<{ messages: ConversationMessage[], hasMore: boolean }>}
+ */
+export async function loadConversationPage(api, sessionId, options = {}) {
+  const empty = { messages: [], hasMore: false };
+  if (!api || typeof api.getConversationPaged !== 'function' || !sessionId) return empty;
+  const { beforeTimestamp, beforeId, limit = 50, onError } = options;
+  try {
+    const payload = await api.getConversationPaged(sessionId, { beforeTimestamp, beforeId, limit });
+    if (!payload || typeof payload !== 'object') return empty;
+    return { messages: asArray(payload.messages), hasMore: payload.hasMore === true };
+  } catch (error) {
+    onError?.(error);
+    return empty;
+  }
+}
+
+/**
+ * 排队中的输入。按设计 §6：queue 不进消息流，只在输入区显示计数。
+ * @param {any} api
+ * @param {string} sessionId
+ * @param {{ onError?: (error: unknown) => void }} [options]
+ * @returns {Promise<Array<{ id: string, text: string, state?: string }>>}
+ */
+export async function loadQueue(api, sessionId, options = {}) {
+  if (!api || typeof api.getQueue !== 'function' || !sessionId) return [];
+  try {
+    const payload = await api.getQueue(sessionId);
+    return asArray(Array.isArray(payload) ? payload : payload?.messages ?? payload?.queue);
+  } catch (error) {
+    options.onError?.(error);
+    return [];
+  }
+}
+
+/**
+ * 两段消息拼接（历史页 + 当前页）。同一个 id 只留一条，结果按 timestamp 升序。
+ * @param {ConversationMessage[]} head 更早的一段
+ * @param {ConversationMessage[]} tail 更晚的一段
+ */
+export function mergeMessages(head, tail) {
+  const seen = new Set();
+  const merged = [];
+  for (const message of [...asArray(head), ...asArray(tail)]) {
+    if (!message || typeof message !== 'object') continue;
+    const key = message.id ?? undefined;
+    if (key !== undefined) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    merged.push(message);
+  }
+  const at = (message) => {
+    const raw = String(message.timestamp ?? '');
+    const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  return merged.sort((a, b) => at(a) - at(b));
+}
