@@ -125,6 +125,7 @@ test('groupByProject: 按 config.workingDirectory 分组，项目名取末段', 
 // ---- client.mjs：真机读取层（preload session.* 包装）----
 
 import {
+  buildIpcSessionApi,
   resolveSessionApi,
   hasSessionApi,
   loadSessionList,
@@ -141,6 +142,20 @@ test('resolveSessionApi: 认 electronAPI.session 与 api.session，都没有返�
   assert.equal(resolveSessionApi(undefined), null);
   assert.equal(hasSessionApi({ electronAPI: { session: { getHistory() {} } } }), true);
   assert.equal(hasSessionApi({}), false);
+});
+
+test('resolveSessionApi: 只有 window.electron.ipcRenderer 时按通道名兜底（真实 renderer 的情形）', async () => {
+  const calls = [];
+  const host = { electron: { ipcRenderer: { invoke: async (channel, ...args) => { calls.push([channel, ...args]); return []; } } } };
+  const api = resolveSessionApi(host);
+  assert.equal(typeof api?.getHistory, 'function');
+  await api.getHistory({ limit: 5 });
+  await api.getConversation('s1');
+  assert.deepEqual(calls, [
+    ['session:get-history', { limit: 5 }],
+    ['session:conversation-history', 's1'],
+  ]);
+  assert.equal(buildIpcSessionApi(null), null);
 });
 
 test('loadSessionList / loadConversation: 通道抛错时返回空数组，不抛给界面', async () => {

@@ -15,8 +15,24 @@
 /** @typedef {import('./ipc.ts').PersistedSession} PersistedSession */
 
 /**
+ * 从 preload 暴露的通用 ipcRenderer 造出 session API。
+ * 真实 renderer 里 preload 只暴露了 `window.electron.ipcRenderer`（经 safeIpcRenderer 白名单），
+ * 没有 `electronAPI.session` 这种分门别类的对象 —— 所以这里按通道名直接 invoke。
+ * @param {any} ipc
+ */
+export function buildIpcSessionApi(ipc) {
+  if (!ipc || typeof ipc.invoke !== 'function') return null;
+  return {
+    getHistory: (options) => ipc.invoke('session:get-history', options),
+    getConversation: (sessionId) => ipc.invoke('session:conversation-history', sessionId),
+    getConversationPaged: (sessionId, options) => ipc.invoke('session:conversation-history-paged', sessionId, options),
+    getQueue: (sessionId) => ipc.invoke('session:get-queue', sessionId),
+  };
+}
+
+/**
  * 从任意宿主对象上找 preload 注入的 session API。
- * 兼容两种挂法：window.electronAPI.session（当前 Dice 风格）与 window.api.session。
+ * 兼容三种挂法：window.electronAPI.session / window.api.session / 只有 window.electron.ipcRenderer。
  * @param {any} [host]
  */
 export function resolveSessionApi(host = globalThis) {
@@ -24,7 +40,8 @@ export function resolveSessionApi(host = globalThis) {
   for (const candidate of candidates) {
     if (candidate && typeof candidate === 'object') return candidate;
   }
-  return null;
+  // 最后兜底：preload 只给了通用 ipcRenderer（这是 ShineAI 真实 renderer 的情况）
+  return buildIpcSessionApi(host?.electron?.ipcRenderer ?? host?.electronIPC ?? host?.ipcRenderer);
 }
 
 /** 宿主是否已经具备真数据能力（用来决定走真数据还是夹具）。 */
