@@ -1,0 +1,19 @@
+/* 消息列与条目间距：值照抄 dsh
+   packages/client/ui-chat/src/client/chat/ChatView.module.css（.scroll / .column）
+   与 packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css
+   （--dsh-chat-content-width）。 */
+
+.column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: var(--dsh-chat-content-width, min(calc(100% - 32px), 920px));
+  margin: 0 auto;
+  padding: 16px;
+}
+
+/* 相邻块默认 12px；过程行两侧 16px（dsh 的 turn-process clearance）。 */
+.column > * + * { margin-top: var(--dsh-chat-flow-gap, 12px); }
+.column > button[data-turn-process] { margin-top: 16px; }
+.column > button[data-turn-process] + * { margin-top: 16px; }

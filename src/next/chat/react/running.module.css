@@ -1,0 +1,40 @@
+/* 进行中状态行：值照抄 dsh packages/client/ui-chat/src/client/chat/ChatView.module.css 的 .running。
+   dsh 的 .running 混在一个 700+ 行的模块里且强耦合上游布局变量，所以这里只搬这一段，
+   变量名保持 --dsh-* 原样，方便以后对齐。 */
+
+.running {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  color: var(--dsw-alias-label-deep-diving);
+  font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
+  line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+}
+
+/* dsh 用 TextShimmer（ui-primitives）做流光；这里用同色双停渐变实现同样观感。 */
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--dsw-alias-label-deep-diving) 0%,
+    var(--dsw-alias-label-deep-diving-shimmer) 50%,
+    var(--dsw-alias-label-deep-diving) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: chatv2-shimmer 2.2s linear infinite;
+}
+
+@keyframes chatv2-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}

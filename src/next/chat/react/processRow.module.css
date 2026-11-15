@@ -1,0 +1,49 @@
+/* 过程子行排版。
+   dsh 的 ReasoningRow.module.css 只负责「思考正文」，行首 16px 图标槽 + 6px 间距
+   来自它配合的 DisclosureRow；那一个我们没搬（它绑着 dsh 的披露状态机）。
+   所以这里按 dsh 的度量补齐：
+     - 行首槽 16px + delta，图标 14px（ChatGroupSeat.module.css 的 .leading）
+     - 标题 gap 6px（同上 .title 的 gap）
+     - 摘要字号 secondary 13px / 行高 20px（ReasoningRow.module.css 的 .summary）
+     - 展开正文左缩进 22px = 16 + 6（ReasoningRow.module.css 的 .thinkBody: 22px） */
+
+.row { display: flex; flex-direction: column; }
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.leading {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+  color: inherit;
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+  color: var(--dsw-alias-label-secondary);
+}
+
+.detail {
+  padding: 4px 0 4px calc(22px + var(--dsh-content-font-delta, 0px));
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

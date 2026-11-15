@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatV2 会话流预览</title>
+<link rel="stylesheet" href="./chat-v2.css">
+</head>
+<body>
+<div class="preview-bar">
+  <b style="color:var(--v2-text)">会话流 ChatV2 预览</b>
+  <button id="mode-steps" aria-pressed="true" type="button">工作步骤</button>
+  <button id="mode-full" aria-pressed="false" type="button">完全展开</button>
+  <label style="display:flex;align-items:center;gap:6px;margin-left:auto">
+    <input id="with-unknown" type="checkbox"> 含未知节点
+  </label>
+</div>
+<div id="app"></div>
+<script type="module">
+  import { renderChat } from './render.mjs';
+  import { FIXTURE_TURNS, FIXTURE_WITH_UNKNOWN } from './fixture.mjs';
+
+  const app = document.getElementById('app');
+  const params = new URLSearchParams(location.search);
+  let mode = params.get('mode') === 'full' ? 'full' : 'steps';
+  let turns = FIXTURE_TURNS;
+
+  const draw = () => {
+    app.replaceChildren(renderChat(turns, mode));
+    for (const id of ['steps', 'full']) {
+      document.getElementById(`mode-${id}`).setAttribute('aria-pressed', String(mode === id));
+    }
+  };
+
+  document.getElementById('mode-steps').addEventListener('click', () => { mode = 'steps'; draw(); });
+  document.getElementById('mode-full').addEventListener('click', () => { mode = 'full'; draw(); });
+  document.getElementById('with-unknown').addEventListener('change', (event) => {
+    turns = event.target.checked ? FIXTURE_WITH_UNKNOWN : FIXTURE_TURNS;
+    draw();
+  });
+
+  draw();
+</script>
+</body>
+</html>
