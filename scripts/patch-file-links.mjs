@@ -48,13 +48,16 @@ export function patchFileLinksRenderer(source) {
   const start = source.indexOf('const FilePathLink = ');
   const end = source.indexOf('FilePathLink.displayName', start);
   if (start < 0 || end < start) throw new Error('FilePathLink layout changed');
+  // helperStart must reach back to the earliest injected declaration, otherwise a
+  // rerun starts after fileLinkModifier and declares it a second time.
   const oldHelper = source.indexOf('async function revealChatLocation(');
-  const newHelper = source.indexOf('async function openChatLocation(');
-  const helperStart = oldHelper >= 0 ? oldHelper : newHelper >= 0 ? newHelper : start;
-  source = source.slice(0, helperStart) + `async function openChatLocation(filePath, line, col, directory = false) {
+  const injected = ['const fileLinkModifier = ', 'async function openChatLocation(']
+    .map(token => source.indexOf(token, start - 4000)).filter(i => i >= 0);
+  const helperStart = oldHelper >= 0 ? oldHelper : injected.length ? Math.min(...injected) : start;
+  source = source.slice(0, helperStart) + `async function openChatLocation(filePath, line, col, directory = false, reveal = false) {
   const context = getCurrentFileManagerContext();
   return openChatFile({
-    path: filePath, line, col,
+    path: filePath, line, col, reveal,
     resolve: async path => { const target = await resolveChatFilePath(path); return directory ? { ...target, kind: "directory" } : target; },
     prepare: path => window.development.chatFiles.prepare(path, context),
     files: useFileManagerStore.getState(),
@@ -62,13 +65,15 @@ export function patchFileLinksRenderer(source) {
     notify: (message, kind) => useUIStore.getState().showToast(message, kind)
   });
 }
+const fileLinkModifier = event => !!event && (event.ctrlKey || event.metaKey);
+const fileLinkModifierLabel = () => /Mac/i.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
 const FilePathLink = ({ display, filePath, line: line2, col }) => {
-  const handleClick = reactExports.useCallback(() => openChatLocation(filePath, line2, col), [filePath, line2, col]);
+  const handleClick = reactExports.useCallback(event => openChatLocation(filePath, line2, col, false, fileLinkModifier(event)), [filePath, line2, col]);
   const resolved = resolvePathWithSession(filePath);
   return jsxRuntimeExports.jsx("button", {
     type: "button",
     onClick: handleClick,
-    title: \`在侧边栏打开：\${resolved}\`,
+    title: \`点击在侧边栏打开；按住 \${fileLinkModifierLabel()} 点击在文件管理器中定位：\${resolved}\`,
     className: "markdown-filepath-link markdown-inline-code cursor-pointer text-accent-blue hover:text-accent-blue/80 hover:underline",
     children: display
   });
@@ -84,17 +89,31 @@ const FilePathLink = ({ display, filePath, line: line2, col }) => {
   const blockStart = ['      const st2 = ', '      const reveal = ', '      const openLocal = '].map(token => anchor.indexOf(token)).filter(i => i >= 0).sort((a,b) => a-b)[0];
   const blockEnd = anchor.indexOf('      if (decision === "prevent")', blockStart);
   if (blockStart == null || blockEnd < blockStart) throw new Error('Markdown anchor click layout changed');
-  anchor = anchor.slice(0, blockStart) + `      const openLocal = (path, line, col) => { void openChatLocation(path, line, col, /[/\\\\]$/.test(href || "")); };
+  anchor = anchor.slice(0, blockStart) + `      const reveal = fileLinkModifier(event2);
+      const openLocal = (path, line, col) => { void openChatLocation(path, line, col, /[/\\\\]$/.test(href || ""), reveal); };
       const decision = handleMarkdownLinkClick({
         href,
         cwd: getSessionBase(),
-        modifier: false,
+        modifier: reveal,
         openers: { openFileInTab: openLocal, openHtmlPreview: openLocal, openPath: openLocal, openExternal: openExternalLink }
       });
 ` + anchor.slice(blockEnd);
-  anchor = anchor.replace('        title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? "在文件夹中显示" : void 0,\n', '');
-  if (!anchor.includes('title: resolveMarkdownHref')) anchor = anchor.replace('        href,\n        ...rest,', '        href,\n        title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? "在侧边栏打开文件；文件夹在资源管理器中打开" : void 0,\n        ...rest,');
+  // 提示文案有两代历史版本，替换时两种都要认；否则旧版残留会让提示与行为不一致。
+  const hint = '`点击在侧边栏打开；按住 ${fileLinkModifierLabel()} 点击在文件管理器中定位`';
+  if (!anchor.includes(hint)) {
+    const legacy = [
+      'title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? "在文件夹中显示" : void 0,',
+      'title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? "在侧边栏打开文件；文件夹在资源管理器中打开" : void 0,'
+    ].find(token => anchor.includes(token));
+    if (legacy) anchor = anchor.replace(legacy, `title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? ${hint} : void 0,`);
+    else anchor = anchor.replace('        href,\n        ...rest,', `        href,\n        title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? ${hint} : void 0,\n        ...rest,`);
+  }
   source = source.slice(0, anchorStart) + anchor + source.slice(anchorEnd);
+  // Tool rows expose the same file name as a clickable link. Give it the same
+  // modifier behaviour, otherwise Ctrl+click works in prose but not here.
+  source = once(source,
+    '                  openFileInTab(filePath, { revealInExplorer: true });\n                },\n                children: fileName',
+    '                  if (fileLinkModifier(event2)) { void window.shineAI.fileManager.showInFolder(filePath, getCurrentFileManagerContext()); return; }\n                  openFileInTab(filePath, { revealInExplorer: true });\n                },\n                children: fileName');
   return once(source,
     '    return buildReadState(result2 ?? { error: EMPTY_READ_ERROR }, path2);',
     '    const state = buildReadState(result2 ?? { error: EMPTY_READ_ERROR }, path2);\n    return result2?.readOnly ? { ...state, isEditable: false } : state;');

@@ -31,7 +31,7 @@ try {
   report.preview = (await page.locator('body').innerText()).slice(0,5000);
   report.checks.noRendererFailure = !/渲染失败|module not found|not a function/.test(report.preview) && report.errors.length===0;
   report.checks.renderer = true;
-  report.checks.developmentBanner = await page.locator('#dev-edition-banner').isVisible();
+  report.checks.developmentBannerRemoved = await page.locator('#dev-edition-banner').count() === 0;
   report.checks.sandbox = report.windows.windows.every(w => w.preferences.sandbox && !w.preferences.nodeIntegration && w.preferences.contextIsolation);
   report.checks.dataIsolation = report.windows.userData === dataDir;
   report.checks.officialCloudRemoved = report.runtime.officialCloud === 'removed';

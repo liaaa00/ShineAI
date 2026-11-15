@@ -55,7 +55,7 @@ try {
   const runtime=await page.evaluate(()=>window.development.getRuntimeInfo());
   assert.equal(runtime.release,JSON.parse(fs.readFileSync(path.join(root,'src/main/runtime/release.json'),'utf8')).release);assert.equal(runtime.abi,'149');assert.equal(runtime.userData,data);
   assert.equal(await app.evaluate(({app})=>app.isPackaged),true);
-  assert.ok(await page.getByText(/全局外观版 7/).count());
+  assert.equal(await page.locator('#dev-edition-banner').count(),0,'packaged shell carries no corner edition badge');
   report.checks.extractedPackagedApplicationLaunches=true;
   await app.close();app=null;
   console.log('Packaged release and isolation verified. Checking local settings and connection validation…');

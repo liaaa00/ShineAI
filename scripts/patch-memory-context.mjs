@@ -14,6 +14,16 @@ function region(source, from, until, transform) {
   return source.slice(0, start) + transform(source.slice(start, end)) + source.slice(end);
 }
 export function patchMemoryContextMain(source) {
+  source = region(source, '["extractPreferenceSignals"](a02){', '["formatInterventionDecision"]', block => {
+    const patterns = `/^(?:请)?(?:回答|回复|答复)(?:得)?(?:简洁|简短|精简)(?:一点|些|点)?[。！!]?$/i,/^(?:请)?(?:简洁|简短|精简)(?:一点|些|点)?(?:地)?(?:回答|回复|答复)[。！!]?$/i,/别(?:老|总是|总)(?:给(?:我)?(?:代码|代码里).{0,5}(?:加|添加|写).{0,3}(?:注释|注解)|在代码.{0,5}(?:加|添加|写).{0,3}(?:注释|注解))/i,/以后(?:回答|回复|答复).{0,5}(?:短一些|简短些|简洁点|精简些|简短一点)/i,`;
+    if (block.includes(patterns)) return block;
+    return once(block, 'a04=[', `a04=[${patterns}`);
+  });
+  const sessionEndCandidates = `a08=this["extractPreferenceSignals"](a07),zzSessionEndCandidates=${policy}.selectSessionEndPreferenceCandidates(a08);zzSessionEndCandidates.truncatedCount&&console.warn("[Butler] Session-end memory candidates truncated:",zzSessionEndCandidates.truncatedCount);for(const a0b of zzSessionEndCandidates.candidates)`;
+  if (!source.includes(sessionEndCandidates)) {
+    if (source.includes('a08=this["extractPreferenceSignals"](a07)["slice"](0x0,0x2);for(const a0b of a08)')) source = once(source, 'a08=this["extractPreferenceSignals"](a07)["slice"](0x0,0x2);for(const a0b of a08)', sessionEndCandidates);
+    else source = once(source, 'a08=this["extractPreferenceSignals"](a07);for(const a0b of a08)', sessionEndCandidates);
+  }
   source = once(source, 'a02?.["memoryRootDir"]||i["homedir"]()+("/.shineai/butler/memory")', `a02?.["memoryRootDir"]||${policy}.butlerDirectory("memory")`);
   source = once(source, 'const Xj=a["join"](i["homedir"](),".shineai","butler","knowledge")', `const Xj=${policy}.butlerDirectory("knowledge")`);
   source = once(source, 'static ["BUTLER_DATA_DIR"]=a["join"](i[\'homedir\'](),".shineai","butler")', `static ["BUTLER_DATA_DIR"]=${policy}.butlerDirectory()`);
@@ -50,9 +60,15 @@ export function patchMemoryContextMain(source) {
     block = once(block, `'reason':"落库失败，可重试",`, `'reasonCode':"persistence_failed",'reason':"落库失败，可重试",`);
     return block;
   });
+  source = region(source, '["pumpAutoMemoryEvaluations"](){', 'async["triggerMemoryEvaluation"]', block =>
+    once(block, 'console["warn"]("[Butler] queued memory evaluation failed:",a03)', `${policy}.logAutomaticEvaluation("queue","evaluation_failed")`));
   source = region(source, 'async["runMemoryEvaluation"]', '["enqueueSessionEndPromotion"]', block => {
     block = once(block, 'const bbi=a7z;this["activeMemoryEvals"]++;', `const bbi=a7z;if(a03?.source==="system_internal"||["sensitive_content","raw_output"].includes(${policy}.validateCandidate(a02).reason))return;this["activeMemoryEvals"]++;`);
-    return once(block, 'return void this["tryDemoteSameSubjectOnCompletion"](a0h,a0g,a07);', `return void (${policy}.validate(a0h,{explicitRemember:a05}).reason==="mutable_world_state"&&this["tryDemoteSameSubjectOnCompletion"](a0h,a0g,a07));`);
+    block = once(block, 'this["activeMemoryEvals"]++;try{', 'this["activeMemoryEvals"]++;let zzMemoryStage="evaluation";try{');
+    block = once(block, 'if(a0d["worthRemembering"]){', `if(a0d?.evaluationStatus==="error")return void ${policy}.logAutomaticEvaluation("evaluation",a0d.reasonCode);if(!a0d["worthRemembering"])return void ${policy}.logAutomaticEvaluation("evaluation","no_durable_claim");if(a0d["worthRemembering"]){`);
+    block = once(block, 'return void this["tryDemoteSameSubjectOnCompletion"](a0h,a0g,a07);', `return void (${policy}.validate(a0h,{explicitRemember:a05}).reason==="mutable_world_state"&&this["tryDemoteSameSubjectOnCompletion"](a0h,a0g,a07));`);
+    block = once(block, 'const a0s=a06["upsertMemory"](a0r);if(a0q)return;', `zzMemoryStage="persistence";const a0s=a06["upsertMemory"](a0r);if(!["inserted","merged"].includes(a0s?.action)||!a0s.memory?.id)return void ${policy}.logAutomaticEvaluation("persistence","persistence_failed");${policy}.logAutomaticEvaluation("persistence",a0q?"pending_review":a0s.action);if(a0q)return;`);
+    return once(block, 'console["warn"]("[Butler] Memory evaluation failed:",a0t);', `${policy}.logAutomaticEvaluation(zzMemoryStage,zzMemoryStage==="persistence"?"persistence_failed":"evaluation_failed");`);
   });
   // Feedback is based on actual action/pending/id, never just ok:true.
   source = once(source, '"- 需要「记住/忘掉」时调用 memory_save / memory_forget，禁止只口头确认。",', '"- 需要「记住/忘掉」时调用 memory_save / memory_forget，禁止只口头确认。","- 保存结果以 outcome/action/pending/persisted 为准，不能只看 ok。只有 saved/updated 且 persisted=true 才能说本次已保存；pending 是尚未确认，duplicate 是已有重复项；skipped/rejected/error 不得说已记住。",');

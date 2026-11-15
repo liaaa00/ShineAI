@@ -5,6 +5,10 @@ function once(s,from,to){if(s.includes(to))return s;if(s.split(from).length!==2)
 const flow='require("./extensions/running-input.cjs")';
 export function patchRunningInputMain(s){
  s=once(s,`this['database']=a02,this["sessionMemory"]=new xz`, `this['database']=a02,${flow}.installManager(this),this["sessionMemory"]=new xz`);
+ // Claude Code 的 SDK 输入流是"当前轮"的队列：一轮收尾时塞进去的消息不会被执行，
+ // 而管理层队列已把它移走，于是消息静默丢失。改为只在本轮结束的安全边界发送，
+ // 与 WorkBuddy 的 drainLeftoverQueue 一致（排队是"下一轮"，不是"塞进正在收尾的这轮"）。
+ s=once(s,"'nativeSkillDir':\".claude/commands\"},'nativeFileTools':!0x0,'liveRunningInput':!0x0}],[\"codex\"", "'nativeSkillDir':\".claude/commands\"},'nativeFileTools':!0x0,'liveRunningInput':!0x1}],[\"codex\"");
  // Read at the start of a request round, not just after a tool round. Messages
  // that arrive during retry/backoff are also included at the next safe boundary.
  s=once(s,'for(const a0G of this["roundInputSource"]?.()??[])this["contextManager"]["addMessage"]({\'role\':"user",\'content\':a0G});', '/* Running input is collected before building the next request. */');
@@ -25,7 +29,8 @@ export function patchRunningInputRenderer(s){
  // Other conversation modules may add their initializer before ConversationView.
  // Detect this declaration independently of its adjacency to that component.
  if(!s.includes('const {useSendPreview,SendPreview}=createSendPreviewUI('))s=once(s,'const ConversationView = ({ sessionId,', 'const {useSendPreview,SendPreview}=createSendPreviewUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});\nconst ConversationView = ({ sessionId,');
- s=once(s,'  } = useConversation(sessionId);\n  const [resuming,', '  } = useConversation(sessionId);\n  const sendPreview = useSendPreview(sessionId,messages2);\n  const [resuming,');
+ s=s.replace('  const sendPreview = useSendPreview(sessionId,messages2);','  const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);');
+ s=once(s,'  } = useConversation(sessionId);\n  const [resuming,', '  } = useConversation(sessionId);\n  const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);\n  const [resuming,');
  s=once(s,'const sendWithSmartScheduling = reactExports.useCallback(async (text2, options2) => {','const sendWithSmartScheduling = reactExports.useCallback((text2, options2) => sendPreview.run(text2,options2,async () => {');
  s=once(s,'    await refreshQueue();\n  }, [\n    reloadConversation,','    await refreshQueue();\n    return dispatch2;\n  }), [\n    reloadConversation,');
  const sendStart=s.indexOf('const sendWithSmartScheduling ='),sendEnd=s.indexOf('  const handleDecisionTableSubmit',sendStart);
@@ -76,6 +81,8 @@ export function patchRunningInputRenderer(s){
  s=s.slice(0,withdrawalSendStart)+withdrawalSend+s.slice(withdrawalSendEnd);
  s=patchStopButtonLayout(s);
  s=once(s,'text: "已插入当前运行输入流，AI 会在当前回合接收"','text: "消息已排队，等待后续模型请求"');
+ // 排队即"本轮结束后自动发送"：文案要说清会自动执行，否则看起来像消息丢了。
+ s=once(s,'return { state: "queue_after_turn", text: "当前任务执行中，消息已排队" };','return { state: "queue_after_turn", text: instance.language.startsWith("zh") ? "当前任务执行中 · 本轮结束后自动发送" : "Running · sends automatically when this turn ends" };');
  s=s.replaceAll('已插入当前运行输入流 · AI 会在当前回合接收','消息已排队 · 等待后续模型请求').replaceAll('Inserted into the running input stream · the AI will receive it this turn','Queued · waiting for a subsequent model request');
  // Existing eight-second optimistic notices must not look like delivery proof.
  s=s.replaceAll('已插入当前运行输入流','消息已排队').replaceAll('AI 会在当前回合接收','等待后续模型请求').replaceAll('等待后续模型请求（不是等待下一轮）','等待后续模型请求').replaceAll('Inserted into the current running input stream · the AI receives it this turn (not the next round)','Queued · waiting for a subsequent model request');
@@ -95,6 +102,8 @@ function patchStopButtonLayout(s){
 }
 export function patchRunningInputPreload(s){
  if(!s.includes('inputFlow: {'))s=once(s,'getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),',`inputFlow: {get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},\n  getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),`);
+ // Settling must not depend on the resolve flow already being present.
+ if(!s.includes('dev:input-flow:settle'))s=once(s,'dev:input-flow:resolve",id,inputId,action),','dev:input-flow:resolve",id,inputId,action),settle:(id)=>electron.ipcRenderer.invoke("dev:input-flow:settle",id),');
  if(s.includes('resolve:(id,inputId,action)'))return s;
  s=once(s,'inputFlow: {get:', 'inputFlow: {cancel:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:cancel",id,inputId),get:');
  return once(s,'dev:input-flow:cancel",id,inputId),get:', 'dev:input-flow:cancel",id,inputId),resolve:(id,inputId,action)=>electron.ipcRenderer.invoke("dev:input-flow:resolve",id,inputId,action),get:');

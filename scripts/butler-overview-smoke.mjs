@@ -25,8 +25,8 @@ async function openFloat() {
   await float.locator('div[title="左键打开任务总览，右键打开菜单"]').waitFor();
 }
 async function collapsed(label) {
-  await until(async () => await float.evaluate(() => Math.abs(innerWidth - 80) <= 1 && Math.abs(innerHeight - 80) <= 1 && document.documentElement.dataset.butlerView === 'avatar'), 'collapsed size');
-  assert.equal(await float.locator('#dev-edition-banner').isVisible(), false);
+  await until(async () => await float.evaluate(() => Math.abs(innerWidth - 148) <= 1 && Math.abs(innerHeight - 80) <= 1 && document.documentElement.dataset.butlerView === 'avatar'), 'collapsed size');
+  assert.equal(await float.locator('#dev-edition-banner').count(), 0);
   const surfaces = await float.evaluate(() => {
     // The material adapter may serialize transparent colors as rgba, oklab or
     // color(srgb). Measure alpha instead of depending on a CSS serialization.
@@ -61,7 +61,7 @@ try {
   }
   ({ app, page } = await openTestApp(data, { auth: 19819, meeting: 18619 }, installed ? 'E:/AI/ShineAI/ShineAI.exe' : undefined));
   page.on('pageerror', e => report.errors.push(e.message)); await completeOnboarding(page);
-  assert.equal(await page.locator('#dev-edition-banner').isVisible(), true, 'main window keeps its edition label');
+  assert.equal(await page.locator('#dev-edition-banner').count(), 0, 'main window carries no edition badge');
   await openFloat(); await collapsed('collapsed-no-wallpaper');
   report.checks.collapsedPetHasNoBannerOrRectangularFill = true;
 
@@ -84,7 +84,7 @@ try {
   assert.equal(await float.locator('[data-task-id="overview-error"]').getByTestId('butler-real-progress').count(), 0);
   assert.match(await float.locator('[data-task-id="overview-progress"]').innerText(), /42%/);
   assert.match(await float.locator('[data-task-id="overview-complete"]').innerText(), /100%/);
-  assert.equal(await float.locator('#dev-edition-banner').isVisible(), false);
+  assert.equal(await float.locator('#dev-edition-banner').count(), 0);
   assert.equal(await float.evaluate(() => getComputedStyle(document.querySelector('#dev-background')).display), 'block', 'expanded overview retains wallpaper');
   assert.match(await float.locator('button').filter({ hasText: '空闲/暂停' }).innerText(), /1/);
   await float.screenshot({ path: path.join(dir, 'overview-ready.png') });

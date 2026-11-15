@@ -117,7 +117,9 @@ preloadCode = preloadCode.replace('getRuntimeInfo: () => electron.ipcRenderer.in
 fs.writeFileSync(preload, preloadCode);
 const html = path.join(root, 'src/renderer/index.html');
 let htmlCode = fs.readFileSync(html, 'utf8').replace('<title>ShineAI</title>', '<title>ShineAI 1.0.6</title>');
-if (!htmlCode.includes('dev-edition-banner')) htmlCode = htmlCode.replace('<div id="root"></div>', '<div id="root"></div>\n    <div id="dev-edition-banner" style="position:fixed;bottom:4px;right:8px;z-index:2147483640;font-size:11px;pointer-events:none;color:#8ab4f8;background:#101827d9;padding:3px 8px;border-radius:5px">本地开发版 1.0.6 · AI 需自备账号或 API Key · 官方云服务需真实登录</div>');
+// The edition label used to be painted as a fixed corner badge here. It sat on top of
+// the composer and the sidebar footer, so the shell now stands on its own.
+htmlCode = htmlCode.replace(/\s*<div id="dev-edition-banner"[^>]*>[^<]*<\/div>/, '');
 fs.writeFileSync(html, htmlCode);
 console.log('Applied isolated development configuration, local identity and sandbox transforms');
 removeOfficialCloud();
@@ -133,13 +135,42 @@ await import('./patch-webapp-testing.mjs').then(module => module.patchWebappTest
 await import('./patch-execution-experience.mjs').then(module => module.patchExecutionFiles());
 await import('./patch-startup-screen.mjs').then(module => module.patchStartupFiles());
 await import('./patch-running-input.mjs').then(module => module.patchRunningInputFiles());
+// Compaction must measure the live context, not cumulative billing, and must say so while queued.
+await import('./patch-compact-queue.mjs').then(module => module.patchCompactQueueFiles());
 await import('./patch-diagram-viewer.mjs').then(module => module.patchDiagramViewerFiles());
 await import('./patch-background-tools.mjs').then(module => module.patchBackgroundFiles());
 await import('./patch-task-progress.mjs').then(module => module.patchTaskProgressFiles());
 await import('./patch-butler-overview.mjs').then(module => module.patchButlerFiles());
+// The briefing must name real work and must not report idle sessions as todos.
+await import('./patch-briefing.mjs').then(module => module.patchBriefing());
+// Chat bubbles render the small amount of markup the assistant emits.
+await import('./patch-chat-markdown.mjs').then(module => module.patchChatMarkdown());
 await import('./patch-pet-persona.mjs').then(module => module.patchPetFiles());
 await import('./patch-memory-context.mjs').then(module => module.patchMemoryContextFiles());
 await import('./patch-browser-input.mjs').then(module => module.patchBrowserInputFiles());
 await import('./patch-chat-images.mjs').then(module => module.patchChatImagesFiles());
 await import('./patch-upstream108.mjs').then(module => module.patchUpstream108Files());
+await import('./patch-local-cli-status.mjs').then(module => module.patchLocalCliStatusFiles());
+await import('./patch-local-cli-status-ui.mjs').then(module => module.patchLocalCliStatusRenderer());
+await import('./patch-project-run.mjs').then(module => module.patchProjectRunFiles());
+await import('./remove-gemini-login.mjs').then(module => module.removeGeminiLogin());
+await import('./patch-resident.mjs').then(module => module.patchResidentFiles());
+await import('./patch-resident-ui.mjs').then(module => module.patchResidentUI());
+await import('./patch-direct-image.mjs').then(module => module.patchDirectImage());
+await import('./patch-image-async-mcp.mjs').then(module => module.patchImageAsyncMCP());
+await import('./patch-chat-sync.mjs').then(module => module.patchChatSync());
+await import('./patch-chat-sync-ui.mjs').then(module => module.patchChatSyncUI());
 await import('./patch-memory108.mjs').then(module => module.patchMemory108Files());
+await import('./patch-sidebar-workbuddy.mjs').then(module => module.patchSidebarWorkbuddyFiles());
+await import('./patch-chat-noise.mjs').then(module => module.patchChatNoiseFiles());
+// A failed navigation must explain itself instead of showing an empty native view.
+await import('./patch-browser-error.mjs').then(module => module.patchBrowserError());
+await import('./patch-chat-stream-layout.mjs').then(module => module.patchChatStreamLayoutFiles());
+// Windows paths contain backslashes, which Markdown eats as escapes: \_dist renders as _dist.
+await import('./patch-windows-path-escapes.mjs').then(module => module.patchWindowsPathEscapesFiles());
+// Derived sessions never wrote parentSessionId, so the resident "back to main session" breadcrumb
+// stayed hidden; also adds "derive into side chat" (source stays in the main pane, derived opens beside it).
+await import('./patch-derived-session-nav.mjs').then(module => module.patchDerivedSessionNavFiles());
+// The upstream "Plan 文档" entry is a fixed pill at bottom-24, which lands on top of the
+// taller composer; move it into the composer chip row so nothing floats over the input.
+await import('./patch-plan-doc-toolbar.mjs').then(module => module.patchPlanDocToolbarFiles());

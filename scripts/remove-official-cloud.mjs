@@ -89,9 +89,7 @@ export function removeOfficialCloud() {
     console.log(`Removed ${outer.length} cloud-only controls from the published UI.`);
   }
   fs.writeFileSync(rendererFile, renderer);
-  const htmlFile = path.join(root, 'src/renderer/index.html');
-  const html = fs.readFileSync(htmlFile, 'utf8').replace('本地开发版 1.0.6 · AI 需自备账号或 API Key · 官方云服务需真实登录', '本地开发版 1.0.6 · 已移除官方云服务 · AI 使用自备服务商').replace('本地开发版 1.0.6 · 已移除官方云服务', '本地开发版 1.0.6 · 全局外观版 7 · 已移除官方云服务');
-  fs.writeFileSync(htmlFile, html);
+  // The corner edition badge was removed from the shell, so the HTML keeps no edition label to relabel.
   console.log('Removed hosted identity, collaboration, telemetry, meeting and updater implementations; local AI providers retained.');
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) removeOfficialCloud();

@@ -32,11 +32,23 @@ export function patchUpstream108Files(){
   fs.writeFileSync(preload,pre);
   const file=path.join(root,'src/renderer/assets/index-0LVJEr5c.js');let ui=fs.readFileSync(file,'utf8');
   const share=JSON.parse(fs.readFileSync(path.join(root,'src/main/upstream108/import-manifest.json'),'utf8')).uiShared;
-  ui=once(ui,'const hash = window.location.hash;',`const local108Upstream = createUpstream108UI({${share.join(',')}});\nconst local108Controls = createLocal108Controls({reactExports,jsxRuntimeExports,useUIStore,useSessionStore,upstream:local108Upstream});\nconst hash = window.location.hash;`);
+  // 两条声明分开判存在：resident 补丁会把 residentUI 插到中间，
+  // 而 share 列表也可能随上游变化，用「整块字符串是否出现」判断会误判为未注入、
+  // 重跑时插出第二条 const local108Upstream，直接让 bundle 语法报重复声明。
+  const anchoredOnce=(source,marker,from,to)=>{
+    if(source.includes(marker))return source;
+    if(source.split(from).length!==2)throw Error('Local 1.0.8 integration anchor changed: '+from.slice(0,90));
+    return source.replace(from,to);
+  };
+  ui=anchoredOnce(ui,'const local108Upstream = createUpstream108UI(','const hash = window.location.hash;',`const local108Upstream = createUpstream108UI({${share.join(',')}});\nconst hash = window.location.hash;`);
+  ui=anchoredOnce(ui,'const local108Controls = createLocal108Controls(','const hash = window.location.hash;',`const local108Controls = createLocal108Controls({reactExports,jsxRuntimeExports,useUIStore,useSessionStore,upstream:local108Upstream});\nconst hash = window.location.hash;`);
   if(!ui.includes('import { createUpstream108UI }'))ui='import { createUpstream108UI } from "./upstream108.js";\nimport { createLocal108Controls } from "./upstream108-controls.js";\n'+ui;
-  ui=once(ui,'const TAB_TO_NAV = {','const TAB_TO_NAV = {\n  "web-llm":"web-llm", "daily-board":"daily-board",');
-  ui=once(ui,'const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([','const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([\n  "web-llm", "daily-board",');
-  ui=once(ui,'const buildNavCategories = (t2) => [','const buildNavCategories = (t2) => [\n  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"}]},');
+  // 这三处不能按「整块 to 字符串是否已存在」判断幂等：resident 补丁会在同一个
+  // 锚点里再插 "resident" 一项，把整块字符串改掉，下一轮就会误判为未注入、
+  // TAB_TO_NAV / subTabs / 分类项各再插一遍，导致重复项和重复声明。
+  if (!ui.includes('"web-llm":"web-llm"')) ui=once(ui,'const TAB_TO_NAV = {','const TAB_TO_NAV = {\n  "web-llm":"web-llm", "daily-board":"daily-board",');
+  if (!ui.includes('"web-llm", "daily-board",')) ui=once(ui,'const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([','const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([\n  "web-llm", "daily-board",');
+  if (!ui.includes('id:"cat-local-tools"')) ui=once(ui,'const buildNavCategories = (t2) => [','const buildNavCategories = (t2) => [\n  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"}]},');
   ui=component(ui,'SettingsSurface',block=>once(block,'          activeNav === "general" &&','          activeNav === "web-llm" && jsxRuntimeExports.jsx(local108Upstream.WebLlmSettingsSection, {}),\n          activeNav === "daily-board" && jsxRuntimeExports.jsx(local108Controls.DailyBoardEntry, {}),\n          activeNav === "general" &&'));
   ui=component(ui,'App',block=>once(block,'    /* @__PURE__ */ jsxRuntimeExports.jsx(AppLayout, {}),','    /* @__PURE__ */ jsxRuntimeExports.jsx(AppLayout, {}),\n    jsxRuntimeExports.jsx(local108Controls.Global108Host, {}),'));
   ui=component(ui,'BrowserSettingsSection',block=>{
