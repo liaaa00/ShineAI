@@ -38,7 +38,10 @@ test('submitted records leave the queue UI independently of streaming, preservin
  const queued={id:'b',state:'submitted',canCancel:true,text:'保留这条待处理消息'};
  const interrupted={id:'c',state:'interrupted',canCancel:false,text:'上次关闭时未确认'};
  const failed={id:'d',state:'failed',text:'发送失败'};
- assert.deepEqual(visibleInputFlowItems([submitted,queued,interrupted,failed]),[queued,interrupted,failed]);
+ assert.deepEqual(visibleInputFlowItems([submitted,queued,interrupted,failed]),[queued,failed]);
+ // A restart can never prove delivery either way, so the banner is gone for
+ // good; the record stays in the ledger for recovery without nagging.
+ assert.deepEqual(visibleInputFlowItems([interrupted]),[]);
  assert.deepEqual(visibleInputFlowItems([submitted,{...submitted,id:'sent',state:'sent',sentAt:new Date().toISOString()}]),[]);
  assert.deepEqual(visibleInputFlowItems([queued,...Array.from({length:6},(_,i)=>({...submitted,id:'hidden-'+i}))]),[queued]);
  assert.deepEqual(visibleInputFlowItems([{...queued,canCancel:false}]),[]);
@@ -172,6 +175,8 @@ test('actual native update_plan accepts cancellation, requires matching input re
 test('patches remain idempotent on the current source and layout no longer floats into the plan',()=>{
  const main=fs.readFileSync(path.join(root,'src/main/index.js'),'utf8'),renderer=fs.readFileSync(path.join(root,'src/renderer/assets/index-0LVJEr5c.js'),'utf8'),preload=fs.readFileSync(path.join(root,'src/preload/index.js'),'utf8');
  assert.equal(patchRunningInputMain(main),main);assert.equal(patchRunningInputRenderer(renderer),renderer);assert.equal(patchRunningInputPreload(preload),preload);
+ const prior=renderer.replace('useSendPreview(sessionId,messages2,reloadConversation)','useSendPreview(sessionId,messages2)');
+ assert.notEqual(prior,renderer);assert.equal(patchRunningInputRenderer(prior),renderer);
  assert.doesNotMatch(renderer,/absolute -top-10 left-0 right-0 flex justify-center/);
 });
 
@@ -279,4 +284,198 @@ test('legacy queued notices are removed by exact input id, preserving identical 
  const notices=[{inputId:'one',text:'same'},{inputId:'two',text:'same'},{text:'untracked'}];
  assert.equal(pruneWithdrawnNotices(notices,[]),notices);
  assert.deepEqual(pruneWithdrawnNotices(notices,[{id:'one',state:'cancelled'}]),[notices[1],notices[2]]);
+});
+
+test('restart reconciles SDK inputs that the saved conversation proves were delivered',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shine-input-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const at=s=>new Date(Date.parse('2026-10-31T10:00:00Z')+s*1000).toISOString();
+ const ledger={sessionId:'s',revision:5,reviewedRevision:0,requestRevision:0,version:1,inputs:[
+  {id:'00000000-0000-4000-8000-000000000001',revision:1,text:'继续',state:'submitted',transport:'sdk',createdAt:at(0)},
+  {id:'00000000-0000-4000-8000-000000000002',revision:2,text:'继续',state:'interrupted',transport:'sdk',createdAt:at(1)},
+  {id:'00000000-0000-4000-8000-000000000003',revision:3,text:'改成"已作废"',state:'interrupted',transport:'sdk',createdAt:at(10)},
+  {id:'00000000-0000-4000-8000-000000000004',revision:4,text:'还没有回复的消息',state:'submitted',transport:'sdk',createdAt:at(20)},
+  {id:'00000000-0000-4000-8000-000000000005',revision:5,text:'从未入库',state:'interrupted',transport:'sdk',createdAt:at(30)}
+ ]};
+ const history=[
+  {role:'user',content:'继续',timestamp:at(-600)},          // older identical text must not count
+  {role:'assistant',content:'旧回复',timestamp:at(-590)},
+  {role:'user',content:'继续',timestamp:at(0)},
+  {role:'assistant',content:'好的',timestamp:at(2)},
+  {role:'user',content:'\n\n改成"已作废"',timestamp:at(10)}, // SDK may prepend whitespace
+  {role:'assistant',content:'已改',timestamp:at(12)},
+  {role:'user',content:'还没有回复的消息',timestamp:at(20)}
+ ];
+ flow.configureForTest(dir,{history:()=>history});
+ fs.mkdirSync(dir,{recursive:true});
+ const file=path.join(dir,require('node:crypto').createHash('sha256').update('s').digest('hex')+'.json');
+ fs.writeFileSync(file,JSON.stringify(ledger));
+ const states=Object.fromEntries(flow.snapshot('s').inputs.map(i=>[i.revision,i.state]));
+ assert.equal(states[1],'sent');          // first "继续" matched the row at its own time
+ assert.equal(states[2],'interrupted');   // second "继续" has no second saved row: stays unconfirmed
+ assert.equal(states[3],'sent');
+ assert.equal(states[4],'interrupted');   // saved but no reply yet: not proof of delivery
+ assert.equal(states[5],'interrupted');
+ const saved=JSON.parse(fs.readFileSync(file,'utf8'));
+ assert.equal(saved.inputs[0].confirmedBy,'conversation-history');
+ assert.ok(saved.inputs[0].sentAt);
+ assert.deepEqual(visibleInputFlowItems(flow.snapshot('s').inputs).map(i=>i.revision),[]);
+});
+
+test('live input-flow reads reconcile SDK history once without consuming an old identical receipt again',async t=>{
+ const rows=[],database={getConversationMessages:()=>rows};
+ const {manager,calls}=setup(t,{native:false,database});
+ const sender={isDestroyed:()=>false,send(){},once(){}},handlers=new Map();flow.register({handle:(name,fn)=>handlers.set(name,fn)});
+ const get=()=>handlers.get('dev:input-flow:get')({sender},'s');
+ const first=await manager.sendMessage('s','继续');
+ rows.push({role:'user',content:calls[0],timestamp:Date.now()},{role:'assistant',content:'完成',timestamp:Date.now()+1});
+ assert.equal(get().inputs[0].state,'sent');assert.equal(get().inputs[0].confirmedBy,'conversation-history');
+ const next=await manager.sendMessage('s','继续');
+ assert.equal(get().inputs.find(i=>i.id===next.inputId).state,'submitted');
+ assert.equal(get().inputs.find(i=>i.id===first.inputId).state,'sent');
+ rows.push({role:'user',content:calls[1],timestamp:Date.now()+2},{role:'assistant',content:'第二次完成',timestamp:Date.now()+3});
+ assert.equal(get().inputs.find(i=>i.id===next.inputId).state,'sent');
+});
+test('a saved local SDK row cannot confirm input while its physical queue still owns it',async t=>{
+ const rows=[],database={getConversationMessages:()=>rows};
+ const {manager,adapter,calls}=setup(t,{native:false,database});
+ const {inputId}=await manager.sendMessage('s','仍在队列');
+ adapter.inputStreams=new Map([['s',{queue:[{type:'user',message:{role:'user',content:calls[0]}}]}]]);
+ rows.push({role:'user',content:calls[0],timestamp:Date.now()},{role:'assistant',content:'上一轮回复',timestamp:Date.now()+1});
+ const handlers=new Map();flow.register({handle:(name,fn)=>handlers.set(name,fn)});
+ const sender={isDestroyed:()=>false,send(){},once(){}},get=()=>handlers.get('dev:input-flow:get')({sender},'s');
+ assert.equal(get().inputs.find(i=>i.id===inputId).state,'submitted');assert.equal(get().inputs[0].canCancel,true);
+ adapter.inputStreams.get('s').queue=[];assert.equal(get().inputs[0].state,'sent');
+});
+test('history matching reserves IDs, exact text and all prior ledger inputs across polling passes',()=>{
+ const createdAt=10000,items=[{id:'00000000-0000-4000-8000-000000000001',revision:1,text:'继续',createdAt},{id:'00000000-0000-4000-8000-000000000002',revision:2,text:'继续',createdAt}];
+ const marked=`<context-reminder data-shine-input="${items[1].id}" revision="2">policy</context-reminder>\n继续`;
+ const answer={role:'assistant',timestamp:11000,content:'完成'};
+ assert.deepEqual(flow.reconcileDelivered('s',items,[{role:'user',content:marked,timestamp:10000},answer]).map(r=>r.item.id),[items[1].id]);
+ assert.deepEqual(flow.reconcileDelivered('s',items,[{role:'user',content:'继续',timestamp:9999},answer]),[]);
+ assert.deepEqual(flow.reconcileDelivered('s',[{...items[0],text:'a  b'}],[{role:'user',content:'a b',timestamp:10000},answer]),[]);
+ assert.deepEqual(flow.reconcileDelivered('s',items,[{role:'user',content:'继续',timestamp:10000},answer]).map(r=>r.item.id),[items[0].id]);
+ assert.deepEqual(flow.reconcileDelivered('s',items,[{role:'user',content:'继续',timestamp:10000},{role:'user',content:'另一个问题',timestamp:10500},answer]),[]);
+});
+
+test('history reconciliation ignores native inputs and tolerates a broken history reader',()=>{
+ const at=s=>new Date(Date.parse('2026-10-31T10:00:00Z')+s*1000).toISOString();
+ const items=[{id:'a',text:'x',createdAt:at(0),transport:'native-api'}];
+ assert.deepEqual(flow.reconcileDelivered('s',items,[]),[]);
+ assert.deepEqual(flow.reconcileDelivered('s',items,null),[]);
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shine-input-'));
+ try{
+  flow.configureForTest(dir,{history:()=>{throw Error('db closed');}});
+  const file=path.join(dir,require('node:crypto').createHash('sha256').update('n').digest('hex')+'.json');
+  fs.writeFileSync(file,JSON.stringify({sessionId:'n',revision:1,reviewedRevision:0,requestRevision:0,version:1,inputs:[{id:'00000000-0000-4000-8000-00000000000a',revision:1,text:'x',state:'submitted',transport:'native-api',createdAt:at(0)}]}));
+  assert.equal(flow.snapshot('n').inputs[0].state,'interrupted');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});flow.configureForTest(os.tmpdir());}
+});
+
+test('an unconfirmed SDK handoff becomes recoverable once its turn is over',async t=>{
+ const {manager,session}=setup(t,{native:false,hasPlan:false});
+ const first=await manager.sendMessage('s','继续写');
+ assert.equal(flow.snapshot('s').inputs[0].state,'submitted');
+ assert.equal(flow.snapshot('s').inputs[0].canCancel,false,'handed-off input is not cancellable');
+ // While the session really runs, the handoff is still legitimately in flight.
+ session.status='running';
+ assert.equal(flow.settleOrphans('s',Date.now()+600000),false);
+ assert.equal(flow.snapshot('s').inputs[0].state,'submitted');
+ // The turn ended (model failed or the reply finished) with no receipt ever
+ // arriving. Inside the grace window it still waits.
+ session.status='waiting_input';
+ assert.equal(flow.settleOrphans('s'),false);
+ assert.equal(flow.snapshot('s').inputs[0].state,'submitted');
+ // Past the grace window the row surfaces as recoverable instead of vanishing
+ // from the queue forever, so the user can restore or retry it deliberately.
+ assert.equal(flow.settleOrphans('s',Date.now()+31000),true);
+ const settled=flow.snapshot('s').inputs[0];
+ assert.equal(settled.state,'interrupted');
+ assert.equal(settled.id,first.inputId);
+ assert.equal(settled.text,'继续写');
+ // A delivered input is never downgraded to "unconfirmed".
+ session.status='running';
+ const second=await manager.sendMessage('s','已经送达');
+ const revision=flow.snapshot('s').inputs.at(-1).revision;
+ flow.beginRequest('s',{messages:[{role:'user',content:`<context-reminder data-shine-input="${second.inputId}" revision="${revision}">p</context-reminder>\n已经送达`}]});
+ assert.equal(flow.snapshot('s').inputs.at(-1).state,'sent');
+ // Even after the turn ends, a confirmed delivery keeps its receipt.
+ session.status='waiting_input';
+ assert.equal(flow.settleOrphans('s',Date.now()+600000),false);
+ assert.equal(flow.snapshot('s').inputs.at(-1).state,'sent');
+});
+
+test('a failed turn settles its handed-off input immediately instead of queuing the next one',async t=>{
+ const {manager,session}=setup(t,{native:false,hasPlan:false});
+ const first=await manager.sendMessage('s','把密码重置');
+ assert.equal(flow.snapshot('s').inputs[0].state,'submitted');
+ // The provider failed: the session drops out of "running" with no receipt.
+ session.status='error';
+ // No grace window is needed: a failed turn will never deliver this input.
+ assert.equal(flow.settleOrphans('s'),true);
+ const settled=flow.snapshot('s').inputs[0];
+ assert.equal(settled.state,'interrupted');
+ assert.equal(settled.id,first.inputId);
+ assert.equal(settled.orphanReason,'turn_failed');
+ // It is now visible and recoverable rather than an invisible submitted row.
+ assert.equal(settled.canCancel,false);
+ assert.equal(flow.settleOrphans('s'),false,'settling is idempotent');
+});
+test('an abandoned running turn is sent directly instead of being parked',async t=>{
+ const {manager,adapter,calls,session}=setup(t,{native:false,hasPlan:false});
+ const native=adapter.sessions.get('s');
+ // API Error 499: the turn is gone but the status still claims "running".
+ session.status='running';native.status='running';
+ native.lastServerEventAt=Date.now()-120000;
+ const result=await manager.sendMessage('s','继续');
+ // The new message reaches the transport now; it is not left in a queue that
+ // no turn will ever drain.
+ assert.equal(calls.length,1);
+ assert.equal(flow.strip(calls[0]),'继续');
+ assert.notEqual(result.scheduled,true,'must not report the message as queued');
+ assert.equal(session.status,'waiting_input','the dead turn is no longer reported as running');
+});
+test('a live turn keeps its running status and is never treated as abandoned',async t=>{
+ const {manager,adapter,session}=setup(t,{native:false,hasPlan:false});
+ const native=adapter.sessions.get('s');
+ session.status='running';native.status='running';
+ // A turn with an active id is alive even after a long silence.
+ native.activeTurnId='turn-live';
+ native.lastServerEventAt=Date.now()-300000;
+ await manager.sendMessage('s','等这轮结束再发');
+ assert.equal(session.status,'running','a live turn must not be marked idle');
+ assert.equal(native.status,'running','the adapter status is untouched');
+});
+test('active tools also keep a turn alive',async t=>{
+ const {manager,adapter,session}=setup(t,{native:false,hasPlan:false});
+ const native=adapter.sessions.get('s');
+ session.status='running';native.status='running';
+ native.activeToolUseIds=new Set(['tool-1']);
+ native.lastServerEventAt=Date.now()-300000;
+ await manager.sendMessage('s','继续');
+ assert.equal(session.status,'running','a running tool is real evidence');
+});
+
+// Claude Code 的 SDK 输入流只服务"当前轮"：轮次正在收尾时把消息推进去，
+// SDK 不会再读，而管理层队列已移除它 → 消息静默消失（用户看到"发出但没响应"）。
+// 与 WorkBuddy 的 drainLeftoverQueue 对齐：运行中的消息只在轮次结束的安全边界发送。
+test('messages sent during a live Claude turn wait for the next turn boundary', () => {
+  const source = fs.readFileSync(path.join(root, 'src/main/index.js'), 'utf8');
+  const claude = source.slice(source.indexOf('"claude-code",{'), source.indexOf('["codex",{'));
+  assert.ok(
+    claude.includes("'liveRunningInput':!0x1"),
+    'claude-code must not hand mid-turn messages to the running SDK input stream',
+  );
+  assert.ok(
+    !claude.includes("'liveRunningInput':!0x0"),
+    'the live running-input capability must stay off for claude-code',
+  );
+  // The capability gate itself must still route to the scheduled queue when off.
+  assert.ok(source.includes('if(!this["shouldUseLiveRunningInputQueue"](a02))return!0x1;'));
+  // The scheduled queue is drained at every safe boundary.
+  assert.ok(source.includes('await this["flushScheduledMessages"](a02);'));
+});
+
+test('the running-input patch is idempotent for the capability change', () => {
+  const source = fs.readFileSync(path.join(root, 'src/main/index.js'), 'utf8');
+  assert.equal(patchRunningInputMain(source), source);
 });

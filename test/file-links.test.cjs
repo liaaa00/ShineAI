@@ -35,6 +35,40 @@ test('chat open failures are reported and never fall back to a native launcher',
   assert.deepEqual(notifications, [['Permission denied', 'error']]);
 });
 
+test('reveal mode locates the file without opening or executing it', async () => {
+  // Ctrl/Cmd+click must only select the item in the system file manager.
+  // Opening the file (or a preview tab) would be a different, riskier action.
+  const { openChatFile } = await helper;
+  const revealed = [];
+  const opened = [];
+  const result = await openChatFile({
+    path: 'docs/example.cmd',
+    reveal: true,
+    resolve: async () => ({ path: 'D:/workspace/docs/example.cmd', kind: 'file' }),
+    files: { openFileInTab: async p => opened.push(p), openFileAtLine: async p => opened.push(p) },
+    revealDirectory: async p => { revealed.push(p); return { success: true }; },
+    notify: () => assert.fail('should succeed')
+  });
+  assert.equal(result.success, true);
+  assert.deepEqual(revealed, ['D:\\workspace\\docs\\example.cmd']);
+  assert.deepEqual(opened, [], 'reveal must not open a file tab');
+});
+
+test('reveal mode reports a locate failure instead of silently opening the file', async () => {
+  const { openChatFile } = await helper;
+  const notifications = [];
+  const result = await openChatFile({
+    path: 'docs/example.md',
+    reveal: true,
+    resolve: async () => ({ path: 'D:/workspace/docs/example.md', kind: 'file' }),
+    files: { openFileInTab: () => assert.fail('must not open the file when locate fails') },
+    revealDirectory: async () => ({ success: false, error: '资源管理器不可用' }),
+    notify: (...args) => notifications.push(args)
+  });
+  assert.equal(result.success, false);
+  assert.deepEqual(notifications, [['资源管理器不可用', 'error']]);
+});
+
 test('file links select existing files without executing them; directories open directly', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shineai-reveal-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

@@ -74,3 +74,21 @@ test('cached image cannot follow redirected junctions or tampered cache contents
   const record=JSON.parse(fs.readFileSync(cache));record.image.dataUrl='data:image/png;base64,dGFtcGVyZWQ=';fs.writeFileSync(cache,JSON.stringify(record));
   assert.equal((await read({},payload)).kind,'error');
 });
+
+test('tool output only becomes a picture when the file actually reads back',async()=>{
+  const {extractImagePathsFromText}=await import('../src/renderer/assets/dev-chat-images.mjs');
+  // bash/python 源码里的文件名片段不能当图片（本次事故原文）。
+  assert.deepEqual(extractImagePathsFromText('cd /d/AI/SpaceApp/中转站 && cat > _q_wanprobe2.py << "EOF" import sys, json 1.png 2.png a.png'),[]);
+  assert.deepEqual(extractImagePathsFromText('见图 1.png'),[]);
+  assert.deepEqual(extractImagePathsFromText('D:/x/$name.png'),[]);
+  assert.equal(extractImagePathsFromText('截图：D:/AI/中转站/_login_shot.png')[0].path,'D:/AI/中转站/_login_shot.png');
+  assert.equal(extractImagePathsFromText('D:/中文 项目/登录 (1).png')[0].name,'登录 (1).png');
+
+  // 渲染层：readImage 读不到就不进列表，绝不把「图片加载失败」留在正文里。
+  const layout=fs.readFileSync(new URL('../src/renderer/assets/dev-chat-image-layout.mjs',import.meta.url),'utf8');
+  assert.match(layout,/image\.kind !== 'image'/);
+  assert.match(layout,/setLoaded\(items\.filter\(Boolean\)\)/);
+  assert.match(layout,/if \(!loaded\.length\) return null;/);
+  // 读成功的才传 data URL，避免 ChatImage 二次读盘。
+  assert.match(layout,/src: item\.src/);
+});

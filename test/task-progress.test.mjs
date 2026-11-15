@@ -21,7 +21,9 @@ test('runtime counts come from actual uses and results, not plan or percentages'
   const p = derive({ messages: [user, use('a', 'Read'), result('a'), use('b')] });
   assert.equal(p.stage, 'tool'); assert.equal(p.label, '正在执行命令');
   assert.equal(p.completed, 1); assert.equal(p.pending, 1); assert.equal(p.total, 2);
-  assert.match(p.summary, /1 个操作成功.*1 个进行中/);
+  // 工具组摘要已经给出操作计数，状态条不再重复同一批数字。
+  assert.doesNotMatch(p.summary, /1 个操作成功/);
+  assert.doesNotMatch(p.summary, /1 个进行中/);
   assert.equal(p.animate, true); assert.equal('percent' in p, false);
 });
 test('counts exclude older turns and results must match tool IDs', () => {
@@ -43,11 +45,20 @@ test('permission, question, pause, error and stop never show a running animation
     const p = derive({ streaming: true, ...input }); assert.equal(p.stage, stage); assert.equal(p.animate, false);
   }
 });
-test('reply ended is explicit and not a claim that all work succeeded', () => {
+test('a finished turn no longer keeps a status strip above the composer', () => {
+  // 与 WorkBuddy 对齐：过程信息由对话内的折叠头承载，输入框上方不再常驻状态框。
   const p = derive({ status: 'waiting_input', streaming: true, messages: [user, use('a'), result('a'), answer] });
   assert.equal(p.stage, 'complete'); assert.equal(p.animate, false); assert.equal(p.elapsed, 3);
-  assert.equal(p.label, '本轮回复已结束'); assert.match(p.summary, /以回复与验证结果为准/);
+  assert.equal(p.label, '本轮回复已结束');
+  assert.equal(p.visible, false, 'a finished turn must not show a strip');
   assert.doesNotMatch(p.label, /全部完成|任务成功/);
+});
+
+test('the strip only appears when the user has to act', () => {
+  assert.equal(derive({ pendingPermission: true }).visible, true, 'waiting for a permission needs the user');
+  assert.equal(derive({ pendingAskQuestion: true }).visible, true, 'waiting for an answer needs the user');
+  assert.equal(derive({ status: 'error' }).visible, true, 'a failed turn must be reported');
+  assert.equal(derive({ status: 'waiting_input', messages: [user, answer] }).visible, false, 'a normal finished turn shows nothing');
 });
 test('missing tool results and unknown background outcomes do not become success', () => {
   const p = derive({ status: 'waiting_input', messages: [user, use('a'), answer] });
@@ -69,6 +80,34 @@ test('idle empty sessions have no invented task; elapsed accepts ISO times', () 
   assert.equal(derive({ status: 'idle', messages: [] }).visible, false);
   const p = derive({ messages: [{ ...user, timestamp: new Date(100000).toISOString() }, { ...answer, timestamp: new Date(103000).toISOString() }], status: 'waiting_input' });
   assert.equal(p.elapsed, 3);
+  assert.equal(p.visible, false, 'a finished turn shows no strip above the composer');
+});
+test('a quiet running turn stays a wait instead of being declared unresponsive', () => {
+  // A request was just sent: an honest wait, no invented activity claim.
+  const fresh = derive({ messages: [user], now: 105000 });
+  assert.equal(fresh.stage, 'thinking');
+  assert.equal(fresh.animate, true);
+  assert.match(fresh.label, /等待模型返回/);
+  // Reasoning models can think for minutes before streaming anything. Silence
+  // is not failure, so a long quiet wait must stay a wait: no timeout error,
+  // no frozen clock, no claim that the session is broken.
+  const quiet = derive({ messages: [user], now: 240000 });
+  assert.equal(quiet.stage, 'thinking');
+  assert.equal(quiet.animate, true);
+  assert.doesNotMatch(quiet.label, /长时间无响应|无响应|失败/);
+  assert.equal(quiet.elapsed, 140, 'The clock keeps reflecting the real wait');
+  const long = derive({ messages: [user], now: 3600000 });
+  assert.equal(long.stage, 'thinking');
+  assert.doesNotMatch(long.label, /长时间无响应|无响应/);
+  // Real evidence still distinguishes the sub-states.
+  const streaming = derive({ messages: [user, { role: 'assistant', isDelta: true, content: '部分', timestamp: 100500 }], now: 240000 });
+  assert.equal(streaming.animate, true); assert.equal(streaming.stage, 'answer');
+  assert.equal(streaming.elapsed, 140);
+  const toolRun = derive({ messages: [user, use('live')], now: 240000 });
+  assert.equal(toolRun.stage, 'tool'); assert.equal(toolRun.animate, true);
+  // Terminal and waiting states still win over the running heuristic.
+  assert.equal(derive({ status: 'interrupted', messages: [user], now: 240000 }).stage, 'interrupted');
+  assert.equal(derive({ pendingPermission: true, messages: [user], now: 240000 }).stage, 'waiting');
 });
 test('patches reproduce without duplication and distinguish plan completion', () => {
   for (const [file, patch] of [['src/main/index.js', patchTaskProgressMain], ['src/renderer/assets/index-0LVJEr5c.js', patchTaskProgressRenderer], ['src/renderer/index.html', patchTaskProgressHtml]]) {

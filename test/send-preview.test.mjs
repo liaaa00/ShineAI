@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSendPreviewStore} from '../src/renderer/assets/dev-send-preview.mjs';
+import {createSendPreviewStore,createSendPreviewUI} from '../src/renderer/assets/dev-send-preview.mjs';
 const message=(id,content)=>({id,role:'user',content,timestamp:new Date().toISOString()});
 
 test('withdrawn inputs remove only their own preview, including cancellation before send acknowledgement',()=>{
@@ -21,7 +21,7 @@ test('preview shows before dispatch, survives a remount, and only a new matching
  s.reconcile('a',[old,message('new','same')]);assert.equal(s.read('a').length,0);
 });
 test('two identical pending messages require two distinct echoes across reconciliation passes',()=>{
- const s=createSendPreviewStore();s.begin('a','same',[]);s.begin('a','same',[]);
+ const s=createSendPreviewStore(),a=s.begin('a','same',[]),b=s.begin('a','same',[]);s.settle('a',a,{dispatched:true});s.settle('a',b,{dispatched:true});
  const one=message('one','same');s.reconcile('a',[one]);assert.equal(s.read('a').length,1);
  s.reconcile('a',[one]);assert.equal(s.visible('a',[one]).length,1);
  s.reconcile('a',[one,message('two','same')]);assert.equal(s.read('a').length,0);
@@ -38,7 +38,7 @@ test('a delayed history reload cannot acknowledge the current message with an ol
  assert.equal(s.visible('a',[old]).length,1);
 });
 test('a numeric timestamp echo settles the preview just like an ISO timestamp',()=>{
- const s=createSendPreviewStore();s.begin('a','继续',[]);
+ const s=createSendPreviewStore(),id=s.begin('a','继续',[]);s.settle('a',id,{dispatched:true});
  assert.equal(s.visible('a',[{...message('echo','继续'),timestamp:Date.now()}]).length,0);
 });
 test('a duplicate acknowledgement for the same local input has one preview',()=>{
@@ -59,4 +59,92 @@ test('SDK handoff stops claiming queued; real transport receipt removes preview'
  s.updateInputs('s',[{id:'target',state:'submitted',canCancel:true}]);assert.equal(s.read('s')[0].state,'queued');
  s.updateInputs('s',[{id:'target',state:'submitted',canCancel:false}]);assert.equal(s.read('s')[0].state,'confirming');
  s.updateInputs('s',[{id:'target',state:'sent'}]);assert.equal(s.read('s').length,0);
+});
+
+test('echo before settle waits for identity then reconciles without another message event',()=>{
+ const s=createSendPreviewStore(),id=s.begin('s','继续',[]);
+ const marker=value=>`<context-reminder data-shine-input="${value}" revision="1">policy</context-reminder>\n继续`;
+ s.reconcile('s',[message('other',marker('other'))]);assert.equal(s.read('s').length,1);
+ s.settle('s',id,{inputId:'target',scheduled:true});assert.equal(s.read('s').length,1);
+ const next=createSendPreviewStore(),key=next.begin('s','继续',[]);
+ next.reconcile('s',[message('own',marker('target'))]);assert.equal(next.read('s').length,1);
+ next.settle('s',key,{inputId:'target',scheduled:true});assert.equal(next.read('s').length,0);
+});
+test('receipt events before settle are retained, and stale snapshots cannot overwrite them',()=>{
+ const s=createSendPreviewStore(),id=s.begin('s','继续',[]);
+ s.updateInputs('s',[{id:'target',state:'sent'}],3);
+ s.updateInputs('s',[{id:'target',state:'submitted',canCancel:false}],2);
+ s.settle('s',id,{inputId:'target',scheduled:true});assert.equal(s.read('s').length,0);
+});
+test('a duplicate acknowledgement after its input receipt cannot recreate a hanging preview',()=>{
+ const s=createSendPreviewStore(),a=s.begin('s','继续',[]),b=s.begin('s','继续',[]);
+ s.settle('s',a,{inputId:'target',scheduled:true});
+ s.updateInputs('s',[{id:'target',state:'sent'}]);assert.equal(s.read('s').length,1);
+ s.settle('s',b,{inputId:'target',scheduled:true});assert.equal(s.read('s').length,0);
+});
+test('an echo claimed before a duplicate acknowledgement cannot leave its twin confirming',()=>{
+ const s=createSendPreviewStore(),a=s.begin('s','继续',[]),b=s.begin('s','继续',[]);
+ s.settle('s',a,{inputId:'target',scheduled:true});
+ s.reconcile('s',[message('row','<context-reminder data-shine-input="target" revision="1">policy</context-reminder>\n继续')]);
+ s.settle('s',b,{inputId:'target',scheduled:true});assert.equal(s.read('s').length,0);
+});
+test('a failed transport with old sentAt is not a successful delivery receipt',()=>{
+ const s=createSendPreviewStore(),id=s.begin('s','继续',[]);s.settle('s',id,{inputId:'target',scheduled:true});
+ s.updateInputs('s',[{id:'target',state:'failed',sentAt:new Date().toISOString()}]);assert.equal(s.read('s')[0].state,'failed');
+});
+test('a no-inputId acknowledgement matches only unmarked new exact history',()=>{
+ const s=createSendPreviewStore(),id=s.begin('s','a  b',[]);s.settle('s',id,{dispatched:true});
+ assert.equal(s.visible('s',[message('spaces','a b')]).length,1);
+ assert.equal(s.visible('s',[message('other','<context-reminder data-shine-input="other" revision="1">policy</context-reminder>\na  b')]).length,1);
+ s.reconcile('s',[message('own','a  b')]);assert.equal(s.read('s').length,0);
+});
+test('a recent old identical row and a previously claimed row cannot clear a new preview',()=>{
+ const s=createSendPreviewStore(),old={...message('old','继续'),timestamp:Date.now()-1000},a=s.begin('s','继续',[]);
+ s.settle('s',a,{dispatched:true});s.reconcile('s',[old]);assert.equal(s.read('s').length,1);
+ const row=message('new','继续');s.reconcile('s',[row]);assert.equal(s.read('s').length,0);
+ const b=s.begin('s','继续',[]);s.settle('s',b,{dispatched:true});s.reconcile('s',[row]);assert.equal(s.read('s').length,1);
+});
+test('send hook settles against an echo already rendered before its IPC acknowledgement',async()=>{
+ const previous=globalThis.window;globalThis.window={development:{inputFlow:{settle:async()=>({inputs:[]})}}};
+ try{
+  const refs=[],React={cursor:0,useState:()=>[0,()=>{}],useRef(current){const i=this.cursor++;return refs[i]||(refs[i]={current});},useEffect(){},useCallback:fn=>fn};
+  const ui=createSendPreviewUI({React,jsx:{},language:()=> 'zh-CN'});
+  let release;React.cursor=0;const first=ui.useSendPreview('s',[]);
+  const pending=first.run('继续',{},()=>new Promise(r=>release=r));await Promise.resolve();await Promise.resolve();
+  const echo=message('echo','继续');React.cursor=0;ui.useSendPreview('s',[echo]);
+  release({dispatched:true});await pending;
+  React.cursor=0;assert.equal(ui.useSendPreview('s',[echo]).items.length,0);
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
+});
+test('a late acknowledgement after switching sessions cannot match the other session history',async()=>{
+ const previous=globalThis.window;globalThis.window={development:{inputFlow:{settle:async()=>({inputs:[]})}}};
+ try{
+  const refs=[],React={cursor:0,useState:()=>[0,()=>{}],useRef(current){const i=this.cursor++;return refs[i]||(refs[i]={current});},useEffect(){},useCallback:fn=>fn};
+  const ui=createSendPreviewUI({React,jsx:{},language:()=> 'zh-CN'});
+  let release;React.cursor=0;const first=ui.useSendPreview('a',[]);
+  const pending=first.run('继续',{},()=>new Promise(r=>release=r));
+  // Settling is an awaited IPC hop, so the send stub starts a few microtasks later.
+  for(let i=0;i<10&&!release;i++)await Promise.resolve();
+  React.cursor=0;ui.useSendPreview('b',[message('other-session','继续')]);
+  release({dispatched:true});await pending;
+  React.cursor=0;assert.equal(ui.useSendPreview('a',[]).items.length,1);
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
+});
+test('manual check button is limited to unconfirmed previews and never reports delivery',async()=>{
+ const React={useState:initial=>[initial,()=>{}],useRef:current=>({current}),useEffect(){}},jsx={jsx:(type,props)=>({type,...props}),jsxs:(type,props)=>({type,...props})};
+ const ui=createSendPreviewUI({React,jsx,language:()=> 'zh-CN'});let checked=0;
+ const rows=ui.SendPreview({sessionId:'s',flow:{items:[{id:'a',text:'继续',state:'confirming'},{id:'b',text:'排队',state:'queued'}],check:async()=>{checked++;}}});
+ const buttons=row=>row.children.children[1].children.filter(value=>value?.type==='button');
+ assert.equal(buttons(rows[0])[0].children,'核对会话');assert.equal(buttons(rows[1]).length,0);
+ await buttons(rows[0])[0].onClick();assert.equal(checked,1);
+ assert.doesNotMatch(JSON.stringify(rows),/已送达|发送成功/);
+});
+test('manual conversation check forces history reload without invoking send, even without inputFlow',async()=>{
+ const previous=globalThis.window;globalThis.window={development:{inputFlow:{settle:async()=>({inputs:[]})}}};
+ try{
+  const calls=[],React={useState:()=>[0,()=>{}],useRef:current=>({current}),useEffect(){},useCallback:fn=>fn};
+  const ui=createSendPreviewUI({React,jsx:{},language:()=> 'zh-CN'});
+  const flow=ui.useSendPreview('s',[],async options=>calls.push(options));
+  await flow.check();assert.deepEqual(calls,[{force:true}]);
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
 });
