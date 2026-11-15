@@ -52,3 +52,22 @@ body {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .preview-bar label { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+
+/* ---------- 预览外壳：侧栏 + 会话流双列（dsh 的 AppFrame 用 grid 列） ---------- */
+.shell {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  height: 100vh;
+  overflow: hidden;
+}
+.shell-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.stream {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}

@@ -1,0 +1,15 @@
+/* 侧栏里 dsh 没有单独命名的两个小组件：会话分组标题。
+   dsh 的分组标题走 ui-dockkit 的 tabStrip 标题体系，那套绑在它自己的 tab 状态机上，
+   所以这里只补齐视觉：13px / 次级色 / 与行同侧内距（值取自 SidebarRoot.module.css 的变量）。 */
+
+.groupTitle {
+  flex: none;
+  margin: 8px 0 2px;
+  padding: 0 calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px));
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
