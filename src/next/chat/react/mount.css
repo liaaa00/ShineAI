@@ -1,0 +1,25 @@
+/* ChatV2 覆盖层：盖住旧会话页，退出时把旧界面原样露回来。
+   旧 renderer 的根是 #root，这里不删它、不碰它，只在不显示时隐藏（display:none），
+   避免旧 React 树被卸载后拿不回来。 */
+
+#chatv2-mount {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+html[data-chatv2="on"] #root {
+  display: none !important;
+}
+
+/* 覆盖层里滚动归会话流自己管，覆盖层本身不滚。 */
+#chatv2-mount .chatv2-shell {
+  height: 100%;
+}
+
+.chatv2-exit {
+  border-color: var(--dsw-alias-border-l2);
+}

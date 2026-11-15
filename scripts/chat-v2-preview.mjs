@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(root, 'src');
-const ALLOWED = ['next/', 'renderer/assets/'];
+// renderer/ 也放行：要看「挂进真页面」的效果，得能打开 renderer/index.html。
+const ALLOWED = ['next/', 'renderer/'];
 const ENTRY = '/next/chat/preview/index.html';
 const types = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 

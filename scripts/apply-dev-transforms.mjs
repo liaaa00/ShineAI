@@ -168,6 +168,8 @@ await import('./patch-browser-error.mjs').then(module => module.patchBrowserErro
 await import('./patch-chat-stream-layout.mjs').then(module => module.patchChatStreamLayoutFiles());
 // Windows paths contain backslashes, which Markdown eats as escapes: \_dist renders as _dist.
 await import('./patch-windows-path-escapes.mjs').then(module => module.patchWindowsPathEscapesFiles());
+// ChatV2 mount: the new session page rides on top of the old one and can hand control back.
+await import('./patch-chat-v2-mount.mjs').then(module => module.patchChatV2Mount());
 // Derived sessions never wrote parentSessionId, so the resident "back to main session" breadcrumb
 // stayed hidden; also adds "derive into side chat" (source stays in the main pane, derived opens beside it).
 await import('./patch-derived-session-nav.mjs').then(module => module.patchDerivedSessionNavFiles());

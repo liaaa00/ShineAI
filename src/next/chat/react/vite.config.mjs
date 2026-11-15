@@ -93,12 +93,27 @@ export default {
     sourcemap: false,
     chunkSizeWarningLimit: 4096,
     rollupOptions: {
-      input: fileURLToPath(new URL('./index.html', import.meta.url)),
-      output: { entryFileNames: 'chatv2-[hash].js', chunkFileNames: 'chatv2-[hash].js', assetFileNames: 'chatv2-[hash][extname]' },
+      // 两个入口：
+      //   preview —— 离线预览页（浏览器里直接看，喂夹具）
+      //   mount   —— 挂到真实 renderer 上的覆盖层入口（文件名固定，patch 脚本按它注入）
+      input: {
+        preview: fileURLToPath(new URL('./index.html', import.meta.url)),
+        mount: fileURLToPath(new URL('./mount.html', import.meta.url)),
+      },
+      output: {
+        // mount 入口文件名固定：patch 脚本只认 ./assets/next/chatv2-mount.js。
+        // 其余（chunk/CSS）保留 hash —— 注入时由 patch 脚本从 mount.html 里读真实文件名，
+        // 所以这里不硬编码任何 hash 产物名。
+        entryFileNames: (chunk) => (chunk.name === 'mount' ? 'chatv2-mount.js' : 'chatv2-[hash].js'),
+        chunkFileNames: 'chatv2-[hash].js',
+        assetFileNames: 'chatv2-[hash][extname]',
+      },
     },
   },
   resolve: { alias },
   css: {
+    // 所有 CSS 合一个文件：注入只需一个 <link>，不用跟踪 hash
+    cssCodeSplit: false,
     modules: {
       // dsh 的 CSS Modules 用 camelCase 访问（css.openChevron），保留原样生成
       localsConvention: 'camelCaseOnly',

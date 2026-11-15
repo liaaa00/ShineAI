@@ -1,0 +1,138 @@
+// ChatV2 挂载入口：把新会话界面挂到真实 renderer 上，替代旧会话页。
+//
+// 三条设计约束（对应「选 B：直接替换，但保留回退」）：
+//   1. 不改旧 bundle 一行代码：新界面是独立产物（chatv2-mount.js），以覆盖层形式挂在 body 上，
+//      `html[data-chatv2="on"]` 时用 CSS 藏住旧 #root。所以「退回旧界面」= 去掉这个属性 + 卸载自己。
+//   2. 一切数据读取都走 bindings/client.mjs（只读），没有 preload 时退回同形状夹具，
+//      右上角如实标「离线夹具」，绝不假装是真数据。
+//   3. 开关落在 localStorage('chatV2')：'off' 表示用户主动退回，下次启动不再盖上来；
+//      URL 上的 ?chatV2=0/1 可以临时覆盖，便于排障。
+import { createRoot } from 'react-dom/client';
+import { useEffect, useMemo, useState } from 'react';
+import '../vendor/dsh/theme/design-platform.css';
+import '../vendor/dsh/theme/base.css';
+import './preview.css';
+import './mount.css';
+import { ChatFlow } from './ChatFlow.tsx';
+import { IconSprite } from './IconSprite.tsx';
+import { Sidebar } from './Sidebar.tsx';
+import { toTurns, groupByProject } from '../bindings/projection.mjs';
+import { hasSessionApi, resolveSessionApi, loadSessionList, loadConversation } from '../bindings/client.mjs';
+import { SESSION_MESSAGES, PERSISTED_SESSIONS, WORKSPACE } from '../preview/fixtures/session-messages.mjs';
+
+const FLAG_KEY = 'chatV2';
+
+function readFlag() {
+  const params = new URLSearchParams(location.search);
+  const fromUrl = params.get('chatV2');
+  if (fromUrl === '1' || fromUrl === '0') return fromUrl === '1';
+  try {
+    return localStorage.getItem(FLAG_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function App({ onExit }) {
+  const [mode, setMode] = useState('steps');
+  const [source, setSource] = useState(hasSessionApi() ? 'live' : 'fixture');
+  const [sessions, setSessions] = useState(PERSISTED_SESSIONS);
+  const [messages, setMessages] = useState(SESSION_MESSAGES);
+  const [selectedId, setSelectedId] = useState(null);
+  const [note, setNote] = useState(null);
+
+  useEffect(() => {
+    if (source !== 'live') return;
+    const api = resolveSessionApi();
+    let cancelled = false;
+    (async () => {
+      const list = await loadSessionList(api, { limit: 200, onError: (error) => setNote(String(error)) });
+      if (cancelled) return;
+      if (!list.length) { setSource('fixture'); return; }
+      setSessions(list);
+      const first = list.find((session) => session.status === 'running') ?? list[0];
+      setSelectedId(first.id);
+      const history = await loadConversation(api, first.id, { onError: (error) => setNote(String(error)) });
+      if (cancelled) return;
+      if (!history.length) { setSource('fixture'); return; }
+      setMessages(history);
+    })();
+    return () => { cancelled = true; };
+  }, [source]);
+
+  const openSession = async (sessionId) => {
+    setSelectedId(sessionId);
+    if (source !== 'live') return;
+    setMessages(await loadConversation(resolveSessionApi(), sessionId, { onError: (error) => setNote(String(error)) }));
+  };
+
+  const running = sessions.find((session) => session.id === selectedId)?.status === 'running';
+  const turns = useMemo(() => toTurns(messages, { running }), [messages, running]);
+  const activeDir = useMemo(() => {
+    const current = sessions.find((session) => session.id === selectedId);
+    return current?.config?.workingDirectory ?? WORKSPACE;
+  }, [sessions, selectedId]);
+  const projects = useMemo(
+    () =>
+      groupByProject(sessions, { activeWorkingDirectory: activeDir }).map((project) => ({
+        ...project,
+        sessions: project.sessions.map((session) => ({
+          ...session,
+          selected: session.id === selectedId,
+          time: shortTime(session.time),
+        })),
+      })),
+    [sessions, activeDir, selectedId],
+  );
+
+  return (
+    <div className="shell chatv2-shell">
+      <IconSprite />
+      <Sidebar projects={projects} onSelect={openSession} />
+      <div className="shell-main">
+        <div className="preview-bar">
+          <b>ChatV2</b>
+          <button type="button" aria-pressed={mode === 'steps'} onClick={() => setMode('steps')}>工作步骤</button>
+          <button type="button" aria-pressed={mode === 'full'} onClick={() => setMode('full')}>完全展开</button>
+          <span className="preview-source" title={note ?? ''}>{source === 'live' ? '实机数据' : '离线夹具'}</span>
+          <button type="button" className="chatv2-exit" onClick={onExit}>退回旧界面</button>
+        </div>
+        <div className="stream">
+          <ChatFlow turns={turns} mode={mode} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 侧栏时间列：ISO → 今天的时分 / 昨天 / 月-日。 */
+function shortTime(value) {
+  if (!value) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+  if (date.toDateString() === new Date(now.getTime() - 86_400_000).toDateString()) return '昨天';
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function mount() {
+  if (!readFlag()) return;
+  if (document.getElementById('chatv2-mount')) return;
+  const host = document.createElement('div');
+  host.id = 'chatv2-mount';
+  document.body.appendChild(host);
+  document.documentElement.setAttribute('data-chatv2', 'on');
+  const root = createRoot(host);
+  const exit = () => {
+    try { localStorage.setItem(FLAG_KEY, 'off'); } catch { /* 隐私模式下忽略 */ }
+    document.documentElement.removeAttribute('data-chatv2');
+    root.unmount();
+    host.remove();
+  };
+  root.render(<App onExit={exit} />);
+}
+
+mount();
