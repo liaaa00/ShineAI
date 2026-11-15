@@ -15,21 +15,38 @@ function App() {
   const [mode, setMode] = useState(params.get('mode') === 'full' ? 'full' : 'steps');
   const [withUnknown, setWithUnknown] = useState(false);
   const turns = useMemo(() => (withUnknown ? FIXTURE_WITH_UNKNOWN : FIXTURE_TURNS), [withUnknown]);
-  const groups = [
-    { label: '今天', sessions: [
-      { id: 's1', title: '把 PRD 第 4 节的内部编号改成业务语言', time: '14:22', selected: true },
-      { id: 's2', title: '导出脚本跑不通，排查权限', time: '11:05' },
-      { id: 's3', title: '核对导出页数和书签目录', time: '09:41' },
-    ] },
-    { label: '昨天', sessions: [
-      { id: 's4', title: '周报自动化脚本', time: '18:30' },
-      { id: 's5', title: '把审批链路补上超时归 deny', time: '16:12' },
-    ] },
+  // 侧栏按项目组织：项目 → 会话。夹具里的项目名取自这台机器上的真实工作目录形态。
+  const projects = [
+    {
+      id: 'p-shineai',
+      name: 'ShineAI',
+      active: true,
+      sessions: [
+        { id: 's1', title: '把 PRD 第 4 节的内部编号改成业务语言', time: '14:22', selected: true },
+        { id: 's2', title: '导出脚本跑不通，排查权限', time: '11:05' },
+        { id: 's3', title: '核对导出页数和书签目录', time: '09:41' },
+        { id: 's4', title: '把审批链路补上超时归 deny', time: '昨天' },
+      ],
+    },
+    {
+      id: 'p-lite-hr',
+      name: 'lite-hr',
+      sessions: [
+        { id: 's5', title: '周报自动化脚本', time: '18:30' },
+        { id: 's6', title: '同步接口文档里的编号', time: '昨天' },
+      ],
+    },
+    {
+      id: 'p-docs',
+      name: 'docs',
+      collapsed: true,
+      sessions: [{ id: 's7', title: '归档 2026 Q4 的设计稿', time: '上周' }],
+    },
   ];
   return (
     <div className="shell">
       <IconSprite />
-      <Sidebar groups={groups} workspaceName="ShineAI" />
+      <Sidebar projects={projects} />
       <div className="shell-main">
       <div className="preview-bar">
         <b>会话流 ChatV2</b>

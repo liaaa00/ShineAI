@@ -1,6 +1,17 @@
-/* 侧栏里 dsh 没有单独命名的两个小组件：会话分组标题。
-   dsh 的分组标题走 ui-dockkit 的 tabStrip 标题体系，那套绑在它自己的 tab 状态机上，
-   所以这里只补齐视觉：13px / 次级色 / 与行同侧内距（值取自 SidebarRoot.module.css 的变量）。 */
+/* 侧栏里 dsh 没有在这两个模块里命名的部分，按它的量补齐。
+   - .folder：dsh 的 projectRow 里 leading 槽默认显示文件夹、hover 时换成折叠箭头
+     （Rows.module.css 只写了 `.projectRow:hover .folder { display: none }`，folder 本体在别处）
+   - .groupTitle：项目分组的小标题 */
+
+.folder {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
 
 .groupTitle {
   flex: none;
