@@ -1,3 +1,4 @@
+import { FLOAT_ENTRY_SIZE, bindFloatDismiss, bindFloatHitTest } from "./dev-butler-float.mjs";
 import { u as useTranslation, p as useButlerStore, q as useHubPendingCount, s as useButlerGoalPendingCount, r as reactExports, t as startProposalSync, v as useButlerAssistantStore, d as useTeamStore, w as usePetInteraction, x as resolveSpeciesFromAvatarType, y as isToastMuted, j as jsxRuntimeExports, z as motion, A as PET_INTERACTION, B as AnimatePresence, D as ClipboardList, E as Minimize2, X, H as ButlerSessionOverview, I as ButlerAssistantChatWindow, J as FileText, K as instance, L as getPetMoodVisual, N as usePrefersReducedMotion, Q as adaptWholeMotionToRenderBox, T as resolvePetShellMotion, U as LayeredPetRenderer, V as PET_STAGES, W as PetEffects, Y as PetSpeechBubble, _ as getToastActionKind, $ as canShowMuteButton, a0 as buildInterventionToast, a1 as ArrowRight, a2 as Send, a3 as THEMES, a4 as DEFAULT_THEME_ID } from "./index-0LVJEr5c.js";
 const FLOAT_WINDOW_COLLAPSED_SIZE = 80;
 const FLOAT_WINDOW_EXPANDED_WIDTH = 470;
@@ -53,23 +54,21 @@ function getElementRectInFloatWindow(element) {
     height: rect.height
   };
 }
-function FloatAvatar({ persona, mood, badge, taunt }) {
+// The pet art already carries its own transparent silhouette, so the entry is
+// the pet itself: no circular frame, no filled background. Only a soft shadow
+// keeps it legible on busy wallpapers.
+function FloatAvatar({ persona, mood }) {
   const visual = getPetMoodVisual(mood);
   const reduced = usePrefersReducedMotion();
   const speciesKey = resolveSpeciesFromAvatarType(persona.avatarType, persona.petSpecies);
   const moodMotion = adaptWholeMotionToRenderBox(
     resolvePetShellMotion(mood, reduced, speciesKey, PET_STAGES[0]),
-    FLOAT_WINDOW_COLLAPSED_SIZE
+    FLOAT_ENTRY_SIZE.width
   );
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     motion.div,
     {
-      className: `
-        relative flex h-20 w-20 items-center justify-center rounded-full
-        border-2 ${visual.css.border} ${visual.css.glow}
-        cursor-grab bg-[var(--v2-bg-elevated)] shadow-lg backdrop-blur-sm
-        transition-shadow duration-200 active:cursor-grabbing hover:border-opacity-80 hover:shadow-xl pet-hover-glow
-      `,
+      className: "butler-pet-avatar",
       animate: moodMotion.animate,
       transition: moodMotion.transition,
       children: [
@@ -80,23 +79,12 @@ function FloatAvatar({ persona, mood, badge, taunt }) {
             avatarType: persona.avatarType,
             species: persona.petSpecies,
             stage: PET_STAGES[0],
-            size: FLOAT_WINDOW_COLLAPSED_SIZE,
+            size: FLOAT_ENTRY_SIZE.width,
             alt: persona.name,
             applyMoodMotion: false
           }
         ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(PetEffects, { effects: visual.effects, size: FLOAT_WINDOW_COLLAPSED_SIZE }),
-        badge > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(
-          motion.span,
-          {
-            className: "absolute right-1 top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent-red px-1 text-tiny font-bold leading-none text-white",
-            initial: { scale: 0 },
-            animate: { scale: 1 },
-            transition: { type: "spring", stiffness: 500, damping: 20 },
-            children: badge > 99 ? "99+" : badge
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(PetSpeechBubble, { text: taunt })
+        /* @__PURE__ */ jsxRuntimeExports.jsx(PetEffects, { effects: visual.effects, size: FLOAT_ENTRY_SIZE.width })
       ]
     }
   );
@@ -122,7 +110,7 @@ function FloatToast({
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     motion.div,
     {
-      className: "pointer-events-auto absolute bottom-[88px] right-3 z-40 max-w-[260px] cursor-pointer rounded-lg border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-3 py-2 shadow-xl backdrop-blur-md",
+      className: "pointer-events-auto absolute bottom-[54px] right-3 z-40 max-w-[260px] cursor-pointer rounded-lg border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-3 py-2 shadow-xl backdrop-blur-md",
       style: { backgroundColor: "var(--v2-bg-elevated)" },
       initial: { y: 10, opacity: 0, scale: 0.9 },
       animate: { y: 0, opacity: 1, scale: 1 },
@@ -390,7 +378,7 @@ function ButlerFloatWindow() {
     } else if (toastIntervention) {
       window.shineAI?.butler?.resizeFloatWindow?.(FLOAT_WINDOW_TOAST_WIDTH, FLOAT_WINDOW_TOAST_HEIGHT);
     } else {
-      window.shineAI?.butler?.resizeFloatWindow?.(FLOAT_WINDOW_COLLAPSED_SIZE, FLOAT_WINDOW_COLLAPSED_SIZE);
+      window.shineAI?.butler?.resizeFloatWindow?.(FLOAT_ENTRY_SIZE.width, FLOAT_ENTRY_SIZE.windowHeight);
     }
   }, [showPopover, toastIntervention]);
   reactExports.useEffect(() => {
@@ -414,14 +402,22 @@ function ButlerFloatWindow() {
     window.shineAI?.butler?.setIgnoreMouse?.(true);
     ignoreMouseRef.current = true;
   }, []);
-  const hasInteractiveContent = showPopover || showAvatarMenu || toastIntervention && !isAvatarDragging;
   reactExports.useEffect(() => {
-    if (hasInteractiveContent) {
-      requestIgnoreMouse(false);
-    } else {
-      requestIgnoreMouse(true);
-    }
-  }, [hasInteractiveContent, requestIgnoreMouse]);
+    const hitTest = bindFloatHitTest({
+      window,
+      document,
+      requestIgnoreMouse,
+      isDragging: () => Boolean(dragStateRef.current)
+    });
+    window.__butlerFloatHitTest = hitTest;
+    return () => {
+      delete window.__butlerFloatHitTest;
+      hitTest.dispose();
+    };
+  }, [requestIgnoreMouse]);
+  reactExports.useEffect(() => {
+    window.__butlerFloatHitTest?.refresh();
+  }, [showPopover, showAvatarMenu, toastIntervention, isAvatarDragging]);
   reactExports.useEffect(() => {
     if (!showPopover) return;
     const refreshDashboardData = () => {
@@ -478,6 +474,7 @@ function ButlerFloatWindow() {
     } catch {
     }
     dragStateRef.current = null;
+    window.dispatchEvent(new Event("butler-float-drag-change"));
     dragCleanupRef.current?.();
     dragCleanupRef.current = null;
     if (state.source === "avatar") {
@@ -528,6 +525,7 @@ function ButlerFloatWindow() {
       releaseTarget
     };
     dragStateRef.current = state;
+    window.dispatchEvent(new Event("butler-float-drag-change"));
     try {
       releaseTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -616,7 +614,7 @@ function ButlerFloatWindow() {
   const handleToastDismiss = reactExports.useCallback(() => {
     const current = toastIntervention;
     setToastIntervention(null);
-    if (current?.id) dismissIntervention(current.id);
+    // 仅隐藏通知气泡，不将未回复事件标为已处理。
   }, [toastIntervention, dismissIntervention]);
   const handleToastMute = reactExports.useCallback(() => {
     const current = toastIntervention;
@@ -625,6 +623,13 @@ function ButlerFloatWindow() {
     void muteToastType(current);
     dismissIntervention(current.id);
   }, [toastIntervention, muteToastType, dismissIntervention]);
+  reactExports.useEffect(() => {
+    if (!showPopover && !showAvatarMenu) return;
+    return bindFloatDismiss({ window, document, collapse: () => {
+      setShowAvatarMenu(false);
+      setShowPopover(false);
+    } });
+  }, [showPopover, showAvatarMenu]);
   const handleClose = reactExports.useCallback(() => {
     window.shineAI?.butler?.closeFloatWindow?.();
   }, []);
@@ -664,26 +669,38 @@ function ButlerFloatWindow() {
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute bottom-0 right-0 z-30 flex items-end gap-2", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
       motion.div,
       {
-        className: "h-20 w-20 cursor-grab rounded-full active:cursor-grabbing",
+        className: "butler-task-entry cursor-grab active:cursor-grabbing",
+        "data-testid": "butler-task-entry",
+        role: "button",
+        tabIndex: 0,
+        "aria-label": instance.language.startsWith("zh") ? "打开任务总览" : "Open task overview",
+        "aria-expanded": showPopover,
+        "aria-haspopup": "dialog",
+        onKeyDown: (event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); togglePopover(); } },
         style: { touchAction: "none" },
-        whileHover: { scale: 1.06 },
-        whileTap: { ...PET_INTERACTION.tap.animate, transition: PET_INTERACTION.tap.transition },
+        whileHover: { opacity: 0.95 },
+        whileTap: { opacity: 0.9 },
         onPointerDown: (event) => startFloatDrag(event, showPopover ? "window" : "avatar"),
         onClick: handleAvatarClick,
         onContextMenu: handleAvatarContextMenu,
-        onPointerEnter: () => requestIgnoreMouse(false),
-        onPointerLeave: () => {
-          if (!hasInteractiveContent) requestIgnoreMouse(true);
-        },
         title: t("floatWindow.avatarHint"),
-        children: /* @__PURE__ */ jsxRuntimeExports.jsx(FloatAvatar, { persona, mood, badge: unresolvedCount, taunt: petTaunt })
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(FloatAvatar, { persona, mood }),
+          unresolvedCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "span",
+            {
+              className: "butler-pet-badge",
+              "aria-label": instance.language.startsWith("zh") ? `${unresolvedCount} 待处理` : `${unresolvedCount} pending`,
+              children: unresolvedCount > 99 ? "99+" : unresolvedCount
+            }
+          )
+        ]
       }
     ) }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: toastIntervention && !showPopover && !isAvatarDragging && /* @__PURE__ */ jsxRuntimeExports.jsx(
       "div",
       {
-        onPointerEnter: () => requestIgnoreMouse(false),
-        onPointerLeave: () => requestIgnoreMouse(true),
+        "data-butler-toast": true,
         children: /* @__PURE__ */ jsxRuntimeExports.jsx(
           FloatToast,
           {
@@ -700,7 +717,10 @@ function ButlerFloatWindow() {
       motion.div,
       {
         ref: popoverRef,
-        className: "absolute bottom-[76px] left-3 right-3 top-3 z-10 flex flex-col overflow-hidden rounded-2xl border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-surface)]",
+        "data-butler-panel": true,
+        role: "dialog",
+        "aria-label": instance.language.startsWith("zh") ? "任务总览" : "Task overview",
+        className: "absolute bottom-[52px] left-3 right-3 top-3 z-10 flex flex-col overflow-hidden rounded-2xl border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-surface)]",
         style: {
           backgroundColor: "var(--v2-bg-surface)",
           boxShadow: "var(--v2-shadow-card)"
@@ -725,7 +745,7 @@ function ButlerFloatWindow() {
                 children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsx(ClipboardList, { size: 15, className: "shrink-0 text-[var(--v2-accent)]" }),
                   /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate text-sm font-medium text-[var(--v2-text-primary)]", children: `${persona.name && persona.name !== "Butler" ? persona.name : instance.language.startsWith("zh") ? "小光" : "Assistant"} · ${instance.language.startsWith("zh") ? "任务总览" : "Overview"}` }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded bg-accent-green/25 px-1.5 py-0.5 text-tiny text-accent-green", children: t("floatWindow.badge") })
+                  null
                 ]
               }
             ),
@@ -780,7 +800,8 @@ function ButlerFloatWindow() {
               interventions: pendingInterventions,
               teams: activeTeamInstances,
               onNavigateSession: handleGotoSession,
-              compact: true
+              compact: true,
+              onOpenInterventions: () => handleSelectTab("light")
             }
           ) }),
           assistantEnabled && activeTab === "chat" && /* @__PURE__ */ jsxRuntimeExports.jsx(ButlerAssistantChatWindow, { variant: "compact" }),
@@ -862,7 +883,8 @@ function ButlerFloatWindow() {
     /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { children: showAvatarMenu && showPopover && /* @__PURE__ */ jsxRuntimeExports.jsxs(
       motion.div,
       {
-        className: "absolute bottom-[76px] right-3 z-50 w-44 overflow-hidden rounded-xl border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-surface)] p-1 text-xs shadow-2xl",
+        "data-butler-menu": true,
+        className: "absolute bottom-[52px] right-3 z-50 w-44 overflow-hidden rounded-xl border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-surface)] p-1 text-xs shadow-2xl",
         initial: { opacity: 0, y: 8, scale: 0.98 },
         animate: { opacity: 1, y: 0, scale: 1 },
         exit: { opacity: 0, y: 6, scale: 0.98 },

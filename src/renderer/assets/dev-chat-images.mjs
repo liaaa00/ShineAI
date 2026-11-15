@@ -41,3 +41,28 @@ export function chatImageError(error, chinese = true) {
   if (/ENOENT|ENOTDIR/.test(detail)) return chinese ? '图片文件不存在，且没有可用的会话副本' : 'Image file is missing and no saved session copy is available';
   return chinese ? '图片加载失败' : 'Failed to load image';
 }
+
+// 工具输出是纯文本（日志、路径清单、JSON 摘要都会混在一起），没有 Markdown 结构可用。
+// 这里按词边界扫出「像图片路径」的片段：允许引号包裹、允许路径里带空格，
+// 但拒绝夹带换行/尖括号，也拒绝一行里出现两个盘符（说明那行是两段话不是路径）。
+//
+// 注意本函数只负责「文本里像不像路径」，判断不了文件是否存在。命令源码、日志里
+// 出现 `d:/x/1.png` 这种片段是常事（本次事故），所以真正取舍放在渲染层：
+// 拿不到图片数据就不渲染，绝不把「图片加载失败」留在正文里（见 ToolResultImages）。
+// 这里只排除明显是脚本变量/控制符的文件名，别做过严的文件名判断——
+// `登录 (1).png`、`D:/a.png` 都是合法图片。
+export function extractImagePathsFromText(raw, limit = 6, seen = new Set()) {
+  const paths = [];
+  const pattern = /(?:https?:\/\/|file:\/\/|[A-Za-z]:[\\/]|\/(?!\/)|\\\\)[^\r\n<>"'`|]*?\.(?:png|jpe?g|gif|webp|bmp|svg|ico|tiff?|avif)\b/gi;
+  for (const match of String(raw || '').matchAll(pattern)) {
+    const path = imagePath(match[0]);
+    if (!path || seen.has(path)) continue;
+    const fileName = path.split(/[\\/]/).pop() || '';
+    // `$name.png`、`.tmp.png` 这类是脚本片段，不是文件。
+    if (!fileName || /^[.$]/.test(fileName)) continue;
+    seen.add(path);
+    paths.push({ path, name: fileName });
+    if (paths.length >= limit) break;
+  }
+  return paths;
+}

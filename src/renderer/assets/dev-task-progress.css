@@ -1,4 +1,34 @@
-.shine-task-progress{flex-shrink:0;padding:7px 16px;color:var(--color-text-secondary,#707b89);font-size:12px;line-height:1.6;background:transparent;min-width:0;max-height:160px;overflow:auto;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent)}
-.shine-task-progress-heading{display:flex;align-items:center;gap:9px;min-width:0}.shine-task-label{min-width:0;flex:1;overflow-wrap:anywhere;font-weight:500;color:var(--color-text-primary,inherit)}.shine-task-time{font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums;opacity:.75;flex-shrink:0}.shine-task-indicator{flex-shrink:0;width:13px;height:13px;display:inline-flex;align-items:center;justify-content:center}.shine-task-indicator.is-running{border:1.5px solid currentColor;border-top-color:transparent;border-radius:50%;animation:shine-task-spin .85s linear infinite}.shine-task-indicator.is-ended{color:var(--color-accent-green,#36a477)}.shine-task-indicator.is-waiting{color:var(--color-accent-yellow,#bd8b38)}.shine-task-summary{padding-left:22px;font-size:11px;opacity:.8}.shine-task-details{padding-left:22px;margin-top:2px;font-size:11px}.shine-task-details summary{cursor:pointer;width:fit-content;opacity:.8}.shine-task-operation{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 0}.shine-task-raw{margin-top:6px;opacity:.8}.shine-task-raw pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0}
+/* 需要你介入时才出现的一行轻提示：无边框、无底色、无阴影。
+   过程信息与耗时由对话内的折叠头表达，输入框上方不再常驻状态框。 */
+.shine-task-progress{flex-shrink:0;display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;row-gap:4px;margin:4px 16px 0;padding:0;color:var(--color-text-secondary,#707b89);font-size:12px;line-height:1.6;min-width:0}
+.shine-task-progress-heading{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
+.shine-task-label{flex-shrink:0;font-weight:400;color:var(--color-text-secondary,inherit);white-space:nowrap}
+.shine-task-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-muted,rgba(0,0,0,.5))}
+.shine-task-summary::before{content:'·';margin-right:8px;opacity:.6}
+.shine-task-time{order:3;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--color-text-muted,rgba(0,0,0,.5));flex-shrink:0}
+.shine-task-indicator{flex-shrink:0;width:12px;height:12px;display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+.shine-task-indicator.is-running{border:1.5px solid var(--color-text-muted,rgba(0,0,0,.5));border-top-color:transparent;border-radius:50%;animation:shine-task-spin .85s linear infinite}
+.shine-task-indicator.is-ended{color:var(--color-accent-green,#36a477)}
+.shine-task-indicator.is-waiting{color:var(--color-accent-yellow,#bd8b38)}
 .shine-task-indicator.is-failed{color:var(--color-accent-red,#d55a62);font-weight:700}
-@keyframes shine-task-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.shine-task-indicator.is-running{animation:none;border-style:dotted}}@media(max-width:600px){.shine-task-progress{padding:7px 12px}.shine-task-time{font-size:10px}.shine-task-label{font-size:11px}}
+.shine-task-details{order:2;flex-shrink:0;font-size:12px}
+.shine-task-details summary{cursor:pointer;list-style:none;color:var(--color-text-muted,rgba(0,0,0,.5));white-space:nowrap}
+.shine-task-details summary::-webkit-details-marker{display:none}
+.shine-task-details summary::after{content:'▾';margin-left:3px;font-size:10px}
+.shine-task-details[open]{order:4;flex-basis:100%}.shine-task-details[open] summary{padding-left:20px;margin-bottom:2px}
+.shine-task-details[open] summary::after{content:'▴'}
+
+.shine-task-operation{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 0 3px 20px;border-top:1px solid var(--color-border,#ebebeb)}
+.shine-task-raw{margin-top:6px;padding-left:20px;opacity:.8}
+.shine-task-raw pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0}
+@keyframes shine-task-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.shine-task-indicator.is-running{animation:none;border-style:dotted}}
+@media(max-width:600px){.shine-task-progress{margin:4px 10px 0}.shine-task-summary{display:none}}
+
+/* 「有 N 条消息未确认送达」：输入框上方一条浅黄提示 */
+[data-testid="input-flow-recovery"]{font-size:12px;line-height:1.5;margin:4px 0 0;padding:5px 10px;border-radius:8px;background:color-mix(in srgb,var(--color-accent-yellow,#d29922) 9%,transparent);color:var(--color-text-secondary,#707b89)}
+[data-testid="input-flow-recovery"] > summary{list-style:none;color:var(--color-text-secondary,#707b89)!important}
+[data-testid="input-flow-recovery"] > summary::-webkit-details-marker{display:none}
+[data-testid="input-flow-recovery"] > summary::before{content:'!';display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-right:6px;border-radius:50%;background:var(--color-accent-yellow,#d29922);color:#fff;font-size:10px;font-weight:700;vertical-align:-2px}
+[data-testid="input-flow-status"]:has(> [data-testid="input-flow-recovery"]){padding-left:16px;padding-right:16px}
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-summary,:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-time,:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-details summary{color:rgba(0,0,0,.5)}:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-indicator.is-running{border-color:rgba(0,0,0,.5);border-top-color:transparent}:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-operation{border-top-color:#ebebeb}:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-label{color:rgba(0,0,0,.7)}

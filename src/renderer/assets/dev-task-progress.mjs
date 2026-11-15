@@ -93,6 +93,7 @@ export function deriveTaskProgress(input = {}) {
   const unknownOps = ops.filter(op => op.state === 'unknown');
   const runningOp = active && (tool ? recorded || { name: tool.toolName, input: {}, at: timestamp(tool.startedAt) } : pendingOps.at(-1));
   const good = ops.filter(op => op.state === 'done').length, failed = ops.filter(op => op.state === 'failed').length;
+  const hasDelta = turn.messages.some(message => message.role === 'assistant' && message.isDelta && !message.isThinking);
   let stage = 'unknown', label, animate = false;
   if (status === 'error') { stage = 'failed'; label = zh ? '本轮执行失败' : 'Turn failed'; }
   else if (status === 'terminated') { stage = 'stopped'; label = zh ? '本轮已停止' : 'Turn stopped'; }
@@ -100,24 +101,28 @@ export function deriveTaskProgress(input = {}) {
   else if (waiting) { stage = 'waiting'; label = zh ? input.pendingAskQuestion ? '等待你的回答' : input.pendingPlanApproval ? '等待你确认计划' : '等待你确认操作' : 'Waiting for your response'; }
   else if (status === 'paused') { stage = 'paused'; label = zh ? '当前会话已暂停' : 'Session paused'; }
   else if (active) {
+    // The session is running, so the turn is alive: reasoning models can stay
+    // silent for minutes before streaming anything. Report the real sub-state
+    // and never escalate a quiet wait into an error or a delivery claim.
     animate = true;
-    stage = status === 'starting' ? 'starting' : runningOp ? 'tool' : turn.messages.some(message => message.role === 'assistant' && message.isDelta && !message.isThinking) ? 'answer' : 'thinking';
-    label = zh ? ({ starting: '正在启动对话运行环境', tool: `正在${operationLabel(runningOp, true)}`, answer: '正在生成回复', thinking: '正在思考，等待模型返回' })[stage]
+    stage = status === 'starting' ? 'starting' : runningOp ? 'tool' : hasDelta ? 'answer' : 'thinking';
+    label = zh ? ({ starting: '正在启动对话运行环境', tool: `正在${operationLabel(runningOp, true)}`, answer: '正在生成回复', thinking: '等待模型返回' })[stage]
       : ({ starting: 'Starting conversation runtime', tool: `Running · ${operationLabel(runningOp, false)}`, answer: 'Writing the reply', thinking: 'Waiting for the model' })[stage];
-  } else if (background.length) { stage = 'background'; animate = true; label = zh ? `回复已结束，${background.length} 个后台任务仍在运行` : `Reply ended · ${background.length} background tasks running`; }
+  }
+  else if (background.length) { stage = 'background'; animate = true; label = zh ? `回复已结束，${background.length} 个后台任务仍在运行` : `Reply ended · ${background.length} background tasks running`; }
   else if (input.hasActiveAgents) { stage = 'agents'; animate = true; label = zh ? '子任务仍在运行' : 'Child tasks still running'; }
   else if (ended && (hasAnswer || ops.length)) { stage = pendingOps.length || unknownOps.length ? 'unconfirmed' : 'complete'; label = zh ? stage === 'unconfirmed' ? '本轮已结束，部分操作结果未确认' : failed ? '本轮回复已结束，有操作失败' : '本轮回复已结束' : 'Turn ended'; }
   else { label = zh ? '状态暂未确认' : 'Status not confirmed'; }
   const allRelatedFailures = relatedFailures.filter(job => ops.some(op => op.id === job.toolUseId));
   if (stage === 'complete' && allRelatedFailures.length) label = zh ? '本轮回复已结束，后台执行失败' : 'Reply ended · background task failed';
-  const visible = active || waiting || terminal || background.length > 0 || input.hasActiveAgents || !!turn.user && (hasAnswer || ops.length > 0 || status === 'paused');
+  // 与 WorkBuddy 对齐：过程信息由对话内的折叠头承载，输入框上方不再常驻状态框。
+  // 这里只在「需要你介入」时保留一行轻提示：等待授权、等待回答、失败或后台任务未结束。
+  const needsAttention = !!(waiting || status === 'error' || status === 'terminated' || status === 'interrupted' || background.length > 0 || input.hasActiveAgents);
+  const visible = needsAttention;
   const parts = [];
-  if (ops.length) parts.push(zh ? `${good} 个操作成功` : `${good} succeeded`);
-  if (failed) parts.push(zh ? `${failed} 个失败` : `${failed} failed`);
-  if (active && pendingOps.length) parts.push(zh ? `${pendingOps.length} 个进行中` : `${pendingOps.length} running`);
   if (background.length) parts.push(zh ? `${background.length} 个后台运行中` : `${background.length} in background`);
+  if (failed) parts.push(zh ? `${failed} 个操作失败` : `${failed} failed`);
   if (!parts.length && stage === 'thinking') parts.push(zh ? '尚未收到下一步结果' : 'Waiting for the next result');
-  if (stage === 'complete') parts.push(zh ? '任务是否达成请以回复与验证结果为准' : 'See the reply and verification for the outcome');
   const latestAt = turn.messages.reduce((latest, message) => Math.max(latest, timestamp(message.timestamp)), 0);
   const start = turnStart || timestamp(input.startedAt);
   const lastJobEnd = jobs.reduce((latest, job) => Math.max(latest, timestamp(job.endedAt)), 0);
@@ -142,21 +147,14 @@ export function createTaskProgressUI({ React, jsx, language }) {
       return () => clearInterval(timer);
     }, [data.animate, props.sessionId]);
     if (!data.visible) return null;
+    // 只在需要你介入时出现的一行轻提示：无边框、无底色、无「详情」展开。
+    // 过程与耗时由对话内的折叠头表达，这里不重复。
+    const summaryText = data.summary.split(' · ').filter(part => !/以回复与验证结果为准|verification for the outcome/.test(part)).join(' · ');
     return jsx.jsxs('section', { className: 'shine-task-progress', 'data-testid': 'task-progress', 'data-task-stage': data.stage, 'data-animating': String(data.animate), children: [
       jsx.jsxs('div', { className: 'shine-task-progress-heading', children: [
         jsx.jsx('span', { className: `shine-task-indicator ${data.animate ? 'is-running' : data.failed || data.stage === 'failed' ? 'is-failed' : data.stage === 'complete' ? 'is-ended' : 'is-waiting'}`, 'aria-hidden': true, children: data.animate ? '' : data.failed || data.stage === 'failed' ? '!' : data.stage === 'complete' ? '✓' : '•' }),
         jsx.jsx('span', { className: 'shine-task-label', role: 'status', 'aria-live': 'polite', children: data.label }),
-        data.elapsed != null && jsx.jsx('span', { className: 'shine-task-time', children: (zh ? '已用时 ' : 'Elapsed ') + formatTaskElapsed(data.elapsed, zh) })
-      ] }),
-      (data.summary || data.stale) && jsx.jsx('div', { className: 'shine-task-summary', children: data.stale ? (zh ? '仍在等待返回，暂未收到新的进度；用时增加不代表实际完成进度。' : 'Still waiting for an update; elapsed time does not measure completion.') : data.summary }),
-      (data.operations.length > 0 || data.rawDetail || data.background.length > 0) && jsx.jsxs('details', { className: 'shine-task-details', children: [
-        jsx.jsx('summary', { children: zh ? '查看执行进度' : 'View execution progress' }),
-        ...data.operations.map(op => jsx.jsxs('div', { className: 'shine-task-operation', 'data-progress-operation': op.id, children: [
-          jsx.jsx('span', { children: operationLabel(op, zh) }),
-          jsx.jsx('span', { children: zh ? ({ done: '成功', failed: '失败', background: '后台运行中', running: data.animate ? '进行中' : '结果未确认', unknown: '结果未确认' })[op.state] : op.state })
-        ] }, op.id)),
-        ...data.background.filter(job => !data.operations.some(op => op.id === job.toolUseId)).map(job => jsx.jsx('div', { className: 'shine-task-operation', children: zh ? '后台命令仍在运行' : 'Background command still running' }, job.id)),
-        data.rawDetail && jsx.jsxs('div', { className: 'shine-task-raw', children: [jsx.jsx('div', { children: zh ? '原始参数或进度（命令、路径和日志保留原文）' : 'Original tool arguments or progress' }), jsx.jsx('pre', { children: data.rawDetail })] })
+        summaryText && jsx.jsx('span', { className: 'shine-task-summary', children: summaryText })
       ] })
     ] });
   }

@@ -25,3 +25,115 @@
 @media (prefers-reduced-motion: reduce) {
   .shine-space-group .shine-space-action { transition: none; }
 }
+
+/* ---- WorkBuddy 风格：空间 → 会话两级平铺列表 ---- */
+[data-shine-space-heading] h2 { font-size: 15px; }
+[data-tour="session-list"] [data-shine-space-group] + [data-shine-space-group] { margin-top: 6px; }
+
+/* 空间标题：只显示文件夹名，路径在悬停提示里 */
+.shine-space-header { padding-top: 6px; padding-bottom: 6px; border-radius: 8px; }
+.shine-space-header:hover { background-color: color-mix(in srgb, var(--color-bg-hover) 60%, transparent); }
+.shine-space-header > button + button:hover { background-color: transparent; }
+.shine-space-header > button + button > svg:first-child { color: var(--color-text-secondary); }
+.shine-space-header > button + button > div.flex-col > span:first-child { font-size: 13px; line-height: 20px; font-weight: 600; }
+.shine-space-header > button + button > div.flex-col > span + span { display: none; }
+
+/* 会话与文件夹名对齐 */
+.shine-space-body { padding-left: 0; padding-right: 0; }
+[data-shine-space-list] { padding-left: 1.75rem; }
+.shine-space-session-row [draggable] {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  padding-left: 10px;
+  padding-right: 8px;
+}
+.shine-space-session-row [draggable] > div:last-child { width: 100%; }
+.shine-space-session-row .text-ui { font-size: 13px; font-weight: 400; }
+
+/* 选中：浅蓝底 + 左侧蓝色短条 */
+.shine-space-session-row [draggable] > .absolute.w-1 {
+  top: 7px;
+  bottom: 7px;
+  height: auto;
+  width: 3px;
+  border-radius: 999px;
+  background-color: var(--color-accent-blue) !important;
+}
+.shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 500; }
+
+/* 状态圆点只给运行中/待处理/出错会话 */
+.shine-space-session-row:not([data-status="running"]):not([data-status="starting"]):not([data-status="waiting_input"]):not([data-status="error"]) [draggable] > div:last-child > span.rounded-full:not(.animate-pulse) {
+  display: none;
+}
+
+/* 时间靠右、低调 */
+.shine-space-session-row [draggable] .ml-auto.text-tiny { font-size: 12px; color: var(--color-text-muted); }
+
+/* 「已结束 N 条」与会话对齐 */
+.shine-space-group .shine-space-body > button[aria-expanded] { padding-left: 2.4rem; }
+
+/* ---- 第二轮：贴近 WorkBuddy 的整体观感 ---- */
+
+/* 侧栏整体白底，和主区一致 */
+[data-tour="session-list"],
+[data-tour="session-list"] [data-appearance-surface="shell"] { background-color: var(--color-bg-secondary) !important; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"],
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] [data-appearance-surface="shell"] { background-color: #f7f7f7 !important; }
+
+/* 筛选栏：搜索框占满一行，分组/筛选/更多按钮收成浅色小图标 */
+[data-tour="session-list"] input[placeholder^="搜索会话"] {
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border) !important;
+  background-color: var(--color-bg-primary) !important;
+  font-size: 13px;
+}
+[data-tour="session-list"] button[aria-label^="分组方式"],
+[data-tour="session-list"] button[aria-label="状态筛选"],
+[data-tour="session-list"] button[aria-label="更多操作"],
+[data-tour="session-list"] button[aria-label="折叠会话列表"] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0 !important;
+  background-color: transparent !important;
+  color: var(--color-text-muted) !important;
+}
+[data-tour="session-list"] button[aria-label^="分组方式"] > svg + svg { display: none; }
+[data-tour="session-list"] button[aria-label^="分组方式"]:hover,
+[data-tour="session-list"] button[aria-label="状态筛选"]:hover,
+[data-tour="session-list"] button[aria-label="更多操作"]:hover,
+[data-tour="session-list"] button[aria-label="折叠会话列表"]:hover {
+  background-color: var(--color-bg-hover) !important;
+  color: var(--color-text-primary) !important;
+}
+
+/* 空间标题行：灰色文件夹图标、计数灰色、整行 hover 灰底 */
+.shine-space-header { padding: 7px 8px; }
+.shine-space-header > button:first-child { width: 16px; }
+.shine-space-header > button + button { padding: 0; margin: 0; }
+.shine-space-header > button + button > svg:first-child { color: var(--color-text-secondary) !important; width: 15px; height: 15px; }
+.shine-space-header > button + button > div.flex-col > span:first-child { font-size: 14px; color: var(--color-text-primary); }
+.shine-space-header .text-tiny.text-text-muted { font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
+/* 运行数改成小绿点，不再显示数字和蓝色选中点 */
+.shine-space-header .text-accent-green { font-size: 0; gap: 0; }
+.shine-space-header .text-tiny.text-accent-blue { display: none; }
+
+/* 会话行：标题常规字重，选中行浅蓝底 */
+.shine-space-session-row .text-ui { color: var(--color-text-primary); }
+.shine-space-session-row [draggable][style*="background-color"] { border-radius: 8px; }
+
+/* 「当前会话修改记录」收起后变成底部细条 */
+[data-tour="session-list"] > div > div:last-child > div > div:has(> button[aria-expanded="false"]) { border-top: 1px solid var(--color-border); }
+
+/* ---- 取值对齐 WorkBuddy（--wb-sidebar-bg #f7f7f7，悬停/选中 --wb-todo-menu-bg-hover #ebebeb，圆角 8px） ---- */
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] { --wbs-selected: #ebebeb; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable]:hover,
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: #ebebeb !important; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] > .absolute.w-1 { display: none; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 600; color: #000; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: rgba(0, 0, 0, .7); }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #000; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: rgba(0, 0, 0, .3); }

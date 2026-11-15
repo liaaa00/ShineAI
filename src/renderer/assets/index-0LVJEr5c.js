@@ -1,13 +1,17 @@
+import { createResidentUI } from "./dev-resident.mjs";
+import { createLocalCliStatusUI } from "./dev-local-cli.mjs";
+import { getButlerOverviewCopy } from "./dev-butler-overview.mjs";
 import { createTaskProgressUI, displayRuntimeActivity } from "./dev-task-progress.mjs";
 import { createChatImagePresentation } from "./dev-chat-image-layout.mjs";
 import { createUpstream108UI } from "./upstream108.js";
 import { createLocal108Controls } from "./upstream108-controls.js";
-import { extractChatImagePaths, chatImageError } from "./dev-chat-images.mjs";
+import { extractChatImagePaths, chatImageError, extractImagePathsFromText } from "./dev-chat-images.mjs";
 import {observeCompletionViewport} from "./dev-task-notifications.mjs";
 import { createPetPersonaUI } from "./dev-pet-persona.mjs";
-import { describeButlerSession, describeButlerTeam } from "./dev-butler-overview.mjs";
+import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } from "./dev-butler-overview.mjs";
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
+import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
@@ -19421,8 +19425,8 @@ const tooltip$3 = {
   failureReason: "Failure reason: {{reason}}"
 };
 const turnDuration$1 = {
-  processed: "Processed",
-  processing: "Processing"
+  processed: "Completed",
+  processing: "Processed"
 };
 const upgradeTeam$1 = {
   bridgeUnavailable: "The upgrade-to-team bridge is not ready. Restart the desktop app and try again.",
@@ -43261,8 +43265,8 @@ const tooltip$1 = {
   failureReason: "失败原因：{{reason}}"
 };
 const turnDuration = {
-  processed: "已处理",
-  processing: "处理中"
+  processed: "已完成",
+  processing: "已处理"
 };
 const upgradeTeam = {
   bridgeUnavailable: "升级为团队协作桥接未就绪，请重启桌面端后重试",
@@ -65356,10 +65360,6 @@ const IPC = {
   PROVIDER_CODEX_LOGIN: "provider:codex-login",
   /** 检查 Codex 登录状态 */
   PROVIDER_CODEX_LOGIN_STATUS: "provider:codex-login-status",
-  /** 启动 Gemini 登录流程（调用 gemini login，打开浏览器 Google OAuth） */
-  PROVIDER_GEMINI_LOGIN: "provider:gemini-login",
-  /** 检查 Gemini 登录状态 */
-  PROVIDER_GEMINI_LOGIN_STATUS: "provider:gemini-login-status",
   /** 启动 GitHub Copilot 登录流程（调用 gh auth login --web） */
   PROVIDER_COPILOT_LOGIN: "provider:copilot-login",
   /** 检查 GitHub Copilot 登录状态 */
@@ -84712,6 +84712,7 @@ const DEFAULT_SETTINGS = {
   showAssistantBubble: false,
   showMessageNavRail: true,
   quickReplyEnabled: false,
+  projectRunEnabled: false,
   askUserQuestionEnabled: true,
   showAutoCompactNotification: false,
   fileIconTheme: "material",
@@ -101277,7 +101278,7 @@ function ChatImage({ src = "", alt = "", ...props }) {
     props.onError?.(event2);
   } });
 }
-const { ImageCard: ChatImageCard, MarkdownImage: ChatMarkdownImage } = createChatImagePresentation(reactExports, ChatImage, ChatImagePreview, { useSessionId: () => useSessionStore(s => s.selectedSessionId), localPath: localChatImagePath, isEnglish: () => instance.language?.startsWith("en") });
+const { ImageCard: ChatImageCard, MarkdownImage: ChatMarkdownImage, ToolResultImages: ChatToolResultImages } = createChatImagePresentation(reactExports, ChatImage, ChatImagePreview, { useSessionId: () => useSessionStore(s => s.selectedSessionId), localPath: localChatImagePath, isEnglish: () => instance.language?.startsWith("en"), extract: extractImagePathsFromText });
 let depth = 0;
 const listeners$2 = /* @__PURE__ */ new Set();
 function isEmbeddedBrowserSuppressed() {
@@ -149055,7 +149056,7 @@ function mergeAdjacentToolGroups(groups2) {
     let lookback = result2.length - 1;
     while (lookback >= 0) {
       const candidate = result2[lookback];
-      if (candidate.type !== "message" || !isBridgeableProcessAssistantMessage(candidate.message)) break;
+      break; /* wb-no-bridge-merge: 任何消息都打断合并 */ if (candidate.type !== "message" || !isBridgeableProcessAssistantMessage(candidate.message)) break;
       lookback--;
     }
     if (lookback >= 0) {
@@ -152723,7 +152724,7 @@ function escapeWindowsPathEscapes(text2) {
     (full, ticks2, _code, filePath) => {
       if (ticks2) return full;
       if (!filePath) return full;
-      return filePath.replace(/\\(?=\.)/g, "\\\\");
+      return filePath.replace(/\\/g, "&#92;");
     }
   );
 }
@@ -152904,10 +152905,10 @@ function chatFileOpenAction(path2) {
   if (/\.mdx?$/i.test(path2) || isLocalImageFilePath(path2)) return "preview";
   return void 0;
 }
-async function openChatLocation(filePath, line, col, directory = false) {
+async function openChatLocation(filePath, line, col, directory = false, reveal = false) {
   const context = getCurrentFileManagerContext();
   return openChatFile({
-    path: filePath, line, col,
+    path: filePath, line, col, reveal,
     resolve: async path => { const target = await resolveChatFilePath(path); return directory ? { ...target, kind: "directory" } : target; },
     prepare: path => window.development.chatFiles.prepare(path, context),
     files: useFileManagerStore.getState(),
@@ -152915,13 +152916,15 @@ async function openChatLocation(filePath, line, col, directory = false) {
     notify: (message, kind) => useUIStore.getState().showToast(message, kind)
   });
 }
+const fileLinkModifier = event => !!event && (event.ctrlKey || event.metaKey);
+const fileLinkModifierLabel = () => /Mac/i.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
 const FilePathLink = ({ display, filePath, line: line2, col }) => {
-  const handleClick = reactExports.useCallback(() => openChatLocation(filePath, line2, col), [filePath, line2, col]);
+  const handleClick = reactExports.useCallback(event => openChatLocation(filePath, line2, col, false, fileLinkModifier(event)), [filePath, line2, col]);
   const resolved = resolvePathWithSession(filePath);
   return jsxRuntimeExports.jsx("button", {
     type: "button",
     onClick: handleClick,
-    title: `在侧边栏打开：${resolved}`,
+    title: `点击在侧边栏打开；按住 ${fileLinkModifierLabel()} 点击在文件管理器中定位：${resolved}`,
     className: "markdown-filepath-link markdown-inline-code cursor-pointer text-accent-blue hover:text-accent-blue/80 hover:underline",
     children: display
   });
@@ -153051,11 +153054,12 @@ const createMarkdownComponents = (variant, decisionTable) => ({
         event2.preventDefault();
         event2.stopPropagation();
       }
-      const openLocal = (path, line, col) => { void openChatLocation(path, line, col, /[/\\]$/.test(href || "")); };
+      const reveal = fileLinkModifier(event2);
+      const openLocal = (path, line, col) => { void openChatLocation(path, line, col, /[/\\]$/.test(href || ""), reveal); };
       const decision = handleMarkdownLinkClick({
         href,
         cwd: getSessionBase(),
-        modifier: false,
+        modifier: reveal,
         openers: { openFileInTab: openLocal, openHtmlPreview: openLocal, openPath: openLocal, openExternal: openExternalLink }
       });
       if (decision === "prevent") {
@@ -153067,7 +153071,7 @@ const createMarkdownComponents = (variant, decisionTable) => ({
       "a",
       {
         href,
-        title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? "在侧边栏打开文件；文件夹在资源管理器中打开" : void 0,
+        title: resolveMarkdownHref(href, getSessionBase()).kind === "local" ? `点击在侧边栏打开；按住 ${fileLinkModifierLabel()} 点击在文件管理器中定位` : void 0,
         ...rest,
         rel: isExternal ? "noopener noreferrer" : rel,
         className: joinClassNames$1("markdown-link break-all", className),
@@ -153533,6 +153537,19 @@ const TOOL_STYLES = {
   spawn_agent: { icon: "🤖", color: "text-accent-blue", label: instance.t("conversationSessionToolbar:toolDisplay.spawnAgent") }
 };
 const DEFAULT_STYLE = { icon: "🧰", color: "text-text-secondary", label: "Tool" };
+// 工具行图标：按工具类型挑同族的线性图标，替代原先的 emoji。
+function wbToolIconOf(toolName, kind, legacy) {
+  if (toolName === "Grep" || toolName === "grep" || toolName === "Glob" || toolName === "glob") return FolderOpen;
+  if (kind === "image" || kind === "imageRead" || kind === "screenshot") return Image$1;
+  if (kind === "command" || kind === "test") return SquareTerminal;
+  if (kind === "change") return Pencil;
+  if (kind === "read") return FileText;
+  if (kind === "skill" || kind === "skillSearch") return Code;
+  if (toolName === "Read" || toolName === "read_file") return FileText;
+  if (toolName === "Write" || toolName === "write_file" || toolName === "Edit" || toolName === "edit_file") return Pencil;
+  if (toolName === "Bash" || toolName === "bash" || toolName === "shell" || toolName === "localShellCall") return SquareTerminal;
+  return Wrench;
+}
 const FILE_TOOLS = /* @__PURE__ */ new Set(["Read", "Write", "Edit", "Glob", "Grep", "read_file", "write_file", "edit_file", "glob", "grep"]);
 const BackgroundToolUI = createBackgroundToolUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});
 const BackgroundResultsUI = createBackgroundResultsUI({jsx:jsxRuntimeExports,language:()=>instance.language});
@@ -153567,6 +153584,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
   const humanInfo = operationInfo(resolvedOperation,instance.language.startsWith("zh"));
   const style2 = humanInfo.kind!=="other" ? {icon:humanInfo.kind==="image"||humanInfo.kind==="screenshot"?"▧":"◇",color:"text-text-secondary",label:humanInfo.label} : isConsultExpertsToolName(effectiveToolName) ? { icon: "🎓", color: "text-accent-purple", label: formatConsultExpertsLabel({ running: isPending || isStreamingResult, names: consultNames }) } : isSpawnAgentToolName(effectiveToolName) ? { icon: "🤖", color: "text-accent-blue", label: formatSpawnAgentLabel({ running: isPending || isStreamingResult, name: spawnName }) } : TOOL_STYLES[effectiveToolName] || DEFAULT_STYLE;
   const showHumanToolLabel = humanInfo.kind!=="other" || isConsultExpertsToolName(effectiveToolName) || isSpawnAgentToolName(effectiveToolName);
+  const wbToolIcon = wbToolIconOf(effectiveToolName, humanInfo.kind);
   const filePath = operationInfo(resolvedOperation).evidence || (FILE_TOOLS.has(effectiveToolName) ? getDisplayText(effectiveToolInput.file_path) || getDisplayText(effectiveToolInput.path) : void 0);
   const isHtmlFile = Boolean(filePath && /\.(html?)$/i.test(filePath));
   const fileName = filePath ? filePath.split(/[/\\]/).pop() || filePath : "";
@@ -153687,11 +153705,11 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
           e3.stopPropagation();
           setCtxMenu({ visible: true, x: e3.clientX, y: e3.clientY });
         },
-        className: `w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors ${getHeaderClass({ isStreamingResult, isPending, isResult, isError })}`,
+        className: `wb-tool-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors ${getHeaderClass({ isStreamingResult, isPending, isResult, isError })}`,
         children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny", children: expanded ? "▼" : "▶" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: style2.icon }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `font-semibold ${style2.color}`, children: showHumanToolLabel ? style2.label : effectiveToolName || style2.label }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(wbToolIcon, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `wb-tool-row-label ${style2.color}`, children: showHumanToolLabel ? style2.label : effectiveToolName || style2.label }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-muted truncate flex-1", children: filePath ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               "span",
@@ -153705,6 +153723,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
                     void openProduct({ path: filePath, action: "preview" });
                     return;
                   }
+                  if (fileLinkModifier(event2)) { void window.shineAI.fileManager.showInFolder(filePath, getCurrentFileManagerContext()); return; }
                   openFileInTab(filePath, { revealInExplorer: true });
                 },
                 children: fileName
@@ -154288,6 +154307,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
   onInsertToInput,
   onDecisionTableTrigger,
   onDerive,
+  onSideChat,
   onRollbackToMessage,
   rollbackDisabled,
   onCreateTaskFromSuggestion,
@@ -154599,7 +154619,13 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
         label: t2("bubble.deriveFromHere"),
         icon: /* @__PURE__ */ jsxRuntimeExports.jsx(GitBranch, { size: 14 }),
         onClick: () => onDerive(message2.id)
-      }
+      },
+      ...onSideChat ? [{
+        key: "derive-side-chat",
+        label: instance.language?.startsWith("zh") ? "在此处开侧边聊天" : "Side chat from here",
+        icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Columns2, { size: 14 }),
+        onClick: () => onSideChat(message2.id)
+      }] : []
     ] : []
   ] : [
     ...hasSelection ? [{
@@ -154664,7 +154690,13 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
         label: t2("bubble.deriveFromHere"),
         icon: /* @__PURE__ */ jsxRuntimeExports.jsx(GitBranch, { size: 14 }),
         onClick: () => onDerive(message2.id)
-      }
+      },
+      ...onSideChat ? [{
+        key: "derive-side-chat",
+        label: instance.language?.startsWith("zh") ? "在此处开侧边聊天" : "Side chat from here",
+        icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Columns2, { size: 14 }),
+        onClick: () => onSideChat(message2.id)
+      }] : []
     ] : []
   ];
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
@@ -154691,7 +154723,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
             {
               ref: bubbleBodyRef,
               style: imagePaths.length > 0 || /!\[/.test(plainTextContent) ? { width: "100%", minWidth: 0 } : void 0,
-              className: `${isTeamWorkspace ? "w-full max-w-[92%] rounded-xl border px-3.5 py-3 text-sm shadow-sm markdown-renderer-surface markdown-renderer-surface--team-workspace" : isUser ? "max-w-[80%] px-1 py-1 text-sm" : settings3.showAssistantBubble ? "max-w-[80%] rounded-lg px-3 py-2 text-sm" : "w-full max-w-none px-0 py-0 text-sm"} ${isUser ? isTeamWorkspace ? "border-accent-blue/20 bg-accent-blue/10 text-text-primary" : "bg-transparent text-text-primary" : isTeamWorkspace ? "border-border-subtle bg-bg-secondary/85 text-text-primary" : isIntermediateAssistant ? settings3.showAssistantBubble ? "bg-bg-secondary text-text-muted/80" : "bg-transparent text-text-muted/80" : settings3.showAssistantBubble ? "bg-bg-secondary text-text-primary" : "bg-transparent text-text-primary"}`,
+              className: `${isTeamWorkspace ? "w-full max-w-[92%] rounded-xl border px-3.5 py-3 text-sm shadow-sm markdown-renderer-surface markdown-renderer-surface--team-workspace" : isUser ? "wb-user-bubble max-w-[80%] px-1 py-1 text-sm" : settings3.showAssistantBubble ? "max-w-[80%] rounded-lg px-3 py-2 text-sm" : "w-full max-w-none px-0 py-0 text-sm"} ${isUser ? isTeamWorkspace ? "border-accent-blue/20 bg-accent-blue/10 text-text-primary" : "bg-transparent text-text-primary" : isTeamWorkspace ? "border-border-subtle bg-bg-secondary/85 text-text-primary" : isIntermediateAssistant ? settings3.showAssistantBubble ? "bg-bg-secondary text-text-muted/80" : "bg-transparent text-text-muted/80" : settings3.showAssistantBubble ? "bg-bg-secondary text-text-primary" : "bg-transparent text-text-primary"}`,
               children: [
                 turnDurationLabel && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mb-2", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
                   "span",
@@ -154777,11 +154809,15 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
                     children: plainTextContent
                   }
                 ) : isStreamingDraft ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "pre",
+                  "div",
                   {
-                    className: `${isTeamWorkspace ? "markdown-renderer markdown-renderer--team-workspace markdown-renderer--plain markdown-renderer--stream team-doc-plain " : ""}m-0 whitespace-pre-wrap font-sans text-sm leading-[1.7]`,
-                    style: { fontSize: `${fontSize}px` },
-                    children: displayStreamContent
+                    className: `${isTeamWorkspace ? "markdown-renderer markdown-renderer--team-workspace markdown-renderer--plain markdown-renderer--stream team-doc-plain " : ""}wb-stream-body`,
+                    style: { fontSize: `${fontSize * 1.0714}px` },
+                    children: String(displayStreamContent || "").split(/\n[ \t]*\n/).map((paragraph, paragraphIndex) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "p",
+                      { className: "wb-stream-para", children: paragraph },
+                      "stream-para-" + paragraphIndex
+                    ))
                   }
                 ) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
                   resultSummary && resultSummary.findings.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(ResultFindingsCard, { summary: resultSummary }),
@@ -196917,6 +196953,13 @@ const SessionToolbar = ({
     }
     return [];
   }, [promptData]);
+  const shinePlanDocPath = typeof currentSession?.config?.planDocumentPath === "string" ? currentSession.config.planDocumentPath : "";
+  const shinePlanDocUpdatedAt = typeof currentSession?.config?.planDocumentUpdatedAt === "string" ? currentSession.config.planDocumentUpdatedAt : "";
+  const shineShowPlanDoc = !!currentSession && (!!shinePlanDocPath || !!currentSession?.config?.planModeEnabled);
+  const [shinePlanDocOpen, setShinePlanDocOpen] = reactExports.useState(false);
+  reactExports.useEffect(() => {
+    setShinePlanDocOpen(false);
+  }, [sid]);
   const showMemoryEntry = !!sessionId;
   const showOptimizeEntry = !!onOptimizePrompt;
   const showSessionSearchEntry = !!onOpenSessionSearch;
@@ -197977,6 +198020,25 @@ const SessionToolbar = ({
     ) }),
     !draft && renderDirectoryAccessChip(),
     !draft && renderSessionModeChip(),
+    !draft && shineShowPlanDoc && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative flex-shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "button",
+      {
+        type: "button",
+        "data-shine-plan-doc": "1",
+        disabled: !shinePlanDocPath,
+        onClick: () => setShinePlanDocOpen((open) => !open),
+        "aria-label": instance.t("conversationMessageBubble:planPreview.documentTitle"),
+        title: shinePlanDocPath || instance.t("conversationMessageBubble:planPreview.documentNotCreated"),
+        className: `${COMPOSER_CHIP_CLASS} ${shinePlanDocOpen ? "bg-accent-blue/15 text-accent-blue" : "text-text-muted hover:bg-bg-hover hover:text-text-secondary"} disabled:opacity-40 disabled:cursor-not-allowed`,
+        children: /* @__PURE__ */ jsxRuntimeExports.jsx(FileText, { size: 13, className: "flex-shrink-0" })
+      }
+    ) }),
+    !draft && shineShowPlanDoc && /* @__PURE__ */ jsxRuntimeExports.jsx(PlanPreviewDrawer, {
+      open: shinePlanDocOpen,
+      documentPath: shinePlanDocPath || void 0,
+      documentUpdatedAt: shinePlanDocUpdatedAt || void 0,
+      onClose: () => setShinePlanDocOpen(false)
+    }),
     dispatchPoolOpen && showAgentDispatchPool && /* @__PURE__ */ jsxRuntimeExports.jsx(
       AgentDispatchPoolPanel,
       {
@@ -204401,6 +204463,8 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
   const showLiveToolPreview = useSettingsStore((s2) => s2.settings.showLiveToolPreview);
   const operations = reactExports.useMemo(() => aggregateOperations(messages2), [messages2]);
   reactExports.useEffect(()=>{if(backgroundReveal?.toolUseId && operations.some(op=>op.toolUseId===backgroundReveal.toolUseId))setExpanded(true);},[backgroundReveal,operations]);
+  const toolSegment = reactExports.useMemo(() => summarizeToolSegment(operations), [operations]);
+  const ToolSegmentIcon = toolSegment.failed > 0 ? CircleAlert : ({ read: FileText, search: FolderOpen, research: Globe, modify: Pencil, command: SquareTerminal, diagnostics: Wrench, plan: ListTodo, collab: Users, external: Plug })[toolSegment.group] || Wrench;
   const toolCounts = reactExports.useMemo(() => {
     const counts2 = {};
     for (const operation of operations) {
@@ -204453,7 +204517,25 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
   const toolEntries = reactExports.useMemo(() => Object.entries(toolCounts), [toolCounts]);
   const visibleToolEntries = toolEntries.slice(0, MAX_COLLAPSED_TOOL_PILLS);
   const hiddenToolCount = Math.max(0, toolEntries.length - MAX_COLLAPSED_TOOL_PILLS);
+  const groupImages = reactExports.useMemo(() => {
+    const seen3 = new Set();
+    const out2 = [];
+    for (const op2 of operations) {
+      const values2 = [
+        op2.result?.toolResult, op2.result?.content,
+        op2.liveResult?.toolResult, op2.liveResult?.content,
+        op2.toolUse?.toolResult, op2.toolUse?.content
+      ];
+      for (const value2 of values2) {
+        if (typeof value2 !== "string" || !value2) continue;
+        for (const item2 of extractImagePathsFromText(value2, 4, seen3)) out2.push(item2);
+      }
+      if (out2.length >= 6) break;
+    }
+    return out2.slice(0, 6);
+  }, [operations]);
   const summaryLabel2 = reactExports.useMemo(() => {
+    if (effectiveActive) return runningToolSummary(toolSegment.text); /* wb-tool-line */
     if (effectiveActive) {
       const activeName = toolEntries.length > 0 ? toolEntries[toolEntries.length - 1][0] : null;
       if (activeName) {
@@ -204461,11 +204543,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
       }
       return activeDurationSecs > 0 ? t2("toolGroup.runningWithCountTimed", { count: toolCount, seconds: activeDurationSecs }) : t2("toolGroup.runningWithCount", { count: toolCount });
     }
-    const parts = [t2("toolGroup.ranOperations", { count: toolCount })];
-    if (failedCount > 0) parts.push(t2("toolGroup.failedCount", { count: failedCount }));
-    if (pendingCount > 0) parts.push(t2("toolGroup.pendingCount", { count: pendingCount }));
-    if (completedDuration) parts.push(completedDuration);
-    return parts.join(" · ");
+    return toolSegment.text;
   }, [
     effectiveActive,
     toolEntries,
@@ -204479,7 +204557,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
     () => showLiveToolPreview ? getCollapsedLiveSummary(operations, effectiveActive) : "",
     [showLiveToolPreview, operations, effectiveActive]
   );
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "button",
       {
@@ -204487,7 +204565,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
         "aria-expanded": expanded,
         className: "w-full text-left py-0.5 px-0 flex items-center gap-1.5 min-w-0 hover:text-text-secondary transition-colors group",
         children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/60 flex-shrink-0 opacity-70 group-hover:opacity-100", children: expanded ? "▼" : "▶" }),
+          !effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),
           effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-2 h-2 border border-text-muted/50 border-t-transparent rounded-full animate-spin flex-shrink-0" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted flex-shrink-0 truncate", children: summaryLabel2 }),
           !effectiveActive && visibleToolEntries.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-1 flex-shrink min-w-0 overflow-hidden", children: [
@@ -204510,13 +204588,14 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
               hiddenToolCount
             ] })
           ] }),
-          hasError && !isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-red/80 flex-shrink-0", children: "ERROR" }),
-          isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-yellow/80 flex-shrink-0", children: "MIXED" })
+          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })
         ]
       }
     ),
     !expanded && collapsedLiveSummary && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pl-3.5 pb-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/50 font-mono truncate block", children: collapsedLiveSummary }) }),
-    expanded && operations.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-t border-border-faint/50", children: operations.map((operation) => /* @__PURE__ */ jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal }, operation.id)) })
+    expanded && operations.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-t border-border-faint/50", children: operations.map((operation) => /* @__PURE__ */ jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal }, operation.id)) }),
+    expanded && groupImages.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-tool-group-images", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChatToolResultImages, { paths: groupImages }) })
   ] });
 });
 ToolOperationGroup.displayName = "ToolOperationGroup";
@@ -205964,7 +206043,7 @@ const FileChangeCard = ({ message: message2 }) => {
     return items;
   }, [expanded, fc2, filePath, defaultAction, runOpen, relativePath, copyRelativePath, isHtml]);
   if (!fc2) return null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "my-2 mx-2", "data-product-path-key": pathKey || void 0, children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-file-card my-2 mx-2", "data-product-path-key": pathKey || void 0, children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "button",
       {
@@ -206196,7 +206275,7 @@ const TurnProductSummaryBar = ({
   const streaming2 = status2 === "streaming";
   const undoIsDisabled = undoDisabled || streaming2;
   const showActions = !!onUndo || !!onReview;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "my-1.5 mx-2 rounded-lg border border-border/50 bg-bg-secondary/60 px-3 py-1.5 text-xs", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-turn-summary my-1.5 mx-2 rounded-lg border border-border/50 bg-bg-secondary/60 px-3 py-1.5 text-xs", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
@@ -249788,6 +249867,17 @@ function edgeSide$1(pointer2, start2, rect) {
   if (Math.min(ratio, 1 - ratio) > EDGE_DROP_BAND$1) return null;
   return ratio < 0.5 ? "left" : "right";
 }
+function formatSidebarTime(ts2) {
+  try {
+    const d2 = new Date(ts2);
+    if (Number.isNaN(d2.getTime())) return "";
+    const now2 = /* @__PURE__ */ new Date();
+    if (d2.toDateString() === now2.toDateString()) return d2.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit", hour12: false });
+    return getLocale().startsWith("zh") ? `${d2.getMonth() + 1}月${d2.getDate()}日` : d2.toLocaleDateString(getLocale(), { month: "short", day: "numeric" });
+  } catch {
+    return "";
+  }
+}
 function formatSessionTime(ts2) {
   try {
     const d2 = new Date(ts2);
@@ -250024,9 +250114,9 @@ const SessionItem = React$1.memo(function SessionItem2({
   }, [isEditing]);
   const showSelectedVisual = selectionMode ? isMultiSelected : isSelected;
   const selectedStyle = showSelectedVisual ? {
-    backgroundColor: "color-mix(in srgb, var(--color-accent-blue) 8%, var(--color-bg-primary) 92%)",
-    borderColor: "color-mix(in srgb, var(--color-accent-blue) 38%, var(--color-border) 62%)",
-    boxShadow: "0 8px 22px rgba(0, 0, 0, 0.12), inset 0 0 0 1px color-mix(in srgb, var(--color-accent-blue) 14%, transparent)"
+    backgroundColor: "var(--wbs-selected, color-mix(in srgb, var(--color-accent-blue) 10%, var(--color-bg-primary) 90%))",
+    borderColor: "transparent",
+    boxShadow: "none"
   } : isPaneHighlighted ? {
     // split-2 副栏 / 会话格绑定的次级高亮：淡底 + 左侧色条，弱于主选中
     backgroundColor: "color-mix(in srgb, var(--color-accent-blue) 4%, var(--color-bg-primary) 96%)",
@@ -250179,7 +250269,7 @@ const SessionItem = React$1.memo(function SessionItem2({
     }
   ) : null;
   const watchBadgeEl = /* @__PURE__ */ jsxRuntimeExports.jsx(SessionWatchBadge, { sessionId: session2.id, density, onSelect });
-  const timeEl = session2.startedAt ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-auto flex-shrink-0 text-tiny text-text-disabled", children: formatSessionTime(session2.startedAt) }) : null;
+  const timeEl = session2.startedAt ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-auto flex-shrink-0 text-tiny text-text-disabled", "data-session-time": true, title: formatSessionTime(session2.startedAt), children: formatSidebarTime(session2.startedAt) }) : null;
   if (density === "compact") {
     return /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "div",
@@ -251552,7 +251642,8 @@ const SubAgentRoster = React$1.memo(function SubAgentRoster2({ sessionId, classN
 const ConversationParentBreadcrumb = React$1.memo(function ConversationParentBreadcrumb2({ sessionId }) {
   const { t: t2 } = useTranslation("conversationConversationAgentStatusBar");
   const parentSessionId = useSessionStore((s2) => {
-    const raw = s2.sessions.find((x2) => x2.id === sessionId)?.config?.parentSessionId;
+    const cfg = s2.sessions.find((x2) => x2.id === sessionId)?.config;
+    const raw = cfg?.parentSessionId || cfg?.derivedFromSessionId;
     return raw?.trim() || "";
   });
   const isExpertPrivateChat = useSessionStore(
@@ -251570,23 +251661,27 @@ const ConversationParentBreadcrumb = React$1.memo(function ConversationParentBre
   if (!parentSessionId || isExpertPrivateChat) return null;
   const parentLabel = parentName || t2("breadcrumb.backToMain");
   const buttonLabel = parentName ? t2("breadcrumb.backToParentWithName", { name: parentName }) : t2("breadcrumb.backToParent");
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mx-4 mt-2 mb-1 flex items-center gap-1 min-w-0 text-caption text-text-muted", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-derived-return": "1", className: "mx-4 mt-2 mb-1 flex items-center gap-2 rounded-lg border border-accent-blue/25 bg-accent-blue/5 px-2 py-1.5 text-xs min-w-0", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "button",
       {
         type: "button",
         onClick: () => backToParentSession(parentSessionId),
-        className: "inline-flex items-center gap-1 min-w-0 rounded px-1.5 py-0.5 hover:text-text-secondary hover:bg-bg-secondary/60 transition-colors",
+        className: "inline-flex flex-shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 font-medium text-accent-blue transition-colors hover:bg-accent-blue/10",
         title: buttonLabel,
-        "aria-label": buttonLabel,
+        "aria-label": t2("breadcrumb.backToMain"),
         children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(ArrowLeft, { className: "w-3 h-3 opacity-70 flex-shrink-0" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate max-w-[14rem]", children: parentLabel })
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ArrowLeft, { className: "w-3.5 h-3.5" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("breadcrumb.backToMain") })
         ]
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "opacity-50 flex-shrink-0", children: "›" }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate min-w-0 text-text-secondary/80", title: currentName, children: currentName })
+    parentName && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex min-w-0 items-center gap-1 text-text-muted", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "aria-hidden": true, className: "opacity-50", children: "·" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", title: parentName, children: parentName })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-1" }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "max-w-[16rem] flex-shrink-0 truncate text-text-secondary/80", title: currentName, children: currentName })
   ] });
 });
 const IN_PROGRESS_STATUSES = /* @__PURE__ */ new Set(["running", "starting", "pending"]);
@@ -252004,7 +252099,10 @@ function resolvePromptOptimizerQueueHint(dispatch2) {
     }
     return { state: "interrupt_now", text: "已打断并排队，下一轮优先处理" };
   }
-  return { state: "queue_after_turn", text: "当前任务执行中，消息已排队" };
+  if (dispatch2.reason === "deferred_for_compact") {
+    return { state: "deferred_for_compact", text: instance.language.startsWith("zh") ? "正在整理上下文 · 整理完自动发送" : "Tidying context · sends automatically when it finishes" };
+  }
+  return { state: "queue_after_turn", text: instance.language.startsWith("zh") ? "当前任务执行中 · 本轮结束后自动发送" : "Running · sends automatically when this turn ends" };
 }
 function resolvePromptOptimizerEntryGate(plan2, mode2) {
   const normalizedPlan = plan2 ?? "anonymous";
@@ -252199,6 +252297,57 @@ function buildDerivedSessionOverrides(options2) {
   };
 }
 const NEW_SESSION_ALLOWED_AGENT_PROVIDERS_KEY = "new-session-allowed-agent-providers";
+// 侧边聊天上下文摘要：沿用派生会话的预算（最近 80 条 / 3 万字 / 每条 600 字预览），
+// 额外保留最开始那条用户消息，避免长会话被截断后丢掉「最初要做什么」。
+function __shineBuildSideChatContext(params) {
+  const MAX_MESSAGES = 80;
+  const MAX_CHARS = 3e4;
+  const PREVIEW_CHARS = 600;
+  const list = Array.isArray(params?.messages) ? params.messages : [];
+  const textRoles = new Set(["user", "assistant", "system"]);
+  const usable = list.filter(
+    (m) => m && textRoles.has(m.role) && typeof m.content === "string" && m.content.trim() && !m.isThinking && !m.fileChange
+  );
+  if (usable.length === 0) return "";
+  const tail = usable.slice(-MAX_MESSAGES);
+  let budget = MAX_CHARS;
+  let startIdx = tail.length;
+  while (startIdx > 0) {
+    const len = (tail[startIdx - 1].content || "").length;
+    if (budget < len) break;
+    budget -= len;
+    startIdx -= 1;
+  }
+  let kept = tail.slice(startIdx);
+  if (kept.length === 0) kept = [tail[tail.length - 1]];
+  const head = usable.find((m) => m.role === "user");
+  const headCovered = !head || kept.some((m) => String(m.id) === String(head.id));
+  const label = (m) => m.role === "user" ? "用户" : m.role === "assistant" ? "AI助手" : "系统";
+  const render = (m) => "[" + label(m) + "]: " + String(m.content || "").slice(0, PREVIEW_CHARS).trimEnd();
+  const parts = [];
+  if (!headCovered && head) {
+    parts.push(render(head));
+    const omitted = usable.length - kept.length - 1;
+    if (omitted > 0) parts.push("…（此处省略较早的 " + omitted + " 条消息，只保留最初目标与最近进展）…");
+  }
+  for (const m of kept) parts.push(render(m));
+  const sourceId = String(params.sourceSessionId || "");
+  const sourceName = params.sourceSessionName ? "「" + params.sourceSessionName + "」" : "";
+  const anchorLabel = params.anchorMessageId ? "到消息 " + params.anchorMessageId + " 为止" : "到最新一条消息为止";
+  return [
+    "---",
+    `这是从主会话 ${sourceName}（ID: ${sourceId}）打开的侧边聊天，继承${anchorLabel}的对话摘要。`,
+    "下面是主会话的背景摘要（只读）。请把它当作当前任务的既有背景继续工作：不要声称自己拿不到原会话上下文，也不要主动复述整段历史。",
+    "侧边聊天里的回复不会写回主会话。",
+    "",
+    parts.join("\n\n") || "（原会话还没有可继承的文本消息）",
+    "",
+    "如果用户的问题依赖更完整的原会话细节、文件、命令或工具结果，或者你发现上面的背景被省略了，请先查询原会话再回答：",
+    `- 优先调用 shineai-agent MCP 的 get_session_messages，参数 { "sessionId": "${sourceId}", "limit": 120, "includeToolMessages": true }。`,
+    "- 查询后基于原会话事实继续回答，不要把「只继承了摘要」当作无法完成的理由。",
+    "---"
+  ].join("\n");
+}
 async function createDerivedSession(input2) {
   const { sourceSessionId, source: source2 } = input2;
   let allMessages = input2.fallbackMessages ?? [];
@@ -252981,6 +253130,7 @@ function buildTurnCollapseData(groups2, turnDurationMetaByMessageId, isStreaming
     }
     hideDurationChipKeys.add(summaryKey);
     if (!hasCollapsibleContent || isExpanded) continue;
+    if (lightCollapseLastTurn) continue; /* wb-show-live-turn */
     if (lightCollapseLastTurn) {
       let keepAssistantLocalIdx = summaryLocalIdx;
       for (let i2 = turnGroups.length - 1; i2 >= 0; i2--) {
@@ -253088,7 +253238,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     reloadConversation,
     loadOlderMessages
   } = useConversation(sessionId);
-  const sendPreview = useSendPreview(sessionId,messages2);
+  const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);
   const [resuming, setResuming] = reactExports.useState(false);
   const [startingFresh, setStartingFresh] = reactExports.useState(false);
   const [pendingInsert, setPendingInsert] = reactExports.useState(void 0);
@@ -253888,6 +254038,20 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       Date.now()
     );
   }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId]);
+  const waitingPlaceholder = (() => {
+    if (!isStreaming) return null;
+    for (let i = displayMessageGroups.length - 1; i >= 0; i--) {
+      const g2 = displayMessageGroups[i];
+      if (g2.type !== "message") return null;
+      if (g2.message.role !== "user") return null;
+      break;
+    }
+    const zh2 = instance.language.startsWith("zh");
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", children: [
+      jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted", children: (zh2 ? "已处理 " : "Processed ") + (thinkingSeconds < 60 ? thinkingSeconds + "s" : Math.floor(thinkingSeconds / 60) + "m " + thinkingSeconds % 60 + "s") }),
+      jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted/70 wb-waiting-subline", children: zh2 ? "等待模型响应" : "Waiting for the model" })
+    ] }, "waiting-model-placeholder");
+  })();
   const turnStartGroupIndex = reactExports.useMemo(
     () => turnCollapseData?.turnStartGroupIndex ?? buildTurnStartGroupIndex(displayMessageGroups),
     [displayMessageGroups, turnCollapseData?.turnStartGroupIndex]
@@ -254084,6 +254248,77 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       setDerivingForMessage(null);
     }
   }, [derivingForMessage, messages2, sessionId, session2, createSession, providers, settings3.autoWorktree]);
+  const handleSideChat = reactExports.useCallback(async (anchorMessageId) => {
+    const openAt = window.__shineSideChatAt;
+    if (!openAt) {
+      console.warn("[侧边聊天] 入口尚未挂载，忽略本次点击");
+      return;
+    }
+    await openAt(anchorMessageId);
+  }, []);
+  const handleNewSideChat = reactExports.useCallback(async (anchorMessageId) => {
+    const uiState = useUIStore.getState();
+    const sessionState = useSessionStore.getState();
+    const primaryId = sessionState.selectedSessionId || sessionId;
+    if (uiState.sessionDisplayMode !== "split-2") uiState.setSessionDisplayMode("split-2");
+    uiState.setFocusedSplitPane("secondary");
+    const cfg = session2?.config || {};
+    let history = Array.isArray(messages2) ? messages2 : [];
+    try {
+      const full = await window.shineAI.session.getConversation?.(primaryId);
+      if (Array.isArray(full) && full.length > 0) history = full;
+    } catch {
+    }
+    const anchorIndex = anchorMessageId ? history.findIndex((m) => String(m.id) === String(anchorMessageId)) : -1;
+    const scoped = anchorIndex >= 0 ? history.slice(0, anchorIndex + 1) : history;
+    const anchor = [...scoped].reverse().find((m) => m && m.id && !m.isStreamingDraft);
+    const contextAppend = __shineBuildSideChatContext({
+      sourceSessionId: primaryId,
+      sourceSessionName: session2?.name,
+      anchorMessageId: anchor ? String(anchor.id) : "",
+      messages: scoped
+    });
+    try {
+      const now2 = new Date();
+      const stamp = String(now2.getHours()).padStart(2, "0") + ":" + String(now2.getMinutes()).padStart(2, "0");
+      const created = await createSession({
+        name: (instance.language?.startsWith("zh") ? "侧边聊天 " : "Side chat ") + stamp,
+        workingDirectory: cfg.workingDirectory || "",
+        workspaceId: cfg.workspaceId,
+        providerId: session2?.providerId || cfg.providerId,
+        builtinModelId: cfg.builtinModelId || void 0,
+        model: cfg.model || session2?.model || void 0,
+        autoAccept: cfg.autoAccept,
+        permissionMode: cfg.permissionMode,
+        worktreeEnabled: false,
+        directoryAccessMode: cfg.directoryAccessMode,
+        additionalDirectories: cfg.additionalDirectories,
+        systemPromptAppend: contextAppend || void 0
+      });
+      if (!created) return;
+      const after = useUIStore.getState();
+      const sessionsNow = useSessionStore.getState();
+      if (sessionsNow.selectedSessionId !== primaryId) sessionsNow.selectSession(primaryId);
+      after.setSecondarySessionId(created);
+      after.setSessionDisplayMode("split-2");
+      after.setFocusedSplitPane("secondary");
+    } catch (err) {
+      console.error("[侧边聊天] 新建失败:", err);
+      void alertAsync({ message: instance.language?.startsWith("zh") ? "新建侧边聊天失败" : "Could not open a side chat", danger: true });
+    }
+  }, [createSession, session2, sessionId, messages2]);
+  reactExports.useEffect(() => {
+    window.__shineNewSideChat = () => { void handleNewSideChat(); };
+    window.__shineSideChatAt = (anchorMessageId) => handleNewSideChat(anchorMessageId);
+    const onKeyDown = event => {
+      if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return;
+      if (String(event.key).toLowerCase() !== "s") return;
+      event.preventDefault();
+      void handleNewSideChat();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => { delete window.__shineNewSideChat; delete window.__shineSideChatAt; window.removeEventListener("keydown", onKeyDown); };
+  }, [handleNewSideChat]);
   const handleEditUserMessage = reactExports.useCallback(async (messageId, content2) => {
     const result2 = await editUserMessageAndResend(sessionId, messageId, content2);
     if (!result2.success) {
@@ -255629,6 +255864,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                                     onInsertToInput: setExternalInsert,
                                     onDecisionTableTrigger: setDecisionPanelItems,
                                     onDerive: handleDerive,
+                                    onSideChat: handleSideChat,
                                     onRollbackToMessage: handleRollbackToMessage,
                                     rollbackDisabled: isStreaming || rollbackPreparing,
                                     onEditUserMessage: handleEditUserMessage,
@@ -255655,6 +255891,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                             hideTurnDurationChip: hideDurationChip,
                             onInsertToInput: setExternalInsert,
                             onDerive: handleDerive,
+                            onSideChat: handleSideChat,
                             onRollbackToMessage: handleRollbackToMessage,
                             rollbackDisabled: isStreaming || rollbackPreparing,
                             onEditUserMessage: handleEditUserMessage,
@@ -255666,6 +255903,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                       return elements;
                     })
                   ] }),
+                  waitingPlaceholder,
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
                     SubAgentRoster,
                     {
@@ -256534,20 +256772,6 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
           ] })
         ] }),
         showInlineCanvas && /* @__PURE__ */ jsxRuntimeExports.jsx(PrototypeCanvas, { sessionId, prototypeProjectId: session2?.config?.prototypeProjectId, onSendMessage: handleSendMessageForPrototype, onPopOut: () => setPrototypePopOut(true) }),
-        (!!latestPlanDocumentInfo.path || !!session2?.config?.planModeEnabled) && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            type: "button",
-            className: "fixed right-6 bottom-24 z-40 flex items-center gap-1.5 rounded-full border border-accent-blue/25 bg-bg-secondary/95 px-3.5 py-2 text-xs font-medium text-accent-blue shadow-lg backdrop-blur hover:bg-accent-blue/10 hover:border-accent-blue/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
-            disabled: !latestPlanDocumentInfo.path,
-            title: latestPlanDocumentInfo.path || t2("planDocument.notCreated"),
-            onClick: () => setSessionPlanPreviewOpen((prev) => !prev),
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(FileText, { size: 14 }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("planDocument.title") })
-            ]
-          }
-        ),
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           PlanPreviewDrawer,
           {
@@ -361254,6 +361478,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
   const [addressDraft, setAddressDraft] = reactExports.useState(null);
   const currentUrl = activeTab && activeTab.url !== "about:blank" ? activeTab.url : "";
   const address = addressDraft ?? currentUrl;
+  const activeError = typeof activeTab?.errorText === "string" && activeTab.errorText.trim() ? activeTab.errorText.trim() : null;
   const hostRef = reactExports.useRef(null);
   const [menuOpen, setMenuOpen] = reactExports.useState(false);
   useEmbeddedBrowserSuppression(menuOpen);
@@ -361300,6 +361525,10 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
   }, []);
   const report2 = reactExports.useCallback(() => {
     if (!bridge?.setEmbedRect) return;
+    if (activeError) {
+      sendRect(null);
+      return;
+    }
     if (isEmbeddedBrowserSuppressed()) {
       sendRect(null);
       return;
@@ -361320,7 +361549,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       return;
     }
     sendRect({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-  }, [bridge, isHostOccluded, sendRect]);
+  }, [activeError, bridge, isHostOccluded, sendRect]);
   const scheduledRafRef = reactExports.useRef(0);
   const scheduleReport2 = reactExports.useCallback(() => {
     if (scheduledRafRef.current) return;
@@ -361629,7 +361858,44 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       )
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex min-h-0 flex-1", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { ref: hostRef, className: "relative min-h-0 flex-1 bg-white", children: !embedReady && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 flex items-center justify-center px-8 text-center text-xs leading-6 text-text-muted", children: t2("browser.embedRestartHint") }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: hostRef, className: "relative min-h-0 flex-1 bg-white", children: [
+        !embedReady && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 flex items-center justify-center px-8 text-center text-xs leading-6 text-text-muted", children: t2("browser.embedRestartHint") }),
+        activeError && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "browser-page-error", className: "absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-bg-primary px-8 text-center", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(TriangleAlert, { className: "h-9 w-9 text-accent-yellow" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-sm font-semibold text-text-primary", children: t2("browser.errorTitle") }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "max-w-md text-xs leading-relaxed text-text-secondary", children: activeError }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption text-text-muted", children: t2("browser.errorHint") }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-1 flex items-center gap-2", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                    type: "button",
+                    onClick: () => reload(),
+                    className: "flex items-center gap-1.5 rounded-md bg-accent-blue px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90",
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(RefreshCw, { className: "h-3.5 w-3.5" }),
+                      t2("common:actions.retry")
+                    ]
+                  }),
+                  activeTab?.canGoBack && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                    type: "button",
+                    onClick: () => activeTabId && void bridge?.back(activeTabId),
+                    className: "flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-hover",
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(ArrowLeft, { className: "h-3.5 w-3.5" }),
+                      copy2.back
+                    ]
+                  }),
+                  activeTab?.url && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                    type: "button",
+                    onClick: () => void openInSystem(activeTab.url),
+                    className: "flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-hover",
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(ExternalLink, { className: "h-3.5 w-3.5" }),
+                      copy2.openInSystem
+                    ]
+                  })
+                ] })
+              ] })
+      ] }),
       panel2 !== "none" && bridge && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-appearance-surface": "chrome", className: "flex shrink-0 border-l border-border bg-bg-primary", style: { width: PANEL_WIDTH }, children: panel2 === "ai" ? /* @__PURE__ */ jsxRuntimeExports.jsx(
         AiActivityDrawer,
         {
@@ -361668,7 +361934,7 @@ const useShellTerminalStore = create$5((set2, get2) => ({
   activeTabId: null,
   availableShells: [],
   isCreatingTab: false,
-  createTab: async (shell2, cwd2) => {
+  createTab: async (shell2, cwd2, run2) => {
     const { tabs: tabs2, isCreatingTab } = get2();
     if (tabs2.length >= MAX_TABS || isCreatingTab) return;
     const resolvedCwd = cwd2 || getDefaultCwd();
@@ -361676,7 +361942,8 @@ const useShellTerminalStore = create$5((set2, get2) => ({
     try {
       const result2 = await getPtyBridge().create({
         shell: shell2,
-        cwd: resolvedCwd
+        cwd: resolvedCwd,
+        ...run2?.command ? { command: run2.command } : {}
       });
       if ("error" in result2) {
         console.error("[ShellTerminal] 创建失败:", result2.error);
@@ -361684,15 +361951,17 @@ const useShellTerminalStore = create$5((set2, get2) => ({
         return;
       }
       const { id: id2, shell: actualShell } = result2;
-      const title2 = shellDisplayName(actualShell);
+      const title2 = run2?.title ? String(run2.title).slice(0, MAX_TITLE_LENGTH) : shellDisplayName(actualShell);
       set2((s2) => ({
         tabs: [...s2.tabs, { id: id2, title: title2, shell: actualShell, cwd: resolvedCwd }],
         activeTabId: id2,
         isCreatingTab: false
       }));
+      return id2;
     } catch (err) {
       console.error("[ShellTerminal] 创建异常:", err);
       set2({ isCreatingTab: false });
+      return null;
     }
   },
   closeTab: async (id2) => {
@@ -368900,6 +369169,25 @@ const useButlerAssistantStore = create$5((set2, get2) => ({
   searchQuery: "",
   searchResults: null,
   isSearching: false,
+  // Re-reads the thread after another window wrote to it. Separate from
+  // loadMessages so a sync keeps the history the user already paged in.
+  syncFromMain: async () => {
+    if (!get2().enabled) return;
+    const api2 = getAssistantApi();
+    if (!api2?.listMessages) return;
+    try {
+      const limit = Math.max(INITIAL_CHAT_MESSAGE_LIMIT, get2().historyLimit || INITIAL_CHAT_MESSAGE_LIMIT);
+      const response = unwrapResponse$1(await api2.listMessages(get2().thread?.id, limit));
+      const messages2 = Array.isArray(response) ? response : response?.messages;
+      const next = normalizeMessages(messages2);
+      set2({
+        messages: next.length ? next : get2().messages.length ? get2().messages : [createWelcomeMessage()],
+        error: null
+      });
+    } catch (error2) {
+      set2({ error: getErrorMessage$2(error2) });
+    }
+  },
   refreshFeatureFlag: async () => {
     let enabled = readLocalFeatureFlag() ?? true;
     const api2 = getAssistantApi();
@@ -369026,6 +369314,7 @@ const useButlerAssistantStore = create$5((set2, get2) => ({
       pendingAsk: null,
       error: null
     }));
+    try { void window.chatSync?.broadcastChanged?.({ threadId, reason: 'user-turn' }); } catch {}
     try {
       if (!api2?.sendMessage) {
         throw new Error(instance.t("rendererMisc:butlerAssistant.backendDisabled"));
@@ -369041,6 +369330,8 @@ const useButlerAssistantStore = create$5((set2, get2) => ({
         })
       );
       if (generation !== sendGeneration) return;
+      // Other windows must re-read; this one already has the messages below.
+      try { void window.chatSync?.broadcastChanged?.({ threadId, reason: 'sent' }); } catch {}
       const resultMessages = collectResultMessages(result2, threadId);
       const statusSnapshot = readStatusSnapshotFromResponse(result2);
       set2((state2) => ({
@@ -369112,6 +369403,7 @@ const useButlerAssistantStore = create$5((set2, get2) => ({
   },
   clearSearch: () => set2({ searchQuery: "", searchResults: null, isSearching: false }),
   clearThread: async () => {
+    try { void window.chatSync?.broadcastChanged?.({ reason: 'cleared' }); } catch {}
     if (!get2().enabled) return;
     const api2 = getAssistantApi();
     set2({ isClearing: true, error: null });
@@ -369325,7 +369617,8 @@ function ButlerSessionOverview({
   interventions = [],
   teams = [],
   onNavigateSession,
-  compact = false
+  compact = false,
+  onOpenInterventions
 }) {
   const { t: t2 } = useTranslation("butlerButlerAssistant");
   const [activeFilter, setActiveFilter] = reactExports.useState("all");
@@ -369396,19 +369689,30 @@ function ButlerSessionOverview({
       cancelled = true;
     };
   }, [selectedItem?.id, selectedItem?.kind]);
-  if (items.length === 0) {
+  const overviewCopy = getButlerOverviewCopy(counts2, unresolvedInterventions.length, instance.language);
+  if (items.length === 0 && unresolvedInterventions.length === 0) {
     return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] p-4 text-center", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { size: 20, className: "mx-auto mb-2 animate-spin text-text-muted" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(ClipboardList, { size: 20, className: "mx-auto mb-2 text-text-muted" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-text-muted", children: t2("sessionOverview.noActiveTasks") })
     ] });
   }
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: compact ? "flex h-full min-h-0 flex-col gap-2" : "space-y-2", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-5 gap-1.5", children: STAT_CARDS.map(({ key: key2, label: label2, icon: Icon2, colorClass }) => {
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "butler-overview-summary", children: [
+      jsxRuntimeExports.jsx("h3", { children: overviewCopy.title }),
+      jsxRuntimeExports.jsx("p", { children: overviewCopy.hint })
+    ] }),
+    unresolvedInterventions.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(onOpenInterventions ? "button" : "div", { "data-testid": "butler-pending-action", ...(onOpenInterventions ? { type: "button", onClick: onOpenInterventions } : {}), children: [
+      jsxRuntimeExports.jsx("span", { children: overviewCopy.pending }),
+      onOpenInterventions && jsxRuntimeExports.jsx("span", { className: "text-accent-blue", children: overviewCopy.action })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-5 gap-1.5", children: [...STAT_CARDS].sort((left, right) => (left.key === "waiting" ? 0 : 1) - (right.key === "waiting" ? 0 : 1)).map(({ key: key2, label: label2, icon: Icon2, colorClass }) => {
       const isActive2 = activeFilter === key2;
       return /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
         {
           type: "button",
+          "data-testid": "butler-stat-filter",
+          "aria-pressed": isActive2,
           onClick: () => setActiveFilter(isActive2 ? "all" : key2),
           className: `flex flex-col items-center gap-0.5 rounded-lg border p-2 text-center transition-colors ${isActive2 ? "border-accent-blue/30 bg-bg-hover" : "border-transparent bg-bg-primary hover:bg-bg-hover"}`,
           children: [
@@ -369422,7 +369726,7 @@ function ButlerSessionOverview({
     }) }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between px-1 text-tiny text-text-muted", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: activeFilter === "all" ? t2("sessionOverview.allTasks", { count: counts2.all }) : `${STAT_CARDS.find((card2) => card2.key === activeFilter)?.label ?? t2("sessionOverview.filterFallback")} ${filteredItems.length}` }),
-      unresolvedInterventions.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded-full bg-accent-red/15 px-2 py-0.5 text-accent-red", children: t2("sessionOverview.pendingIntervention", { count: unresolvedInterventions.length }) })
+      unresolvedInterventions.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded-full bg-accent-red/15 px-2 py-0.5 text-accent-red", children: instance.language.startsWith("zh") ? `待处理 ${unresolvedInterventions.length}` : `${unresolvedInterventions.length} pending` })
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: compact ? "min-h-0 flex-1 overflow-y-auto pr-1" : "space-y-1", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1", children: filteredItems.map((item) => /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -369490,8 +369794,8 @@ function TaskOverviewRow({
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 items-center gap-1.5", children: [
             item.kind === "team" && /* @__PURE__ */ jsxRuntimeExports.jsx(Users, { size: 12, className: "shrink-0 text-accent-purple" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate text-xs font-medium text-text-primary", children: item.title }),
-            item.interventionCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 rounded-full bg-accent-red/20 px-1.5 py-0.5 text-tiny text-accent-red", children: t2("sessionOverview.pendingCount", { count: item.interventionCount }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "data-task-title": true, className: "truncate text-xs font-medium text-text-primary", children: item.title }),
+            item.interventionCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 rounded-full bg-accent-red/20 px-1.5 py-0.5 text-tiny text-accent-red", children: instance.language.startsWith("zh") ? `待处理 ${item.interventionCount}` : `${item.interventionCount} pending` }),
             onNavigate && /* @__PURE__ */ jsxRuntimeExports.jsxs(
               "button",
               {
@@ -369511,7 +369815,7 @@ function TaskOverviewRow({
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-tiny text-text-muted", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: item.kind === "team" ? t2("sessionOverview.kindTeam") : t2("sessionOverview.kindSession") }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: item.statusLabel }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "data-task-status": true, children: item.statusLabel }),
             item.waitingLabel && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-accent-yellow", children: item.waitingLabel }),
             item.runningTime > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: formatDuration$4(item.runningTime) }),
             item.lastActivity && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: formatRelativeTime$1(item.lastActivity) })
@@ -369535,7 +369839,8 @@ function TaskOverviewRow({
 function normalizeSessionItem(session2, interventionCountBySession) {
   const id2 = session2.sessionId || session2.id || "";
   if (!id2) return null;
-  const title2 = session2.sessionName || session2.name || id2;
+  const storedTitle = session2.sessionName || session2.name || "";
+  const title2 = isPlaceholderSessionName(storedTitle) ? "" : storedTitle;
   const status2 = session2.status || "running";
   const interventionCount = interventionCountBySession[id2] ?? 0;
   const currentDetection = session2.currentDetection;
@@ -369548,7 +369853,7 @@ function normalizeSessionItem(session2, interventionCountBySession) {
   return {
     id: id2,
     kind: "session",
-    title: title2,
+    title: title2 || detail2 || (instance.language.startsWith("zh") ? "未命名会话" : "Untitled session"),
     subtitle: detail2 || session2.providerId || session2.provider || instance.t("butlerButlerAssistant:sessionOverview.sessionMonitored"),
     status: status2,
     statusLabel: overview.statusLabel,
@@ -369635,6 +369940,7 @@ function stringifyMaybe(value) {
   }
 }
 function sortDashboardItems(left, right) {
+  if ((left.statusKind === "waiting") !== (right.statusKind === "waiting")) return left.statusKind === "waiting" ? -1 : 1;
   if (left.interventionCount !== right.interventionCount) return right.interventionCount - left.interventionCount;
   const rank = { waiting: 0, running: 1, error: 2, idle: 3, completed: 4, all: 5 };
   if (rank[left.statusKind] !== rank[right.statusKind]) return rank[left.statusKind] - rank[right.statusKind];
@@ -372336,6 +372642,47 @@ function AttachmentChips({ items, onRemove: onRemove2 }) {
     )
   ] }, item.path)) });
 }
+function assistantInlineNodes(text2, keyPrefix) {
+  const nodes2 = [];
+  // Bold first, then inline code; both are the only inline markers the assistant
+  // emits. Splitting in one pass keeps their original order.
+  const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g;
+  let cursor = 0;
+  let match2;
+  let index2 = 0;
+  while ((match2 = pattern.exec(text2)) !== null) {
+    if (match2.index > cursor) nodes2.push(text2.slice(cursor, match2.index));
+    if (match2[1] !== undefined) {
+      nodes2.push(/* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "font-semibold", children: match2[1] }, `${keyPrefix}-b${index2}`));
+    } else {
+      nodes2.push(/* @__PURE__ */ jsxRuntimeExports.jsx("code", { className: "rounded bg-[var(--v2-bg-surface)] px-1 py-0.5 font-mono text-[0.95em]", children: match2[2] }, `${keyPrefix}-c${index2}`));
+    }
+    cursor = match2.index + match2[0].length;
+    index2 += 1;
+  }
+  if (cursor < text2.length) nodes2.push(text2.slice(cursor));
+  return nodes2;
+}
+function AssistantMessageText({ text: text2 }) {
+  // A message that is only bullets or bold still has to render as such; anything
+  // else keeps its line breaks exactly as written.
+  const lines2 = String(text2 || "").split("\n");
+  const blocks2 = [];
+  let bullets2 = [];
+  const flushBullets = () => {
+    if (bullets2.length === 0) return;
+    blocks2.push(/* @__PURE__ */ jsxRuntimeExports.jsx("ul", { className: "my-1 list-disc space-y-0.5 pl-4", children: bullets2.map((item, itemIndex) => /* @__PURE__ */ jsxRuntimeExports.jsx("li", { children: assistantInlineNodes(item, `li-${blocks2.length}-${itemIndex}`) }, `li-${blocks2.length}-${itemIndex}`)) }, `ul-${blocks2.length}`));
+    bullets2 = [];
+  };
+  for (const line of lines2) {
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (bullet) { bullets2.push(bullet[1]); continue; }
+    flushBullets();
+    blocks2.push(/* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: line.trim() ? "min-h-[1em]" : "h-2", children: assistantInlineNodes(line, `l-${blocks2.length}`) }, `l-${blocks2.length}`));
+  }
+  flushBullets();
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "whitespace-pre-wrap break-words", children: blocks2 });
+}
 function MessageBubble({ message: message2 }) {
   const { t: t2 } = useTranslation("butlerButlerAssistant");
   const isUser = message2.role === "user";
@@ -372359,7 +372706,7 @@ function MessageBubble({ message: message2 }) {
           t2("assistant.proactiveReport")
         ] }),
         attachments.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: text2 ? "mb-1.5" : "", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AttachmentChips, { items: attachments }) }),
-        text2 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "whitespace-pre-wrap break-words", children: text2 }),
+        text2 && /* @__PURE__ */ jsxRuntimeExports.jsx(AssistantMessageText, { text: text2 }),
         goalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(GoalChatNoticeCard, { notice: goalNotice }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `mt-1 flex items-center gap-2 text-tiny ${isUser ? "text-[var(--v2-text-on-dark)] opacity-75" : "text-[var(--v2-text-muted)]"}`, children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: formatTime$3(message2.createdAt) }),
@@ -377444,6 +377791,18 @@ function PaneContainer({
               children: /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { size: 13 })
             }
           ),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              "data-shine-new-side-chat": "1",
+              "aria-label": "新建侧边聊天",
+              title: "新建侧边聊天：在当前会话旁边新开一个独立对话，主会话留在左栏（Ctrl+Shift+S）",
+              onClick: () => { const open = window.__shineNewSideChat; if (open) open(); },
+              className: "flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 13 })
+            }
+          ),
           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1" }),
           showCollapse && onToggleCollapse && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
@@ -382418,6 +382777,7 @@ const DirGroupCard = React$1.memo(function DirGroupCard2({
     "div",
     {
       "data-session-id": session2.id,
+      "data-status": session2.status,
       className: "shine-space-session-row",
       "data-plan-mode": session2.config?.planModeEnabled === true ? "true" : void 0,
       children: /* @__PURE__ */ jsxRuntimeExports.jsx(TreeIndent, { depth: depths.get(session2.id) ?? 0, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -382490,7 +382850,7 @@ const DirGroupCard = React$1.memo(function DirGroupCard2({
                         {
                           className: `text-xs font-semibold truncate leading-tight ${group2.type === "unassigned" ? "text-text-muted" : "text-text-primary"}`,
                           title: group2.subtitle,
-                          children: group2.title
+                          children: group2.type === "directory" ? (String(group2.title).split(/[\\/]/).filter(Boolean).pop() || group2.title) : group2.title
                         }
                       ),
                       group2.type !== "unassigned" && group2.subtitle && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted truncate leading-tight", title: group2.subtitle, children: group2.subtitle })
@@ -385551,7 +385911,7 @@ function ToastNotifications({
   ] });
 }
 const SESSION_LIST_COLLAPSED_STORAGE_KEY = "claudeops-sidebar-session-list-collapsed";
-const SELECTED_SESSION_CHANGES_COLLAPSED_STORAGE_KEY = "claudeops-sidebar-selected-session-changes-collapsed";
+const SELECTED_SESSION_CHANGES_COLLAPSED_STORAGE_KEY = "claudeops-sidebar-selected-session-changes-collapsed-v2";
 const BLOCKED_FIRST_STORAGE_KEY = "sidebar-blocked-first";
 const FOLD_DONE_STORAGE_KEY = "sidebar-fold-done";
 const COLLAPSED_SIDEBAR_SECTION_SIZE = 48;
@@ -385733,7 +386093,7 @@ function SessionsContent() {
   });
   const [selectedSessionChangesCollapsed, setSelectedSessionChangesCollapsed] = reactExports.useState(() => {
     try {
-      return localStorage.getItem(SELECTED_SESSION_CHANGES_COLLAPSED_STORAGE_KEY) === "true";
+      return localStorage.getItem(SELECTED_SESSION_CHANGES_COLLAPSED_STORAGE_KEY) !== "false";
     } catch {
       return false;
     }
@@ -398738,7 +399098,6 @@ function ProviderManager({ onClose, embedded }) {
   );
   const [claudeLoginStatus, setClaudeLoginStatus] = reactExports.useState(null);
   const [codexLoginStatus, setCodexLoginStatus] = reactExports.useState(null);
-  const [geminiLoginStatus, setGeminiLoginStatus] = reactExports.useState(null);
   const loadOAuthStatus = reactExports.useCallback(async (adapterType) => {
     try {
       switch (adapterType) {
@@ -398750,11 +399109,6 @@ function ProviderManager({ onClose, embedded }) {
         case "codex-appserver": {
           const next2 = await window.shineAI.provider.codexLoginStatus();
           setCodexLoginStatus(next2);
-          break;
-        }
-        case "gemini-headless": {
-          const next2 = await window.shineAI.provider.geminiLoginStatus();
-          setGeminiLoginStatus(next2);
           break;
         }
         default:
@@ -398800,12 +399154,10 @@ function ProviderManager({ onClose, embedded }) {
         return claudeLoginStatus;
       case "codex-appserver":
         return codexLoginStatus;
-      case "gemini-headless":
-        return geminiLoginStatus;
       default:
         return null;
     }
-  }, [activeAdapterType, claudeLoginStatus, codexLoginStatus, geminiLoginStatus, selectedProvider]);
+  }, [activeAdapterType, claudeLoginStatus, codexLoginStatus, selectedProvider]);
   const handleOAuthLogin = reactExports.useCallback(async () => {
     if (!selectedProvider?.isBuiltin) {
       return;
@@ -398828,15 +399180,6 @@ function ProviderManager({ onClose, embedded }) {
             return;
           }
           await loadOAuthStatus("codex-appserver");
-          return;
-        }
-        case "gemini-headless": {
-          const result2 = await window.shineAI.provider.geminiLogin();
-          if (!result2.success) {
-            setGeminiLoginStatus({ loggedIn: false, message: result2.error || t2("providerManager.loginFailed") });
-            return;
-          }
-          await loadOAuthStatus("gemini-headless");
           return;
         }
         default:
@@ -405339,6 +405682,7 @@ function RelaySettingsContent() {
   ] });
 }
 const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([
+  "resident",
   "web-llm", "daily-board",
   "general",
   "appearance",
@@ -405363,7 +405707,7 @@ function filterSettingsNavForView(categories2, fullView, revealedNav) {
   })).filter((cat) => cat.subTabs.length > 0);
 }
 const buildNavCategories = (t2) => [
-  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"}]},
+  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"},{id:"resident",label:instance.language.startsWith("zh")?"常驻专家":"Resident experts"}]},
   {
     id: "cat-general",
     label: t2("nav.categories.general"),
@@ -405458,6 +405802,7 @@ function getCategoryForNav(navId, navCategories) {
   return navCategories.find((cat) => cat.subTabs.some((t2) => t2.id === navId));
 }
 const TAB_TO_NAV = {
+  "resident":"resident",
   "web-llm":"web-llm", "daily-board":"daily-board",
   general: "general",
   account: "account",
@@ -410206,6 +410551,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
           );
         }) }) }) }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `mx-auto px-8 ${isFlexPage ? `pt-6 pb-0 ${contentWidth} flex-1 flex flex-col min-h-0` : `py-8 ${contentWidth}`}`, children: [
+          activeNav === "resident" && jsxRuntimeExports.jsx(residentUI.ResidentPanel, {}),
           activeNav === "web-llm" && jsxRuntimeExports.jsx(local108Upstream.WebLlmSettingsSection, {}),
           activeNav === "daily-board" && jsxRuntimeExports.jsx(local108Controls.DailyBoardEntry, {}),
           activeNav === "general" && /* @__PURE__ */ jsxRuntimeExports.jsx(GeneralContent, { isNoviceMode }),
@@ -410436,6 +410782,24 @@ function GeneralContent({ isNoviceMode = false } = {}) {
               onChange: (v2) => updateSetting("collapseProcessMessages", v2),
               size: "sm",
               label: t2("general.settings.collapseProcessMessages.label")
+            }
+          )
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        SettingRow,
+        {
+          title: instance.language.startsWith("zh") ? "项目运行（实验）" : "Project Run (Experimental)",
+          description: instance.language.startsWith("zh")
+            ? "开启后工作台的项目框头多一个 ▶：把编译 / 启动命令存成按钮（可扫描 package.json、.NET 项目和脚本），点一下在停靠终端里跑，失败了一键交给 AI 修。默认关闭。"
+            : "Adds a ▶ to project frames on the workbench: save build / start commands as buttons (scans package.json, .NET projects and scripts), run them in the dock terminal with one click, and hand failures to the AI. Off by default.",
+          children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+            SemanticSwitch,
+            {
+              checked: settings3.projectRunEnabled === true,
+              onChange: (v2) => updateSetting("projectRunEnabled", v2),
+              size: "sm",
+              label: instance.language.startsWith("zh") ? "项目运行" : "Project Run"
             }
           )
         }
@@ -410786,8 +411150,13 @@ function PlanContent() {
     /* @__PURE__ */ jsxRuntimeExports.jsx(PlanUpgradeTab, {})
   ] });
 }
+const LocalCliStatusSection = createLocalCliStatusUI({ reactExports, jsxRuntimeExports, language: () => instance.language });
 function ProvidersContent() {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 flex flex-col", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ProviderManager, { embedded: true }) });
+  const localCliProviders = useProviders();
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-h-0 flex flex-col gap-4", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx(LocalCliStatusSection, { providers: localCliProviders }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 flex flex-col", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ProviderManager, { embedded: true }) })
+  ] });
 }
 function ModelStoreContent() {
   const { t: t2 } = useTranslation("settingsStorageDataSettings");
@@ -417041,6 +417410,7 @@ ${payload.stderrSnippet || "(empty)"}`
   ] });
 }
 const local108Upstream = createUpstream108UI({useTranslation,create$5,reactExports,useUIStore,jsxRuntimeExports,createLucideIcon,instance,useWorkbenchDockStore,reactDomExports,useSessionStore,cn,useFileManagerStore,useWorkGroupStore,MarkdownRenderer$1});
+const residentUI = createResidentUI({ React: reactExports, ReactDOM: reactDomExports, jsxRuntimeExports, useProviders, language: () => instance.language });
 const local108Controls = createLocal108Controls({reactExports,jsxRuntimeExports,useUIStore,useSessionStore,upstream:local108Upstream});
 const hash = window.location.hash;
 function resolveStoredThemeId() {

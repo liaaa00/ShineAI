@@ -1,37 +1,41 @@
+/* 对话里的图片：按原比例完整显示，最大宽度跟随正文列（不额外缩窄，
+   否则图片左右边界会比正文内缩 40px，一列内容里出现两套对齐线）。
+   不加外框、不加文件名脚注、不加展开按钮——点一下直接看大图。
+   只在「按可用宽度缩放后仍超出 520px」时才限高，底部用极淡渐变暗示还有内容。 */
 .shine-chat-image-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   width: 100%;
-  max-width: 760px;
+  max-width: 100%;
   min-width: 0;
-  gap: 16px;
-  margin-top: 10px;
+  gap: 12px;
+  margin: 12px 0 4px;
   align-items: start;
 }
 .shine-chat-image-grid.is-multiple {
-  max-width: 960px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  max-width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 .shine-chat-image-card {
   display: block;
   position: relative;
   width: 100%;
-  max-width: 760px;
+  max-width: 100%;
   min-width: 0;
-  margin: 8px 0;
+  margin: 10px 0 2px;
 }
 .shine-chat-image-grid > .shine-chat-image-card { margin: 0; }
 .shine-chat-image-card .shine-chat-image-open {
   display: block;
   width: 100%;
   padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--color-border-subtle, rgba(148,163,184,.2));
-  border-radius: 10px;
-  background: rgba(148,163,184,.04);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   cursor: zoom-in;
+  overflow: hidden;
 }
-.shine-chat-image-viewport { display: block; position: relative; overflow: hidden; }
+.shine-chat-image-viewport { display: block; position: relative; overflow: hidden; border-radius: 8px; }
 .shine-chat-image-card .shine-chat-image-content {
   display: block;
   width: auto;
@@ -40,29 +44,16 @@
   margin: 0 auto;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 8px;
   object-fit: contain;
 }
-.shine-chat-image-continuation {
+/* 限高时的底部渐隐：暗示图片被截住，点开看完整。不写字，避免像控件。 */
+.shine-chat-image-fade {
   position: absolute;
   inset: auto 0 0;
-  padding: 26px 12px 8px;
-  background: linear-gradient(transparent, rgba(0,0,0,.75));
-  color: #fff;
-  font-size: 12px;
-  text-align: center;
+  height: 40px;
+  background: linear-gradient(transparent, var(--color-bg-primary, #fff));
   pointer-events: none;
 }
-.shine-chat-image-caption {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 6px 2px 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--color-text-muted, #94a3b8);
-}
-.shine-chat-image-name { min-width: 0; overflow-wrap: anywhere; flex: 1; }
-.shine-chat-image-expand { flex: none; color: var(--color-accent-blue, #60a5fa); cursor: pointer; }
-.shine-chat-image-card button:focus-visible { outline: 2px solid var(--color-accent-blue, #60a5fa); outline-offset: 3px; }
+.shine-chat-image-card button:focus-visible { outline: 2px solid var(--color-accent-blue, #60a5fa); outline-offset: 2px; }
 .shine-chat-image-feedback { display: block; margin-top: 4px; font-size: 12px; color: var(--color-text-secondary, #94a3b8); }

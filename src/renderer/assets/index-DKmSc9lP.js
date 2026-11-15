@@ -1,3 +1,4 @@
+import { createProjectRunUI } from "./dev-project-run.mjs";
 import { bindWorkbenchLayout } from "./dev-workbench.js";
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./TerminalDockPanel-2hrQHTSz.js","./index-0LVJEr5c.js","./index-qrggy75z.css","./KnowledgeDockPanel-DsA1k2lc.js"])))=>i.map(i=>d[i]);
 import { bM as ts$1, bN as childrenIndex, bO as resolveScheduleGoalIds, bP as isScheduledGoal, bQ as scheduledGoalNextRunAt, bR as describeCron, bS as isGoalLineActive, bT as isGoalAbandoned, bU as isGoalClosed, bV as sessionStepText, bW as navigateToSessionForChat, c as useSessionStore, bX as useSchedulerStore, bY as openWorkspaceSurface, bZ as navigateToSession, b_ as useWorkflowStore, b$ as useProposalStore, c0 as useGoalStore, d as useTeamStore, u as useTranslation, j as jsxRuntimeExports, r as reactExports, c1 as useWorkGroupStore, c2 as PRIORITY_HEX, c3 as WorkGroupDot, c4 as useUIStore, c5 as create, c6 as getDriveModeLockState, c7 as getExecutionModeLockState, c8 as executionModeOfWho, c9 as Select, ca as pickExpertDisplayName, cb as getVisibleWorkflowTemplates, cc as listRolePresets, cd as ListTodo, ce as CalendarClock, cf as Repeat, cg as Play, ch as ChevronDown, ci as reactDomExports, cj as GitBranch, ck as Users, aI as Bot, cl as MessageSquare, az as Lock, cm as useCurrentPlan, cn as NOVICE_HERO_DRAFT_KEY, co as useWorkGroupComposerStore, cp as injectMainSessionExpertInstruction, cq as toExpertMentionSelection, X, cr as Plus, cs as Flag, ct as PenLine, cu as NoviceHeroScreen, cv as NewGoalDialog, cw as focusOnCanvasWhenReady, cx as SquareTerminal, b as useSettingsStore, aj as getSessionById, cy as useFileManagerStore, cz as Inbox, cA as Stamp, cB as Target, cC as Workflow, cD as useProviders, aF as Star, cE as useSessionWorkGroup, cF as PriorityBadge, cG as WORK_GROUP_HEX, cH as AutoGroupBadge, cI as ChatImage, cJ as ChevronRight, aD as cn, cK as useReactFlow, cL as index, cM as SelectionMode, cN as Background, cO as BackgroundVariant, cP as useWorkbenchGoalsView, cQ as Maximize, cR as SquareDashedMousePointer, cS as LayoutGrid, cT as FolderPlus, cU as ListChecks, cV as Compass, cW as Eye, cX as WandSparkles, cY as Clock3, cZ as CircleHelp, aE as Search, al as Pin, c_ as useWorkbenchDockStore, c$ as Ellipsis, d0 as Check, d1 as openGoalsView, d2 as useStore, d3 as NodeResizer, aG as History, d4 as getBezierPath, d5 as BaseEdge, d6 as Pencil, d7 as Tag, d8 as Trash2, d9 as Handle, da as Position, db as ChevronLeft, dc as shouldShowPendingPermission, dd as getActiveInteractiveActivity, de as l3ShouldYieldToUser, df as isInteractiveActivityExpired, dg as buildSourcePathCandidatesFromLocator, dh as useFileTabStore, K as instance, di as LoaderCircle, ay as RefreshCw, aC as ExternalLink, dj as useShellTerminalStore, dk as ShellTerminalView, dl as MarkdownRenderer, dm as openProduct, dn as inferProductKind, dp as toPdfPreviewSrc, dq as OfficePreviewPane, dr as isPdfPath, ds as previewImage, dt as openExternalLink, du as EMPTY_ATTACHMENT_TEXTAREA_PAYLOAD, dv as AskUserQuestionPanel, dw as AttachmentTextarea, dx as parseMessageContentWithImages, dy as extractLocalFilePaths, dz as inferProductKind$1, p as useButlerStore, dA as selectL3Guard, dB as useConversation, dC as useSessionGoalTitle, dD as getActiveReplySuggestions, dE as DeleteConfirmDialog, am as ConversationView, dF as buildTurnDurationMetaMap, dG as MessageImages, dH as formatMessageTime, dI as formatExactTime, dJ as MessageBubble, dK as deriveGoalTitle, dL as openAdvancedScheduler, aV as Settings2, dM as useNeedsHumanStore, dN as mergeSessionTokens, dO as splitTeamTasks, dP as isLeaderRoleName, dQ as TeamMessageFlow, dR as getTeamTaskStatusMeta, dS as buildNodeRuntimeData, dT as getReviewContent, dU as RejectReasonForm, dV as getReworkTargets, dW as NodeResultView, dX as isTopLevelListSession, dY as ConfirmDialog, dZ as useStoreApi, d_ as registerCanvasFocus, d$ as navigateToProposalTarget, e0 as applyNodeChanges, e1 as SessionShareDialog, e2 as createDerivedSession, e3 as ensureProviders, e4 as peekProviders, e5 as findFocusNode, e6 as CANVAS_MIN_W, e7 as DOCK_PANELS, e8 as canDockPanelHere, e9 as ArrowLeftRight, n as Maximize2, ea as openDockPanelFullscreen, eb as BrowserPaneHost, ec as acquireEmbeddedBrowserSuppression, ed as dragDockWidth, bh as __vitePreload, ee as focusOnCanvas, ef as indexGoalsBySession, eg as startWorkGroupSync, eh as useGoalsSync, ei as goalsBridge, ej as loadWorkbenchGoalScope, ek as mergeGoalLists, el as describeSchedule, em as getFirstQuestionText, en as isAgentChildSession, eo as isButlerGoalSessionConfig, ep as groupSessionsByProject, eq as getSessionProjectRoot, er as normalizeDirectoryKey, es as getShortPath, et as ReactFlowProvider } from "./index-0LVJEr5c.js";
@@ -1395,7 +1396,7 @@ function placeCanvas(collected, layout, copy, viewportAspect = 16 / 9, edges = [
     const keep = isUserIntentGroup(savedGroup?.kind) || want === CANVAS_GROUP_OTHER;
     const target = families.has(n.id) && !keep && naturals[i].id !== CANVAS_GROUP_ATTENTION ? famTarget.get(families.get(n.id).id) : void 0;
     if (target?.id === CANVAS_GROUP_ATTENTION && n.density !== "chip") n.density = "compact";
-    const meta = target ? target : ownArea ? naturals[i] : savedGroup ? { id: savedGroup.id, kind: savedGroup.kind, title: savedGroup.title, ...savedGroup.color ? { color: savedGroup.color } : {} } : want && known.has(want) ? naturals.find((x) => x.id === want) ?? fixedGroup(want, copy) : naturals[i];
+    const meta = target ? target : ownArea ? naturals[i] : savedGroup ? { id: savedGroup.id, kind: savedGroup.kind, title: savedGroup.title, ...savedGroup.color ? { color: savedGroup.color } : {}, ...savedGroup.projectKey ? { projectKey: savedGroup.projectKey } : {} } : want && known.has(want) ? naturals.find((x) => x.id === want) ?? fixedGroup(want, copy) : naturals[i];
     if (!fixedIds.has(meta.id)) autoMeta.set(meta.id, meta);
     n.groupId = meta.id;
     members.set(meta.id, [...members.get(meta.id) ?? [], n]);
@@ -4735,9 +4736,11 @@ const CanvasActionsContext = reactExports.createContext({
   tagIdea: noop,
   resizeIdea: noop,
   openGroupHistory: noop,
-  newSessionInGroup: noop
+  newSessionInGroup: noop,
+  projectDirOf: () => null
 });
 const CanvasNowContext = reactExports.createContext(0);
+const projectRunUI = createProjectRunUI({ React: reactExports, ReactDOM: reactDomExports, jsxRuntimeExports, useSettingsStore, useUIStore, useShellTerminalStore, openDockPanel: () => useWorkbenchDockStore.getState().setPanel("terminal"), language: () => instance.language });
 const GROUP_HEADER_H = 34;
 const GROUP_PAD = 16;
 const NODE_GAP = 14;
@@ -5023,6 +5026,10 @@ function CanvasGroupFrameImpl({ data, selected }) {
           children: /* @__PURE__ */ jsxRuntimeExports.jsx(History, { className: "h-3.5 w-3.5" })
         }
       ),
+      group.kind === "project" && /* @__PURE__ */ jsxRuntimeExports.jsx(projectRunUI.RunButton, {
+        dir: actions.projectDirOf(group),
+        className: "nodrag"
+      }),
       work && /* @__PURE__ */ jsxRuntimeExports.jsx(
         "button",
         {
@@ -8450,6 +8457,36 @@ function CanvasBoard({ model, layout, ticks, replayAt: replayAt2, layoutLoaded, 
         updateLayout((prev) => !onlyCollapse ? upsertGroup(prev, group) : group.collapsed ? setGroupCollapsed(prev, group, true) : expandGroup(prev, group, groups));
       },
       removeGroup: (id) => updateLayout((prev) => removeGroup(prev, id)),
+      // A project group's key is the normalised directory, which is not
+      // necessarily a key in the context map, so resolve through ofPath and fall
+      // back to the key itself when it is already an absolute path.
+      projectDirOf: (group) => {
+        const key = group?.projectKey?.trim();
+        if (!key) return null;
+        const context = projectContextRef.current?.(key);
+        if (context?.workingDirectory?.trim()) return context.workingDirectory.trim();
+        if (context?.workspaceId) {
+          const workspace = latest.current.model.workspaces?.find?.((item) => item.id === context.workspaceId);
+          if (workspace?.rootPath?.trim()) return workspace.rootPath.trim();
+          return null;
+        }
+        return /^[a-z]:[\\/]|^\/|^\\\\/.test(key) ? key : null;
+      },
+      projectDirOf: (group) => {
+        const key = group?.projectKey?.trim();
+        if (!key) return null;
+        const context = projectContextRef.current?.(key);
+        if (context?.workingDirectory?.trim()) return context.workingDirectory.trim();
+        if (context?.workspaceId) {
+          const workspace = latest.current.model.workspaces?.find?.((item) => item.id === context.workspaceId);
+          if (workspace?.rootPath?.trim()) return workspace.rootPath.trim();
+          return null;
+        }
+        // The workbook resolves project keys to a normalised directory; when no
+        // node owns that key there is still a real absolute path behind it.
+        if (/^[a-z]:[\\/]/i.test(key) || key.startsWith("/") || key.startsWith("//")) return key.replace(/\//g, "\\");
+        return key.includes("/") ? key.replace(/\//g, "\\") : null;
+      },
       dispatchIdea: (node, as) => {
         const idea = latest.current.layout.ideas.find((i) => i.id === node.ref.localId);
         if (!idea) return;

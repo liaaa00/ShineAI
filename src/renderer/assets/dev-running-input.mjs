@@ -7,7 +7,15 @@ export function pruneWithdrawnNotices(entries,inputs=[]) {
 export function visibleInputFlowItems(inputs=[]) {
  // SDK submission records remain in the ledger for recovery, but leave the
  // queue UI as soon as they are no longer owned by a cancellable local queue.
- return inputs.filter(i=>['queued','dispatching','failed','interrupted'].includes(i.state)||(i.state==='submitted'&&i.canCancel)).slice(-4);
+ // Interrupted rows are deliberately excluded: a restart cannot prove delivery
+ // either way, so surfacing them only produced stale "unconfirmed" banners for
+ // messages that were handled days ago. They stay in the ledger, hidden.
+ return inputs.filter(i=>['queued','dispatching','failed'].includes(i.state)||(i.state==='submitted'&&i.canCancel)).slice(-4);
+}
+// A failed turn cannot deliver a handed-off input. Before the composer sends,
+// settle those rows so the message is not queued behind a stale running state.
+export function settleBeforeSend(api,sessionId) {
+ return api?.settle?.(sessionId).then(value=>value).catch(()=>undefined);
 }
 export function createInputFlowUI({React,jsx,language}) {
  const cache=new Map(),listeners=new Map();let unsubscribe;

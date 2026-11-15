@@ -1,6 +1,6 @@
 // File reads stay on the existing validated file-tab store. Never launch a
 // document or executable through the operating system when a chat file is clicked.
-export async function openChatFile({ path, line, col, resolve, prepare, files, revealDirectory, notify }) {
+export async function openChatFile({ path, line, col, resolve, prepare, files, revealDirectory, notify, reveal = false }) {
   try {
     let target = await resolve(path);
     if (!target?.path) throw new Error('无法确定文件路径，请检查会话工作目录。');
@@ -15,9 +15,11 @@ export async function openChatFile({ path, line, col, resolve, prepare, files, r
     // Give both entry points the same tab identity so edits survive another click.
     const filePath = /^(?:[A-Za-z]:[/\\]|\\\\)/.test(target.path)
       ? target.path.replaceAll('/', '\\') : target.path;
-    if (target.kind === 'directory' || /[/\\]$/.test(path)) {
+    // Ctrl/Cmd+click only locates the item in the system file manager:
+    // it never opens, previews or executes the referenced file.
+    if (reveal || target.kind === 'directory' || /[/\\]$/.test(path)) {
       const result = await revealDirectory(filePath);
-      if (!result?.success) throw new Error(result?.error || '无法打开文件夹。');
+      if (!result?.success) throw new Error(reveal ? result?.error || '无法在文件管理器中定位该文件。' : result?.error || '无法打开文件夹。');
     } else if (Number.isInteger(line) && line > 0) {
       await files.openFileAtLine(filePath, line, Number.isInteger(col) && col > 0 ? col : 1);
     } else {
