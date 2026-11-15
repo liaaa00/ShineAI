@@ -34,6 +34,19 @@ function normalize(text) {
   if (/^(?:".*"|'.*'|「.*」|“.*”)$/s.test(value)) value = value.slice(1, -1).trim();
   return value;
 }
+function selectSessionEndPreferenceCandidates(messages) {
+  const limit = 20;
+  const latestByText = new Map();
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const content = typeof message === 'string' ? message : message?.role === 'user' ? message.content : '';
+    if (typeof content !== 'string') continue;
+    const key = content.replace(/\s+/g, ' ').trim();
+    if (!key) continue;
+    latestByText.delete(key);
+    latestByText.set(key, content);
+  }
+  return { candidates: [...latestByText.values()].slice(-limit), truncatedCount: Math.max(0, latestByText.size - limit) };
+}
 function hasCredential(text) {
   return /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bBearer\s+[\w.+/=-]{12,}|\b(?:sk|ghp|github_pat)[-_][\w-]{12,}|https?:\/\/[^\s/@:]+:[^\s/@]+@/i.test(text) ||
     /(?:密码|口令|password|passwd|api[_ -]?key|access[_ -]?token|secret[_ -]?key)\s*[:：=]\s*["']?(?!\[?(?:redacted|已脱敏|已隐藏)|<|\$\{|环境变量|变量|由用户)[^\s"',，;；]{4,}/i.test(text);
@@ -73,6 +86,21 @@ const isDurableRule = text => normative.test(normalize(text)) && validate(text).
 const rejection = (reason, extra = {}) => ({ ok: false, action: 'rejected', outcome: 'rejected', persisted: false, pending: false, retryable: false, reasonCode: reason, reason: descriptions[reason] || descriptions.no_durable_claim, error: descriptions[reason] || descriptions.no_durable_claim, ...extra });
 function evaluationFailure(reasonCode) {
   return { worthRemembering: false, confidence: 'low', evaluationStatus: 'error', reasonCode, reason: descriptions[reasonCode] || descriptions.evaluation_failed };
+}
+// 诊断只允许固定字段和值，不记录用户原文、模型输出、上下文或异常。
+const automaticDiagnosticReasons = {
+  queue: ['evaluation_failed'],
+  evaluation: ['evaluation_failed', 'model_unavailable', 'invalid_evaluation', 'no_durable_claim'],
+  persistence: ['persistence_failed', 'pending_review', 'inserted', 'merged']
+};
+function logAutomaticEvaluation(stage, reasonCode, logger = console) {
+  const safeStage = typeof stage === 'string' && Object.hasOwn(automaticDiagnosticReasons, stage) ? stage : 'evaluation';
+  const allowed = automaticDiagnosticReasons[safeStage];
+  const safeReason = allowed.includes(reasonCode) ? reasonCode : allowed[0];
+  const diagnostic = { stage: safeStage, reasonCode: safeReason, pending: safeReason === 'pending_review', persisted: safeReason === 'inserted' || safeReason === 'merged' };
+  // 日志故障不能阻塞评估队列释放或改变保存结果。
+  try { logger.warn('[Butler] Automatic memory evaluation:', diagnostic); } catch {}
+  return diagnostic;
 }
 function parseEvaluation(output) {
   const match = typeof output === 'string' && output.match(/\{[\s\S]*\}/);
@@ -126,4 +154,4 @@ async function saveExplicit(service, text, options, save) {
   catch { return rejection('persistence_failed', { action: 'error', outcome: 'error', retryable: true }); }
 }
 
-module.exports = { validate, validateCandidate, isDurableRule, rejection, evaluationFailure, parseEvaluation, evaluationPrompt, resultDetails, saveExplicit, waitForEvaluation, butlerDirectory, descriptions };
+module.exports = { validate, validateCandidate, isDurableRule, selectSessionEndPreferenceCandidates, rejection, evaluationFailure, logAutomaticEvaluation, parseEvaluation, evaluationPrompt, resultDetails, saveExplicit, waitForEvaluation, butlerDirectory, descriptions };

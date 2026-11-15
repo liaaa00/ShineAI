@@ -427,10 +427,6 @@ const IPC = {
   PROVIDER_CODEX_LOGIN: "provider:codex-login",
   /** 检查 Codex 登录状态 */
   PROVIDER_CODEX_LOGIN_STATUS: "provider:codex-login-status",
-  /** 启动 Gemini 登录流程（调用 gemini login，打开浏览器 Google OAuth） */
-  PROVIDER_GEMINI_LOGIN: "provider:gemini-login",
-  /** 检查 Gemini 登录状态 */
-  PROVIDER_GEMINI_LOGIN_STATUS: "provider:gemini-login-status",
   /** 启动 GitHub Copilot 登录流程（调用 gh auth login --web） */
   PROVIDER_COPILOT_LOGIN: "provider:copilot-login",
   /** 检查 GitHub Copilot 登录状态 */
@@ -1195,8 +1191,6 @@ const ALLOWED_INVOKE_CHANNELS = /* @__PURE__ */ new Set([
   IPC.PROVIDER_CLAUDE_LOGIN_STATUS,
   IPC.PROVIDER_CODEX_LOGIN,
   IPC.PROVIDER_CODEX_LOGIN_STATUS,
-  IPC.PROVIDER_GEMINI_LOGIN,
-  IPC.PROVIDER_GEMINI_LOGIN_STATUS,
   IPC.PROVIDER_COPILOT_LOGIN,
   IPC.PROVIDER_COPILOT_LOGIN_STATUS,
   // Settings channels
@@ -2388,6 +2382,10 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     },
     /** 检测 CLI 命令是否已安装，返回 { found: boolean, path: string | null } */
     checkCli: (command, nodeVersion) => electron.ipcRenderer.invoke(IPC.PROVIDER_CHECK_CLI, command, nodeVersion),
+    /** 本机 CLI 状态（可用 / 未安装 / 路径无效 / 超时 + 路径与版本）。payload { providerIds?, force? } */
+    getLocalCliStatus: (payload) => electron.ipcRenderer.invoke("provider:local-cli-status", payload),
+    /** 弹系统文件框选择 CLI 可执行文件，写入该 Provider 的 executablePath 并重检 */
+    selectLocalCliExecutable: (providerId) => electron.ipcRenderer.invoke("provider:local-cli-select-executable", providerId),
     /** 测试 Provider 健康状态并返回延迟/状态 */
     test: (config) => electron.ipcRenderer.invoke(IPC.PROVIDER_TEST, config),
     /**
@@ -2429,10 +2427,6 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     codexLogin: () => electron.ipcRenderer.invoke(IPC.PROVIDER_CODEX_LOGIN),
     /** 检查 Codex 登录状态 */
     codexLoginStatus: () => electron.ipcRenderer.invoke(IPC.PROVIDER_CODEX_LOGIN_STATUS),
-    /** 启动 Gemini 登录流程（Google OAuth） */
-    geminiLogin: () => electron.ipcRenderer.invoke(IPC.PROVIDER_GEMINI_LOGIN),
-    /** 检查 Gemini 登录状态 */
-    geminiLoginStatus: () => electron.ipcRenderer.invoke(IPC.PROVIDER_GEMINI_LOGIN_STATUS),
     /** 启动 GitHub Copilot 登录流程（gh auth login --web） */
     copilotLogin: () => electron.ipcRenderer.invoke(IPC.PROVIDER_COPILOT_LOGIN),
     /** 检查 GitHub Copilot 登录状态 */
@@ -4107,9 +4101,83 @@ electron.contextBridge.exposeInMainWorld("api", {
   kanban: kanbanBridgeApi
 });
 
+electron.contextBridge.exposeInMainWorld("projectRunBridge", {
+  list: dir => electron.ipcRenderer.invoke("project-run:list", dir),
+  scan: payload => electron.ipcRenderer.invoke("project-run:scan", payload),
+  save: payload => electron.ipcRenderer.invoke("project-run:save", payload),
+  remove: payload => electron.ipcRenderer.invoke("project-run:remove", payload)
+});
+// 常驻专家：只暴露主进程真正注册过的通道，未实现的群聊/主动事件不在此列。
+
+
+// 常驻专家：只暴露主进程真正注册过的通道，未实现的群聊/主动事件不在此列。
+
+
+// 常驻专家：只暴露主进程真正注册过的通道，未实现的群聊/主动事件不在此列。
+
+
+// 常驻专家：只暴露主进程真正注册过的通道。
+electron.contextBridge.exposeInMainWorld("residentApi", {
+  available: true,
+  list: () => electron.ipcRenderer.invoke("resident:list"),
+  set: input => electron.ipcRenderer.invoke("resident:set", input),
+  unset: id => electron.ipcRenderer.invoke("resident:unset", id),
+  update: (id, patch) => electron.ipcRenderer.invoke("resident:update", id, patch),
+  timeline: (agentInstanceId, query) => electron.ipcRenderer.invoke("resident:timeline", agentInstanceId, query),
+  markRead: ids => electron.ipcRenderer.invoke("resident:mark-read", ids),
+  send: (agentInstanceId, text) => electron.ipcRenderer.invoke("resident:send", agentInstanceId, text),
+  record: input => electron.ipcRenderer.invoke("resident:record", input),
+  getSettings: agentInstanceId => electron.ipcRenderer.invoke("resident:get-settings", agentInstanceId),
+  updateSettings: (agentInstanceId, patch) => electron.ipcRenderer.invoke("resident:update-settings", agentInstanceId, patch),
+  snooze: (agentInstanceId, until) => electron.ipcRenderer.invoke("resident:snooze", agentInstanceId, until),
+  proactive: input => electron.ipcRenderer.invoke("resident:proactive", input),
+  deliver: eventId => electron.ipcRenderer.invoke("resident:deliver", eventId),
+  listGroups: () => electron.ipcRenderer.invoke("resident:group-list"),
+  saveGroup: input => electron.ipcRenderer.invoke("resident:group-save", input),
+  deleteGroup: groupId => electron.ipcRenderer.invoke("resident:group-delete", groupId),
+  groupMessages: groupId => electron.ipcRenderer.invoke("resident:group-messages", groupId),
+  sendGroup: (groupId, text) => electron.ipcRenderer.invoke("resident:group-send", groupId, text),
+  askGroupAll: (groupId, userEventId) => electron.ipcRenderer.invoke("resident:group-ask-all", groupId, userEventId),
+  listRoutines: agentInstanceId => electron.ipcRenderer.invoke("resident:routine-list", agentInstanceId),
+  createRoutine: (agentInstanceId, input) => electron.ipcRenderer.invoke("resident:routine-create", agentInstanceId, input),
+  setRoutineEnabled: (routineId, enabled) => electron.ipcRenderer.invoke("resident:routine-set-enabled", routineId, enabled),
+  runRoutineNow: routineId => electron.ipcRenderer.invoke("resident:routine-run-now", routineId),
+  deleteRoutine: routineId => electron.ipcRenderer.invoke("resident:routine-delete", routineId),
+  restoreRoutine: routineId => electron.ipcRenderer.invoke("resident:routine-restore", routineId),
+  cost: (agentInstanceId, days) => electron.ipcRenderer.invoke("resident:cost", agentInstanceId, days),
+  onChanged: callback => {
+    const listener = (_event, payload) => callback(payload);
+    electron.ipcRenderer.on("resident:changed", listener);
+    return () => electron.ipcRenderer.removeListener("resident:changed", listener);
+  }
+});
+
+// 生图：与 provider 无关的直连通道。设置页可以先用 check 确认配置真的能用。
+electron.contextBridge.exposeInMainWorld("imageChannel", {
+  generate: (options) => electron.ipcRenderer.invoke("image-channel:generate", options),
+  check: () => electron.ipcRenderer.invoke("image-channel:check"),
+});
+
+// 宠物聊天跨窗口同步：任一窗口发消息后，其它窗口重新读取同一份线程。
+electron.contextBridge.exposeInMainWorld("chatSync", {
+  snapshot: (options) => electron.ipcRenderer.invoke("resident-chat:snapshot", options),
+  broadcastChanged: (payload) => electron.ipcRenderer.invoke("resident-chat:broadcast-changed", payload),
+  broadcastMessage: (payload) => electron.ipcRenderer.invoke("resident-chat:broadcast-message", payload),
+  onChanged: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    electron.ipcRenderer.on("resident-chat:thread-changed", listener);
+    return () => electron.ipcRenderer.removeListener("resident-chat:thread-changed", listener);
+  },
+  onMessage: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    electron.ipcRenderer.on("resident-chat:message", listener);
+    return () => electron.ipcRenderer.removeListener("resident-chat:message", listener);
+  },
+});
+
 electron.contextBridge.exposeInMainWorld("development", {
   chatFiles: { readImage: (path, context) => electron.ipcRenderer.invoke("file-manager:read-file", { path, context, includeImageData: true, cacheChatImage: true }), prepare: (path, context) => electron.ipcRenderer.invoke("dev:chat-file:prepare", { path, context }) },
-  inputFlow: {cancel:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:cancel",id,inputId),resolve:(id,inputId,action)=>electron.ipcRenderer.invoke("dev:input-flow:resolve",id,inputId,action),get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},
+  inputFlow: {cancel:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:cancel",id,inputId),resolve:(id,inputId,action)=>electron.ipcRenderer.invoke("dev:input-flow:resolve",id,inputId,action),settle:(id)=>electron.ipcRenderer.invoke("dev:input-flow:settle",id),get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},
   getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId), getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info"),
   getServiceAccess: () => electron.ipcRenderer.invoke("dev:service-access"),
   startup: {

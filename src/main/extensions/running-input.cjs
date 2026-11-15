@@ -24,11 +24,180 @@ function read(id) {
   // Process-local adapter queues cannot be assumed to survive a restart.
   let recovered=false;
   for (const item of value.inputs) if (waiting.has(item.state)) { item.state = 'interrupted';recovered=true; }
+  // Before showing "unconfirmed after restart", check the saved conversation.
+  if (reconcileFromHistory(id, value)) recovered = true;
   ledgers.set(id, value);
   // Persist the recovery transition once; otherwise every app launch rediscovers
   // the same submitted row as a fresh interruption.
   if(recovered)save(value);
   return value;
+}
+// SDK adapters (Claude Code, Codex CLI) give no request receipt, so their inputs
+// stay "submitted" and become "interrupted" after a restart even when the SDK
+// consumed them. The saved conversation is the evidence: if the exact text was
+// recorded as a user message at/after creation and an assistant reply follows,
+// the input was delivered. Anything without that evidence keeps its state.
+function messageTime(value) { const n = typeof value === 'number' ? value : Date.parse(value); return Number.isFinite(n) ? n : NaN; }
+function messageText(value) { return strip(typeof value === 'string' ? value : '').replace(/\r\n/g, '\n').trim(); }
+function reconcileDelivered(id, items, history) {
+  if (!Array.isArray(history) || !history.length) return [];
+  const rows = history.map(m => ({ role: m?.role, text: m?.role === 'user' ? messageText(m.content) : '', ids: tokens(m?.content), at: messageTime(m?.timestamp) }))
+    .filter(r => Number.isFinite(r.at)).sort((a, b) => a.at - b.at);
+  const used = new Set(), matches = new Map(), delivered = [];
+  const ordered = [...items].sort((a, b) => messageTime(a.createdAt) - messageTime(b.createdAt));
+  // 先预留精确标识，不能让较早的同文输入抢走另一条输入的回执。
+  for (const item of ordered) {
+    const index = rows.findIndex((r, i) => !used.has(i) && r.role === 'user' && r.ids.some(t => t.id === item.id && t.revision === item.revision));
+    if (index >= 0) { used.add(index); matches.set(item, index); }
+  }
+  for (const item of ordered) {
+    const expected = messageText(item.text), created = messageTime(item.createdAt);
+    if (!expected || !Number.isFinite(created)) continue;
+    let index = matches.get(item);
+    if (index === undefined) {
+      index = rows.findIndex((r, i) => !used.has(i) && r.role === 'user' && !r.ids.length && r.at >= created && r.text === expected);
+      if (index < 0) continue;
+      used.add(index);
+    }
+    if (rows.slice(index + 1).find(r => ['user','assistant'].includes(r.role))?.role !== 'assistant') continue;
+    delivered.push({ item, at: new Date(rows[index].at).toISOString() });
+  }
+  return delivered;
+}
+let historySource;
+function reconcileFromHistory(id, state) {
+  const pending = new Set(state.inputs.filter(i => ['submitted', 'interrupted'].includes(i.state) && i.transport !== 'native-api' && !withdrawalStatus(id,i).canCancel));
+  if (!pending.size || typeof historySource !== 'function') return false;
+  let history;
+  try { history = historySource(id); } catch { return false; }
+  // 已确认、撤回或隐藏的输入同样占用历史行，轮询不能复用旧同文回执。
+  const delivered = reconcileDelivered(id, state.inputs, history).filter(({item}) => pending.has(item));
+  for (const { item, at } of delivered) { item.state = 'sent'; item.sentAt = at; item.confirmedBy = 'conversation-history'; delete item.error; }
+  return delivered.length > 0;
+}
+// A handed-off SDK input keeps no transport receipt. Once its session has
+// stopped running, the turn that owned it is over, so an unconfirmed
+// "submitted" row must surface as recoverable instead of staying invisible
+// forever (it is not cancellable, not retryable and not shown in the queue).
+// A turn that failed (e.g. "API Error: 499") leaves session.status at
+// "running" while nothing is actually executing. The native queue keeps the
+// new message and drainRunningInputQueue refuses to run for a terminal status,
+// so the message would sit in "queued" forever. A stale running state is only
+// treated as stale when there is no live turn evidence at all.
+const STALE_TURN_MS = 45000;
+// Only positive evidence counts as "the turn is alive". Absent any evidence we
+// must not assume it is: an aborted turn (API Error 499) also has none.
+function liveTurnEvidence(session, id) {
+  if (!session) return false;
+  const manager = findManager(id);
+  let native;
+  try { native = manager?.resolveAdapter?.(session.provider)?.sessions?.get(id); } catch { return true; }
+  if (!native) return false;
+  if (native.activeToolUseIds?.size || native.activeToolCalls?.size) return true;
+  if (native.activeTurnId) return true;
+  const last = Math.max(
+    messageTime(native.lastSubstantiveEventAt) || 0,
+    messageTime(native.lastServerEventAt) || 0,
+    messageTime(native.lastOutputAt) || 0,
+  );
+  return last > 0 && Date.now() - last < STALE_TURN_MS;
+}
+// The turn is abandoned only when the session claims to be running yet shows no
+// live evidence AND has been silent past the window. A merely "starting"
+// session is never treated as abandoned.
+function turnAbandoned(session, id) {
+  if (!session || session.status !== 'running') return false;
+  if (liveTurnEvidence(session, id)) return false;
+  const manager = findManager(id);
+  let native;
+  try { native = manager?.resolveAdapter?.(session.provider)?.sessions?.get(id); } catch { return false; }
+  const last = Math.max(
+    messageTime(native?.lastSubstantiveEventAt) || 0,
+    messageTime(native?.lastServerEventAt) || 0,
+    messageTime(native?.lastOutputAt) || 0,
+    messageTime(session.lastActivityAt) || 0,
+  );
+  return last > 0 && Date.now() - last >= STALE_TURN_MS;
+}
+// A queue that the owning turn can never drain is a dead end, not a queue.
+function rescueQueuedInputs(id) {
+  const manager = findManager(id), session = manager?.sessions.get(id);
+  if (!session || !turnAbandoned(session, id)) return false;
+  const state = read(id);
+  let changed = false, dropped = 0;
+  for (const key of ['runningInputQueue', 'scheduledMessages']) {
+    const list = Array.isArray(session[key]) ? session[key] : [];
+    if (!list.length) continue;
+    session[key] = list.filter(item => {
+      if (!item || !(item.source === undefined || item.source === 'user')) return true;
+      const tracked = tokens(typeof item.text === 'string' ? item.text : '')
+        .map(t => state.inputs.find(i => i.id === t.id)).filter(Boolean);
+      // Untracked native queue entries are never silently released.
+      if (!tracked.length) return true;
+      for (const row of tracked) {
+        if (row.state === 'cancelled') continue;
+        // The turn is over and cannot deliver: surface it for a deliberate retry.
+        row.state = 'failed';
+        row.error = '上一轮已结束，这条消息没有被执行；请重新发送';
+        row.orphanedAt = new Date().toISOString();
+        changed = true;
+      }
+      dropped++;
+      return false;
+    });
+  }
+  if (dropped && typeof manager.emit === 'function') {
+    try { manager.emit('queue-update', id, manager.getScheduledMessages?.(id) ?? []); } catch {}
+  }
+  return changed;
+}
+// The native sender queues whenever status says "running". An abandoned turn
+// must therefore be marked idle too, otherwise the rescued message is merely
+// re-queued into the same dead end.
+function clearStaleRunning(id) {
+  const manager = findManager(id), session = manager?.sessions.get(id);
+  if (!session || !turnAbandoned(session, id)) return false;
+  const adapter = (() => { try { return manager.resolveAdapter?.(session.provider); } catch { return undefined; } })();
+  const native = adapter?.sessions?.get(id);
+  try {
+    if (native) {
+      if (native.activeTurnId) return false;
+      if (native.adapter) native.adapter.status = 'waiting_input';
+      native.status = 'waiting_input';
+    }
+    session.status = 'waiting_input';
+    adapter?.emit?.('status-change', id, 'waiting_input');
+  } catch { return false; }
+  return true;
+}
+
+const ORPHAN_GRACE_MS = 30000;
+// Reads and writes the real ledger: callers only pass an id, so a clone can
+// never be mistaken for the persisted state.
+function settleOrphans(id, now = Date.now()) {
+  const manager = findManager(id), session = manager?.sessions.get(id);
+  const status = session?.status;
+  // While the owning session still runs, a handed-off input may legitimately be
+  // in flight. Only settle once the session is clearly idle, or when it has
+  // fallen into a terminal/unknown state that will never produce a receipt.
+  if (session && ['running', 'starting'].includes(status)) return false;
+  const terminal = session && ['error', 'terminated', 'interrupted'].includes(status);
+  const state = read(id);
+  let changed = false;
+  for (const item of state.inputs) {
+    if (item.state !== 'submitted' || item.transport === 'native-api' || item.sentAt) continue;
+    if (withdrawalStatus(id, item).canCancel) continue;
+    const created = messageTime(item.createdAt);
+    if (!Number.isFinite(created)) continue;
+    // A failed turn can never deliver the input, so it settles immediately;
+    // an ordinary idle turn gets a short window for a late receipt.
+    if (!terminal && now - created < ORPHAN_GRACE_MS) continue;
+    item.state = 'interrupted';
+    item.orphanedAt = new Date(now).toISOString();
+    item.orphanReason = terminal ? 'turn_failed' : 'turn_ended_unconfirmed';
+    changed = true;
+  }
+  return changed;
 }
 function snapshot(id) {
   const state = read(id);
@@ -186,6 +355,10 @@ function installManager(manager) {
     database[historyInstalled]=true;
     const get=database.getConversationMessages;
     database.getConversationMessages=function(id,...args){return withoutCancelled(id,get.call(this,id,...args));};
+    // Unwrapped reader: reconciliation must see every saved user row.
+    historySource=id=>get.call(database,id,500);
+    // Ledgers read before the database was available get a second chance.
+    for(const [id,state] of ledgers)if(reconcileFromHistory(id,state))save(state);
   }
   const resolve=manager.resolveAdapter,send=manager.sendMessage,queued=manager.getScheduledMessages;
   manager.resolveAdapter=function(...args){const adapter=resolve.apply(this,args);installAdapter(adapter);return adapter;};
@@ -194,6 +367,13 @@ function installManager(manager) {
     managers.set(id,this);
     if(tokens(text).length)return send.call(this,id,text,options);
     const session=this.sessions.get(id),source=options?.source||'user';
+    // A turn that died with an API error leaves status at "running" with no
+    // live turn. Stop treating that as busy, so this message is sent instead of
+    // being parked in a queue that nothing will ever drain.
+    if(source==='user'&&turnAbandoned(session,id)){
+      rescueQueuedInputs(id);
+      clearStaleRunning(id);
+    }
     const hasPlan=session?.latestTodos?.items?.some(i=>!['completed','cancelled'].includes(i.status));
     if(source!=='user'||!session||text.startsWith('/')||(!hasPlan&&!['running','starting'].includes(session.status)))return send.call(this,id,text,options);
     const state=read(id),duplicate=state.inputs.find(i=>waiting.has(i.state)&&i.text===text&&(dispatchingInputs.has(i.id)||withdrawalStatus(id,i).canCancel));
@@ -275,6 +455,21 @@ function register(ipcMain) {
     validId(id);
     if(!subscribers.has(event.sender)){subscribers.set(event.sender,new Set());event.sender.once('destroyed',()=>subscribers.delete(event.sender));}
     const ids=subscribers.get(event.sender);if(ids.size>=128)ids.clear();ids.add(id);
+    const state=read(id);
+    let changed=reconcileFromHistory(id,state);
+    // The renderer polls this while unconfirmed rows exist, so a handed-off
+    // input whose turn already ended leaves "invisible submitted" here.
+    if(settleOrphans(id))changed=true;
+    if(changed)save(state);
+    return snapshot(id);
+  });
+  // A turn that fails can never deliver its handed-off inputs. Sending again
+  // must not be queued behind a stale "running" session, so the composer calls
+  // this before dispatch and gets the settled rows back.
+  ipcMain.handle('dev:input-flow:settle',(_event,id)=>{
+    validId(id);
+    const state=read(id);
+    if(settleOrphans(id))save(state);
     return snapshot(id);
   });
   ipcMain.handle('dev:input-flow:retry',async(_event,id,inputId)=>{
@@ -307,4 +502,5 @@ function register(ipcMain) {
 }
 module.exports={installManager,register,strip,tokens,needsReview,review,beginRequest,requestFailed,snapshot,cancelInput,
   // Isolated state tests use a temporary profile, never the live profile.
-  configureForTest(root){storageRoot=root;ledgers.clear();managers.clear();managerSet.clear();subscribers.clear();dispatchingInputs.clear();}};
+  reconcileDelivered, settleOrphans,
+  configureForTest(root,options={}){storageRoot=root;ledgers.clear();managers.clear();managerSet.clear();subscribers.clear();dispatchingInputs.clear();historySource=options.history;}};
