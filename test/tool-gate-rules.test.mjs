@@ -67,3 +67,44 @@ test('串联命令只按第一段判只读，避免后段破坏被当成只读',
   assert.equal(verdict('Bash', { command: 'ls && rm -rf ./build' }), 'ask');
   assert.equal(verdict('Bash', { command: 'git status | head -20' }), 'allow');
 });
+
+// --- 2026-11-16 按真实调用回放后的修正 ---
+
+test('解释器与包管理器不再被当成只读（否则等于绕过门禁）', () => {
+  assert.equal(verdict('Bash', { command: 'node scripts/build.mjs' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'python tool.py' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'npm install lodash' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'pnpm add -D vite' }), 'ask');
+});
+
+test('包管理器的安全子命令放行（真实使用里最多的一类）', () => {
+  assert.equal(verdict('Bash', { command: 'npm test' }), 'allow');
+  assert.equal(verdict('Bash', { command: 'npm ls --depth=0' }), 'allow');
+  assert.equal(verdict('Bash', { command: 'npm run build' }), 'allow');
+  assert.equal(verdict('Bash', { command: 'pnpm run check' }), 'allow');
+});
+
+test('cd / export 前缀不制造噪声，但后段仍要判定', () => {
+  assert.equal(verdict('Bash', { command: 'cd d:/AI/ShineAI && git status' }), 'allow');
+  assert.equal(verdict('Bash', { command: 'cd /tmp && export A=1 && ls -la' }), 'allow');
+  assert.equal(verdict('Bash', { command: 'cd /tmp && rm -rf build' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'cd /tmp && node x.mjs' }), 'ask');
+});
+
+test('任一后段危险，整条都要问（不能被首段的只读掩护）', () => {
+  assert.equal(verdict('Bash', { command: 'ls -la && curl -X POST http://x' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'cat a.txt; git push' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'rg foo src/ > out.txt' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'find . -name "*.log" -delete' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'git branch -D old' }), 'ask');
+  assert.equal(verdict('Bash', { command: 'git remote -v' }), 'allow');
+});
+
+test('纯编排/查询类工具放行，MCP 只读工具按名字放行', () => {
+  for (const tool of ['TaskOutput', 'TaskStop', 'Monitor', 'AskUserQuestion', 'ExitPlanMode', 'ScheduleWakeup']) {
+    assert.equal(verdict(tool, {}), 'allow', tool);
+  }
+  assert.equal(verdict('mcp__shineai-agent__search_skills', { query: 'x' }), 'allow');
+  assert.equal(verdict('mcp__shineai-agent__call_mcp_tool', { server_id: 'x', tool_name: 'y' }), 'ask');
+  assert.equal(verdict('mcp__shineai-agent__memory_save', { text: 'x' }), 'ask');
+});

@@ -36,6 +36,15 @@ async function confirm(adapter,id,input,reason) {
     return verdict('deny','approval failed: '+((error&&error.message)||String(error)));
   }
 }
+// 会话的工作目录：写入判定的边界。拿不到就返回空串（等于"工作区外"，照旧 ask）。
+function sessionWorkspace(adapter, id) {
+  try {
+    const session = adapter.sessionManager?.getSession?.(id) || adapter.sessionConfigs?.get?.(id);
+    return session?.workingDirectory || session?.config?.workingDirectory || '';
+  } catch {
+    return '';
+  }
+}
 function permissionHook(adapter, id, config) {
   const check=adapter.createPermissionHandler(id,config.autoAccept,config.sessionMode,config.permissionMode,config.disallowedTools,config.planModeEnabled);
   return {matcher:'.*',hooks:[async input=>{
@@ -47,10 +56,14 @@ function permissionHook(adapter, id, config) {
     const policy=require('./tool-gate-policy.cjs');
     // 规则表与 SDK 的判定一起聚合（deny > ask > grant）。
     // 全自动模式下不额外打扰：那条模式的语义就是"别问我"，规则表只在这里做兜底放行。
+    // 取向（工作区内写入放不放行）在 evaluateToolRuleWithOrientation 里，默认按工作区边界判断。
     const applyRules=config.permissionMode!=='full_auto';
+    const workspaceRoot=sessionWorkspace(adapter,id);
     const decision=await policy.evaluate(async ()=>{
       const sdk=await check(input.tool_name,input.tool_input || {});
-      return applyRules?policy.aggregate([policy.ruleDecision(input.tool_name,input.tool_input || {}),sdk]):sdk;
+      if(!applyRules) return sdk;
+      const rule=policy.evaluateToolRuleWithOrientation({toolName:input.tool_name,toolInput:input.tool_input || {},workspaceRoot});
+      return policy.aggregate([rule,sdk]);
     });
     if (decision.allow) return verdict('allow');
     if (decision.decision==='ask') return confirm(adapter,id,input,decision.reason);

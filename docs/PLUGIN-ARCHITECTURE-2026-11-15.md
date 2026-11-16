@@ -301,3 +301,52 @@ dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数�
 `createSession()` **不返回实例 id**（实测 `undefined`），第一版因此拿不到 id、也没能 terminate，会话变成了"孤儿"。修法是**前后比对**：建会话前记录已知 id 集合，建完后取差集定位新会话——既不依赖返回值形状，也不会误杀别人的会话。
 
 这条值得记住：**服务化之后，方法返回值形状不稳定是最容易埋雷的地方**，凡是"创建即需要句柄"的调用都要走"前后比对"。
+
+## 16. 门禁调优：用真实调用回放定规则（2026-11-16）
+
+### 16.1 方法：不猜习惯，回放历史
+
+从本机 `~/.claude/projects` + `~/.codex/sessions` 抽出 **292 个会话文件、23260 条真实工具调用**（含 cwd），
+把每条调用喂给 `ruleDecision()` 求裁决，统计"会弹几次确认"。这是"按真实习惯调"的唯一客观依据。
+
+### 16.2 第一次回放：64.3% 的调用都要弹窗
+
+| 裁决 | 条数 | 占比 |
+|---|---|---|
+| allow | 8299 | 35.7% |
+| ask | 14961 | **64.3%** |
+| deny | 0 | 0% |
+
+对着数据看，噪声来源四类，且**前两类是真 bug 不是取向问题**：
+
+| 噪声源 | 条数 | 根因 |
+|---|---|---|
+| `Bash` 询问 | 8503 | ①命令切分不认引号：`grep -E 'a\|b'` 被切成两段 → 后半段成了"未登记命令"；②`cd x && ...` 里 `cd` 不识别为噪声前缀；③`node`/`python`/`npm` 被当成"只读命令"（**逆向的严重 bug**：`node any.mjs` 直接放行） |
+| MCP 只读工具 | ~2300 | `search_skills`/`list_mcp_servers`/`memory_recall` 等一律走兜底 ask |
+| `Edit`/`Write` | 3495 | 一律 ask，而其中 2/3 落在会话工作区内 |
+| 编排类工具 | ~380 | `TaskOutput`/`TaskStop`/`Monitor` 被当未登记 |
+
+### 16.3 改了什么
+
+| 改动 | 性质 |
+|---|---|
+| 命令切分改为**引号感知的状态机**，且逐段裁决 | 修 bug（同时补掉 `ls && rm -rf x` 只能看首段的风险） |
+| `cd`/`export`/`VAR=`/`sleep`/`true` 视为噪声段跳过 | 降噪 |
+| 解释器与包管理器移出只读表；`npm test`/`npm run build`/`npm ls` 等安全子命令放行 | **安全修正** |
+| 新增只读命令：`sed`（无 `-i` 时）、`cut`/`tr`/`nl`/`date`/`df`/`du`/`jq`/`awk`（无 `system()`）… | 降噪 |
+| 重定向判定**忽略 `/dev/null`、`NUL`**，且引号内的 `>`（如 `'<!--BODY-->'`）不算重定向 | 降噪 |
+| `find -delete/-exec`、`awk system()`、`git branch -D`/`git remote add` 等"看着只读实则改"的形态 → ask | 安全修正 |
+| 编排类工具与 MCP 只读工具（含 `call_mcp_tool` 转发的子工具名）→ allow | 降噪 |
+| **取向默认改为"工作区内写入放行、工作区外照旧 ask"**；`SHINEAI_GATE_STRICT=1` 退回一律问 | 取向 |
+| 取向真正接进 `permissionHook`（此前 `evaluateToolRuleWithOrientation` 写完没人调用，等于死代码） | 修 bug |
+
+### 16.4 第二次回放：询问率 64.3% → 35.8%
+
+| 口径 | allow | ask |
+|---|---|---|
+| 规则表（无取向） | 54.6% | 45.4% |
+| 生效口径（规则 + 工作区取向） | **64.2%** | **35.8%** |
+
+剩余 35.8% 经抽样确认**基本都是该问的**：`node x.mjs`/`npx`/`python`（能执行任意代码）、`rm`/`cp`/`mkdir`/`git clone`（写盘）、`curl`（可 POST）、工作区外的 `Edit`/`Write`、`PowerShell`、通用 MCP 转发（`call_mcp_tool` 指向未知子工具）。
+
+单测：`test/tool-gate-rules.test.mjs` + `test/tool-gate-loose.test.mjs` 共 **19 条全绿**；新增用例逐条钉死"引号内分隔符"、"后段危险不能被首段掩护"、"解释器不得放行"三类。

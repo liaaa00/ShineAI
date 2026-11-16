@@ -68,10 +68,39 @@ async function evaluate(check) {
 // 写成纯函数是为了能逐条单测，也能作为普通"策略来源"混进 deny>ask>grant 聚合。
 // ---------------------------------------------------------------------------
 
-/** 只读命令的首个词。 */
+/**
+ * 只读命令的首个词。
+ * 注意：解释器与包管理器（node/npm/python/go/cargo）**不在**这里——它们能执行任意脚本，
+ * 当作只读放行等于绕过整个门禁（2026-11-16 修正）。
+ */
 const READ_ONLY_COMMANDS = new Set([
   'ls', 'cat', 'head', 'tail', 'wc', 'file', 'stat', 'rg', 'grep', 'find', 'pwd', 'echo',
-  'which', 'where', 'node', 'npm', 'pnpm', 'yarn', 'git', 'go', 'python', 'python3', 'cargo',
+  'which', 'where', 'date', 'whoami', 'id', 'hostname', 'uname', 'df', 'du', 'sort', 'uniq',
+  'jq', 'diff', 'basename', 'dirname', 'realpath', 'ps', 'netstat', 'ss', 'env', 'printenv',
+  'awk', 'sed', 'cut', 'tr', 'nl', 'column', 'od', 'xxd', 'printf',
+  'tree', 'md5sum', 'sha256sum',
+]);
+
+/** 解释器：能执行任意脚本，一律 ask。 */
+const INTERPRETERS = new Set(['node', 'python', 'python3', 'py', 'ruby', 'perl', 'php', 'bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
+
+/** 包管理器：只有明确安全的子命令放行。 */
+const SAFE_SCRIPT_SUBCOMMANDS = new Set(['test', 't', 'ls', 'list', 'view', 'outdated', 'audit', 'why', 'info']);
+const SAFE_RUN_SCRIPTS = new Set(['test', 'build', 'lint', 'check', 'typecheck', 'type-check', 'test:', 'verify']);
+
+/** 不改文件、纯进程/编排控制的工具：放行。 */
+const META_TOOLS = new Set([
+  'TaskOutput', 'TaskStop', 'Monitor', 'ScheduleWakeup', 'AskUserQuestion',
+  'EnterPlanMode', 'ExitPlanMode', 'Skill', 'CronList', 'CronDelete', 'TodoRead',
+  'ListMcpResources', 'ReadMcpResource', 'get_agent_output', 'list_agents', 'wait_agent_idle',
+]);
+
+/** MCP 命名空间里"名字即只读"的那些（按 `__` 最后一段判定）。 */
+const READ_ONLY_MCP = new Set([
+  'search_skills', 'search_mcp_tools', 'list_mcp_servers', 'library_list', 'library_search',
+  'library_read', 'memory_recall', 'memory_list', 'memory_verify', 'list_canvas_ideas',
+  'org_my_tasks', 'org_task_detail', 'device_list', 'device_list_sessions', 'device_list_files',
+  'org_draft_deliverable', 'list_providers', 'list_sessions', 'get_session_summary', 'search_sessions',
 ]);
 
 /** 只读的 git 子命令。 */
@@ -111,16 +140,131 @@ const NEEDS_CONFIRMATION = [
   { re: /\bnpm\s+publish\b/, why: '发布包到 registry' },
 ];
 
-/** 从命令里取首个词与 git 子命令，用于只读判定。 */
+/**
+ * 把一条命令切成段（&& || ; | 与换行），**引号里的分隔符不算分隔符**。
+ * 不认识引号会把 `grep -E 'a|b'` 切成两段，既制造误问，也可能让危险段被引号掩护。
+ */
+function shellSegments(command) {
+  const text = typeof command === 'string' ? command.trim() : '';
+  if (!text) return [];
+  const out = [];
+  let buf = '';
+  let quote = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      buf += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+      buf += ch;
+      continue;
+    }
+    if (ch === '\n' || ch === ';') {
+      out.push(buf); buf = ''; continue;
+    }
+    if (ch === '|') {
+      out.push(buf); buf = '';
+      if (text[i + 1] === '|') i += 1;
+      continue;
+    }
+    if (ch === '&' && text[i + 1] === '&') {
+      out.push(buf); buf = ''; i += 1; continue;
+    }
+    buf += ch;
+  }
+  out.push(buf);
+  return out.map((part) => part.trim()).filter(Boolean);
+}
+
+/** 首段形状（保留旧接口，供测试与日志使用）。 */
 function shellShape(command) {
   const text = typeof command === 'string' ? command.trim() : '';
   if (!text) return { head: '', gitSub: '', text: '' };
-  const segments = text.split(/&&|\|\||;|\|/).map((part) => part.trim()).filter(Boolean);
-  const first = segments[0] ?? text;
+  const first = shellSegments(command)[0] ?? text;
   const words = first.split(/\s+/);
-  const head = (words[0] ?? '').replace(/^.*[\\/]/, '');
+  const head = (words[0] ?? '').replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/i, '');
   const gitSub = head === 'git' ? (words[1] ?? '') : '';
   return { head, gitSub, text };
+}
+
+/** 只改变进程状态、不碰文件系统的段：跳过不看。 */
+function isNoiseSegment(segment) {
+  const s = segment.trim();
+  if (!s) return true;
+  if (/^(cd|pushd|popd)(\s|$)/i.test(s)) return true;
+  if (/^set\s+-[a-z]+$/i.test(s)) return true;
+  if (/^(export\s+)?[A-Za-z_][A-Za-z0-9_]*=/.test(s) && !/&&|\|\|/.test(s)) {
+    // 纯赋值/导出（右侧允许有引号内容）
+    return /^(export\s+)?[A-Za-z_][A-Za-z0-9_]*=[^;&|]*$/.test(s);
+  }
+  if (/^(true|:|exit\s+0)$/i.test(s)) return true;
+  if (/^sleep\s+\d+(\.\d+)?$/.test(s)) return true;
+  return false;
+}
+
+/** 单段裁决。 */
+function judgeSegment(segment) {
+  const s = segment.trim();
+  // 引号里的 `>` 是内容不是重定向（如 `'<!--BODY-->'`），先剥掉再判。
+  const bare = s.replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+  // 输出重定向到 /dev/null、NUL 之类不写任何文件，不算写入。
+  const sinks = /^(\/dev\/null|\/dev\/stdout|\/dev\/stderr|nul|NUL|nul:|\$null)$/;
+  const redirects = bare.match(/[0-9]?>>?\s*[^\s&|>]+/g) || [];
+  for (const hit of redirects) {
+    const target = hit.replace(/^[0-9]?>>?\s*/, '').replace(/^["']|["']$/g, '');
+    if (!sinks.test(target)) return askRule('重定向写入文件');
+  }
+  if (/\|\s*tee\b/.test(bare)) return askRule('重定向写入文件');
+  if (/\bsed\s+(-[a-z]*i|-[a-z]*f\s+\S+\s+[a-z]*i)/.test(bare)) return askRule('sed 原地修改文件');
+  for (const rule of NEEDS_CONFIRMATION) {
+    if (rule.re.test(s)) return askRule(rule.why);
+  }
+  const words = s.split(/\s+/);
+  const head = (words[0] ?? '').replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/i, '');
+  const sub = words[1] ?? '';
+  const rest = words.slice(1).join(' ');
+
+  // 看似只读、实则能删改的形态。
+  if (head === 'find' && /(-delete|-exec\b|-execdir\b|-ok\b)/.test(rest)) return askRule('find 带删除或执行参数');
+  if (head === 'awk' && /system\s*\(/.test(rest)) return askRule('awk 调用 system()');
+
+  if (head === 'git') {
+    if (!sub) return allowRule('git 无子命令属只读');
+    if (!READ_ONLY_GIT.has(sub)) return askRule('git ' + sub);
+    // branch/tag/remote 只有"查看形态"才算只读。
+    if (['branch', 'tag', 'remote'].includes(sub) && /(^|\s)(-[dDmMcC]|--delete|--move|--copy|--force|add|remove|set-url|rename|prune)\b/.test(rest)) {
+      return askRule('git ' + sub + ' 带修改参数');
+    }
+    return allowRule('git ' + sub + ' 属只读');
+  }
+  // 包管理器：安全子命令（npm test / npm run build / npm ls …）放行。
+  if (['npm', 'pnpm', 'yarn'].includes(head)) {
+    if (SAFE_SCRIPT_SUBCOMMANDS.has(sub)) return allowRule(head + ' ' + sub + ' 属只读');
+    if (sub === 'run' && SAFE_RUN_SCRIPTS.has(words[2] ?? '')) return allowRule(head + ' run ' + words[2]);
+    return askRule(head + ' ' + (sub || '') + ' 可能安装依赖或执行脚本');
+  }
+  if (INTERPRETERS.has(head)) return askRule('执行 ' + head + ' 脚本可能改动工作区');
+  if (READ_ONLY_COMMANDS.has(head)) return allowRule(head + ' 属只读');
+  return askRule('此命令可能改动工作区');
+}
+
+/** 逐段裁决：任一段不通过就整条不通过（修掉"只看第一段"的绕过）。 */
+function judgeCommand(command) {
+  const segments = shellSegments(command);
+  if (!segments.length) return askRule('未登记的工具调用');
+  let judged = 0;
+  let lastReason = '仅切换目录或设置环境变量';
+  for (const segment of segments) {
+    if (isNoiseSegment(segment)) continue;
+    judged += 1;
+    const verdict = judgeSegment(segment);
+    if (verdict.decision !== 'allow') return verdict;
+    lastReason = verdict.reason;
+  }
+  return allowRule(judged === 0 ? '仅切换目录或设置环境变量' : lastReason);
 }
 
 const denyRule = (why) => ({ decision: 'deny', reason: '系统级操作已阻止：' + why });
@@ -132,7 +276,6 @@ function ruleDecision(toolName, toolInput) {
   const name = typeof toolName === 'string' ? toolName.trim() : '';
   const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
   const command = typeof input.command === 'string' ? input.command : '';
-  const { head, gitSub, text } = shellShape(command);
 
   for (const rule of SYSTEM_DESTRUCTIVE) {
     if (rule.re.test(command)) return denyRule(rule.why);
@@ -143,18 +286,19 @@ function ruleDecision(toolName, toolInput) {
     return askRule(target ? '写入 ' + target : '此工具会修改文件');
   }
 
-  if (command) {
-    for (const rule of NEEDS_CONFIRMATION) {
-      if (rule.re.test(text)) return askRule(rule.why);
-    }
-    if (READ_ONLY_COMMANDS.has(head)) {
-      if (head === 'git' && gitSub && !READ_ONLY_GIT.has(gitSub)) return askRule('git ' + gitSub);
-      return allowRule(head + (gitSub ? ' ' + gitSub : '') + ' 属只读');
-    }
-    return askRule('此命令可能改动工作区');
-  }
+  if (command) return judgeCommand(command);
 
   if (READ_ONLY_TOOLS.has(name)) return allowRule(name + ' 属只读');
+  if (META_TOOLS.has(name)) return allowRule(name + ' 不修改文件');
+  if (name.startsWith('mcp__')) {
+    const leaf = name.slice(name.lastIndexOf('__') + 2);
+    if (READ_ONLY_MCP.has(leaf)) return allowRule(leaf + ' 属只读');
+    // 通用转发工具：真正调用的那个子工具是只读的，就按只读放行。
+    if (leaf === 'call_mcp_tool') {
+      const inner = String(input.tool_name ?? '');
+      if (READ_ONLY_MCP.has(inner)) return allowRule('转发到只读工具 ' + inner);
+    }
+  }
 
   return askRule(name ? '未登记的工具 ' + name : '未登记的工具调用');
 }
@@ -173,31 +317,37 @@ function evaluateToolRule(toolName, toolInput, sources = []) {
 
 
 /**
- * 取向开关（不改变默认行为）：
- *   SHINEAI_GATE_LOOSE=1 时，写操作**在工作区内**直接放行，只有工作区外才 ask。
- * 为什么放在这里而不是各工具里：取向是用户习惯，属于策略层，不该污染规则判定。
+ * 取向（默认 = workspace，按真实使用统计定的）：
+ *   - 默认：**写自己工作区内的文件直接放行**，写工作区外照旧 ask；
+ *           只读照旧 allow；系统级不可逆照旧 deny。
+ *   - `SHINEAI_GATE_STRICT=1`：退回"写操作一律 ask"。
+ *   - `SHINEAI_GATE_LOOSE=1`：与默认相同（保留旧名，避免既有配置失效）。
+ * 依据：回放本机 23260 条真实工具调用，写操作 3495 条几乎全在会话工作区内，
+ * 一律 ask 意味着约 15% 的调用都要弹窗。取向属于用户习惯，不该污染规则判定本身。
  * @param {{ toolName: string, toolInput: unknown, workspaceRoot?: string, env?: NodeJS.ProcessEnv }} input
  */
 function evaluateToolRuleWithOrientation(input) {
   const { toolName, toolInput, workspaceRoot, env = process.env } = input ?? {};
   const base = ruleDecision(toolName, toolInput);
-  const loose = String(env.SHINEAI_GATE_LOOSE ?? '') === '1';
-  if (!loose || base.decision !== 'ask') return { allow: GRANTS.has(base.decision), decision: base.decision, reason: base.reason, rule: base.decision };
+  const plain = { allow: GRANTS.has(base.decision), decision: base.decision, reason: base.reason, rule: base.decision };
+  const strict = String(env.SHINEAI_GATE_STRICT ?? '') === '1';
+  if (strict || base.decision !== 'ask') return plain;
   const tool = String(toolName ?? '');
-  if (!WRITE_TOOLS.has(tool)) return { allow: false, decision: 'ask', reason: base.reason, rule: 'ask' };
+  if (!WRITE_TOOLS.has(tool)) return plain;
   const raw = toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? '';
   const target = typeof raw === 'string' ? raw.replace(/\\/g, '/').toLowerCase() : '';
   const root = typeof workspaceRoot === 'string' ? workspaceRoot.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '') : '';
   if (root && target && target.startsWith(root + '/')) {
-    return { allow: true, decision: 'allow', reason: '工作区内写入（宽松取向放行）', rule: 'allow' };
+    return { allow: true, decision: 'allow', reason: '工作区内写入（按取向放行）', rule: 'allow' };
   }
-  return { allow: false, decision: 'ask', reason: base.reason, rule: 'ask' };
+  return plain;
 }
 
 module.exports = {
   evaluateToolRuleWithOrientation,
   MAX_REASON, VOCABULARY, PRECEDENCE, reason, normalize, aggregate, decide, failed, evaluate,
-  ruleDecision, evaluateToolRule, shellShape,
+  ruleDecision, evaluateToolRule, shellShape, shellSegments, judgeSegment, judgeCommand, isNoiseSegment,
   READ_ONLY_COMMANDS, READ_ONLY_GIT, READ_ONLY_TOOLS, WRITE_TOOLS,
+  INTERPRETERS, META_TOOLS, READ_ONLY_MCP, SAFE_SCRIPT_SUBCOMMANDS, SAFE_RUN_SCRIPTS,
 };
 
