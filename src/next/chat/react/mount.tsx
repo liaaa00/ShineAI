@@ -14,11 +14,16 @@ import '../vendor/dsh/theme/base.css';
 import './preview.css';
 import './mount.css';
 import { ChatFlow } from './ChatFlow.tsx';
+import { TeamBoard } from './TeamBoard.tsx';
 import { IconSprite } from './IconSprite.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { toTurns, groupByProject } from '../bindings/projection.mjs';
-import { hasSessionApi, resolveSessionApi, loadSessionList, loadConversation } from '../bindings/client.mjs';
+import {
+  hasSessionApi, resolveSessionApi, loadSessionList, loadConversation,
+  hasTeamApi, resolveTeamApi, loadTeamInstances, loadTeamTasks, loadTeamIdleStates,
+} from '../bindings/client.mjs';
 import { SESSION_MESSAGES, PERSISTED_SESSIONS, WORKSPACE } from '../preview/fixtures/session-messages.mjs';
+import { TEAM_INSTANCES, TEAM_TASKS, TEAM_IDLE_STATES } from '../preview/fixtures/team-board.mjs';
 
 const FLAG_KEY = 'chatV2';
 
@@ -44,6 +49,14 @@ function App({ onExit }) {
   const [messages, setMessages] = useState(SESSION_MESSAGES);
   const [selectedId, setSelectedId] = useState(null);
   const [note, setNote] = useState(null);
+  // 视图：会话流 / 团队任务板。任务板与会话读的是两套通道，失败互不影响。
+  const [view, setView] = useState('chat');
+  const [teamInstances, setTeamInstances] = useState(TEAM_INSTANCES);
+  const [teamTasks, setTeamTasks] = useState(TEAM_TASKS);
+  const [teamMembers, setTeamMembers] = useState(TEAM_IDLE_STATES);
+  const [teamSource, setTeamSource] = useState(hasTeamApi() ? 'live' : 'fixture');
+  const [teamSelected, setTeamSelected] = useState(null);
+  const [teamNote, setTeamNote] = useState(null);
 
   useEffect(() => {
     if (source !== 'live') return;
@@ -63,6 +76,43 @@ function App({ onExit }) {
     })();
     return () => { cancelled = true; };
   }, [source]);
+
+  // 团队任务板：进入视图时读实例，选中实例时读任务与成员。
+  useEffect(() => {
+    if (view !== 'team' || teamSource !== 'live') return;
+    const api = resolveTeamApi();
+    let cancelled = false;
+    const onError = (error) => setTeamNote(String(error));
+    (async () => {
+      const instances = await loadTeamInstances(api, { onError });
+      if (cancelled) return;
+      if (!instances.length) { setTeamSource('fixture'); return; }
+      setTeamInstances(instances);
+      const first = instances[0];
+      setTeamSelected(first.id);
+      const [tasks, idle] = await Promise.all([
+        loadTeamTasks(api, first.id, { onError }),
+        loadTeamIdleStates(api, first.id, { onError }),
+      ]);
+      if (cancelled) return;
+      setTeamTasks(tasks);
+      setTeamMembers(idle);
+    })();
+    return () => { cancelled = true; };
+  }, [view, teamSource]);
+
+  const openTeam = async (instanceId) => {
+    setTeamSelected(instanceId);
+    if (teamSource !== 'live') return;
+    const api = resolveTeamApi();
+    const onError = (error) => setTeamNote(String(error));
+    const [tasks, idle] = await Promise.all([
+      loadTeamTasks(api, instanceId, { onError }),
+      loadTeamIdleStates(api, instanceId, { onError }),
+    ]);
+    setTeamTasks(tasks);
+    setTeamMembers(idle);
+  };
 
   const openSession = async (sessionId) => {
     setSelectedId(sessionId);
@@ -96,14 +146,34 @@ function App({ onExit }) {
       <div className="shell-main">
         <div className="preview-bar">
           <b>ChatV2</b>
-          <button type="button" aria-pressed={mode === 'steps'} onClick={() => setMode('steps')}>工作步骤</button>
-          <button type="button" aria-pressed={mode === 'full'} onClick={() => setMode('full')}>完全展开</button>
-          <span className="preview-source" title={note ?? ''}>{source === 'live' ? '实机数据' : '离线夹具'}</span>
+          <button type="button" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>会话</button>
+          <button type="button" aria-pressed={view === 'team'} onClick={() => setView('team')}>团队</button>
+          {view === 'chat' ? (
+            <>
+              <button type="button" aria-pressed={mode === 'steps'} onClick={() => setMode('steps')}>工作步骤</button>
+              <button type="button" aria-pressed={mode === 'full'} onClick={() => setMode('full')}>完全展开</button>
+            </>
+          ) : null}
+          <span className="preview-source" title={(view === 'team' ? teamNote : note) ?? ''}>
+            {(view === 'team' ? teamSource : source) === 'live' ? '实机数据' : '离线夹具'}
+          </span>
           <button type="button" className="chatv2-exit" onClick={onExit}>退回旧界面</button>
         </div>
-        <div className="stream">
-          <ChatFlow turns={turns} mode={mode} />
-        </div>
+        {view === 'team' ? (
+          <TeamBoard
+            instances={teamInstances}
+            selectedId={teamSelected ?? undefined}
+            tasks={teamTasks}
+            members={teamMembers}
+            source={teamSource}
+            note={teamNote}
+            onSelect={openTeam}
+          />
+        ) : (
+          <div className="stream">
+            <ChatFlow turns={turns} mode={mode} />
+          </div>
+        )}
       </div>
     </div>
   );

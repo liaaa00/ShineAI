@@ -152,3 +152,80 @@ export function mergeMessages(head, tail) {
   };
   return merged.sort((a, b) => at(a) - at(b));
 }
+
+// ---------------------------------------------------------------------------
+// 团队任务板（只读）
+//
+// 频道名同样来自 main bundle 的频道表，不是猜的：
+//   team.listInstances → team:list-instances            params ()
+//   team.getTasks      → team:get-tasks                 params (instanceId)
+//   team.getIdleStates → team:get-idle-states           params (instanceId)
+// 与会话读取同一套规矩：读失败返回空，绝不 throw，不碰任何写通道。
+// ---------------------------------------------------------------------------
+
+/**
+ * @param {any} [host]
+ *
+ * 优先用 preload 暴露的 `window.shineAI.team`：那些方法走的是未过滤的 ipcRenderer，
+ * 而通用的 `window.electron.ipcRenderer` 带 invoke 白名单，`team:*` 大部分不在名单里
+ * （实测 `IPC channel not allowed: team:list-instances`）。拿不到才退回通用通道。
+ */
+export function resolveTeamApi(host = globalThis) {
+  const team = host?.shineAI?.team;
+  if (team && typeof team.listInstances === 'function' && typeof team.getTasks === 'function') {
+    return {
+      listInstances: () => team.listInstances(),
+      getTasks: (instanceId) => team.getTasks(instanceId),
+      getIdleStates: (instanceId) => (typeof team.getIdleStates === 'function' ? team.getIdleStates(instanceId) : []),
+    };
+  }
+  const ipc = host?.electron?.ipcRenderer ?? host?.electronIPC ?? host?.ipcRenderer;
+  if (!ipc || typeof ipc.invoke !== 'function') return null;
+  return {
+    listInstances: () => ipc.invoke('team:list-instances'),
+    getTasks: (instanceId) => ipc.invoke('team:get-tasks', instanceId),
+    getIdleStates: (instanceId) => ipc.invoke('team:get-idle-states', instanceId),
+  };
+}
+
+/** @param {any} [host] */
+export function hasTeamApi(host = globalThis) {
+  return Boolean(resolveTeamApi(host));
+}
+
+/** 团队实例列表（最近在前）。 */
+export async function loadTeamInstances(api, options = {}) {
+  if (!api || typeof api.listInstances !== 'function') return [];
+  try {
+    const payload = await api.listInstances();
+    return asArray(Array.isArray(payload) ? payload : payload?.items);
+  } catch (error) {
+    options.onError?.(error);
+    return [];
+  }
+}
+
+/** 一个实例的任务板数据。 */
+export async function loadTeamTasks(api, instanceId, options = {}) {
+  if (!api || typeof api.getTasks !== 'function' || !instanceId) return [];
+  try {
+    const payload = await api.getTasks(instanceId);
+    return asArray(Array.isArray(payload) ? payload : payload?.items ?? payload?.tasks);
+  } catch (error) {
+    options.onError?.(error);
+    return [];
+  }
+}
+
+/** 各角色的空闲/忙碌状态。 */
+export async function loadTeamIdleStates(api, instanceId, options = {}) {
+  if (!api || typeof api.getIdleStates !== 'function' || !instanceId) return [];
+  try {
+    const payload = await api.getIdleStates(instanceId);
+    const list = asArray(Array.isArray(payload) ? payload : payload?.items ?? payload?.states);
+    return list.filter((item) => item && typeof item === 'object');
+  } catch (error) {
+    options.onError?.(error);
+    return [];
+  }
+}

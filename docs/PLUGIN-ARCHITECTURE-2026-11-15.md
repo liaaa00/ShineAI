@@ -350,3 +350,62 @@ dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数�
 剩余 35.8% 经抽样确认**基本都是该问的**：`node x.mjs`/`npx`/`python`（能执行任意代码）、`rm`/`cp`/`mkdir`/`git clone`（写盘）、`curl`（可 POST）、工作区外的 `Edit`/`Write`、`PowerShell`、通用 MCP 转发（`call_mcp_tool` 指向未知子工具）。
 
 单测：`test/tool-gate-rules.test.mjs` + `test/tool-gate-loose.test.mjs` 共 **19 条全绿**；新增用例逐条钉死"引号内分隔符"、"后段危险不能被首段掩护"、"解释器不得放行"三类。
+
+## 17. 团队任务板接界面（A 项，2026-11-16）
+
+### 17.1 数据面：先确认频道，再写界面
+
+从 main bundle 的频道表查出三条只读通道，参数形状照表，不猜：
+
+| 用途 | 频道 | 参数 |
+|---|---|---|
+| 实例列表 | `team:list-instances` | 无 |
+| 任务列表 | `team:get-tasks` | `instanceId` |
+| 成员空闲态 | `team:get-idle-states` | `instanceId` |
+
+### 17.2 撞到并解决的一个真边界（值得记）
+
+第一版按会话的做法走 `window.electron.ipcRenderer.invoke('team:list-instances')`，真机直接报：
+
+```
+Error: IPC channel not allowed: team:list-instances
+```
+
+原因：preload 里有两套通道。`window.electron.ipcRenderer` 是 **safeIpcRenderer**，带 invoke 白名单（`team:*` 大多不在名单里）；
+而 `window.shineAI.team.*` 直接拿未过滤的 `ipcRenderer`，所以旧界面能用、新界面被拦。
+**修法不是加白名单（那是放大攻击面），而是用已经暴露的那套 API**：`resolveTeamApi()` 优先取 `window.shineAI.team`，取不到才退回通用通道。
+
+### 17.3 做了什么
+
+| 文件 | 内容 |
+|---|---|
+| `src/next/chat/bindings/client.mjs` | 新增 `resolveTeamApi / hasTeamApi / loadTeamInstances / loadTeamTasks / loadTeamIdleStates`，与会话读取同一套规矩：失败返回空、不 throw、只读 |
+| `src/next/chat/react/TeamBoard.tsx` | 五列看板（待办/进行中/等待/待评审/已完成），任务卡含负责人、优先级、依赖数、完成摘要；实例下拉切换 |
+| `src/next/chat/react/teamBoard.module.css` | 颜色全部走主题变量，跟随外观设置 |
+| `src/next/chat/react/mount.tsx` | 顶栏加「会话 / 团队」切换；进入团队视图才读数据，两条数据面互不影响（会话挂了不影响看板） |
+| `src/next/chat/preview/fixtures/team-board.mjs` | 夹具（字段照真实表结构），无 preload 时用 |
+
+写操作（认领/完成/强制裁决）**刻意没接**：它们要过审批，不在这一版偷偷加。
+
+### 17.4 真机验证（临时 profile `.data/verify-team`）
+
+| 检查项 | 结果 |
+|---|---|
+| 覆盖层挂载 | ✅ `overlay mounted` |
+| 真实频道 | ✅ `team:list-instances` 返回 `array`；`team:get-tasks` 返回 `array`（5 条） |
+| 顶栏徽标 | ✅ **实机数据**（不再是"离线夹具"） |
+| 五列分布 | ✅ todo 1 / in_progress 1 / waiting 1 / review 1 / done 1（与库里 5 条任务一致） |
+| 空库场景 | ✅ 无实例时自动退回夹具并如实标「离线夹具」，不假装 |
+| 截图 | `artifacts/chat-v2/24-team-board.png` |
+
+数据是往验证 profile 的库里插的 5 条示意任务（`verify-inst-1`），**不碰默认 `.data`**。
+
+### 17.5 怎么自己看
+
+```bash
+npm run build:chatv2                                   # 构建新界面
+CHATV2_MOUNT=1 node scripts/patch-chat-v2-mount.mjs    # 临时允许注入
+npm run build                                          # 把注入带进 out/renderer
+# 启动应用后：localStorage.chatV2='on' 或地址加 ?chatV2=1，再点顶栏「团队」
+# 收回：node scripts/patch-chat-v2-mount.mjs && npm run build
+```
