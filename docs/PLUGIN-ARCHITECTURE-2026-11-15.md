@@ -1,0 +1,129 @@
+# ShineAI 2.0：保留内核 + 一切插件化 + 吸收 dsh 能力（方案 v1，2026-11-15）
+
+> 这个方案取代此前的 `DSH-REBUILD-PLAN`（那份是"换底座"，已废）。
+> 目标一句话：**内核还是我们的（多 CLI 适配器、Electron 壳、数据链路），但架构换成插件制；dsh 的能力按插件一块块拿进来；现有功能顺手精简。**
+
+## 1. 三条原则
+
+1. **内核不动**：Claude Code / Codex / Gemini / OpenCode 适配器、会话持久化、IPC 边界、打包分发，全部保留。
+2. **一切插件化**：新功能只能以插件形式进入；老功能按插件边界重构，没重构完的留在旧壳里跑（绞杀者模式）。
+3. **只留有用的**：现有 64 个 extension 里，长期没被用到的直接砍掉，不做兼容包袱。
+
+## 2. 宿主选择：用 `@deepseek-ai/cordis` 4.1.0，不自研
+
+事实：`@deepseek-ai/cordis` 在 `/tmp/dsh-analysis/vendor/cordis`，`version 4.1.0`，**公开发布**（`publishConfig.access: public`），MIT 系（与 dsh 同源）。
+
+为什么用它而不是自己写一套：
+
+| 理由 | 说明 |
+|---|---|
+| 与 dsh 同源 | dsh 的 62 个 `ui-*`、`packages/*` 全是 Cordis 插件；将来要搬它的能力，插件契约天然对齐，不用写适配层 |
+| 它解决的是真问题 | 服务注入（`inject`）、依赖就绪等待、**可逆副作用**（`ctx.effect()` 卸载时自动清理）、HMR，这些正是现在 64 个 `register…()` 手工拼装没有的 |
+| 已被验证 | dsh 用它承载了 59 个包组的组合 |
+
+代价（要认账）：ESM-only；每次插件切换都走"卸载→重载"，状态必须可重建；`ctx` 服务契约一旦定下就很难改，得先设计再动手。
+
+## 3. 插件契约（先定这个，再写代码）
+
+每个插件是一个模块 + 一份 manifest：
+
+```
+plugins/<name>/
+  package.json      # dsh 风格：{ "dsh": { "client": {...} } } 或我们自己的 "shineai": {...}
+  src/index.mjs     # export const name / export const inject / export function apply(ctx)
+  src/client.mjs    # 可选：UI 贡献（面板、设置页、会话装饰）
+```
+
+manifest 必填字段（我们自己的最小集）：
+
+| 字段 | 作用 |
+|---|---|
+| `id` | 稳定标识（禁用/启停/迁移都用它） |
+| `kind` | `host` / `adapter` / `ui` 三类，决定它在哪一层被加载 |
+| `inject` | 依赖的服务名（`sessions`、`providers`、`ipc`、`db`、`approval`、`tools`…） |
+| `platform` | `win` / `mac` / `*`，给平台锁定运行时（Claude/Codex 二进制）用 |
+| `defaultEnabled` | 默认开关；精简掉的功能直接不注册 |
+
+硬约束：**插件只能通过 `ctx` 拿到服务，不许直接 `require('../index.js')` 里的内部符号**。这条是防止"插件化"退化成"把压缩产物再 import 一遍"。
+
+## 4. 三层插件，各自装什么
+
+| 层 | 装什么 | 现状 |
+|---|---|---|
+| **adapter（内核适配器）** | `claude-code` / `codex-appserver` / `gemini-cli` / `opencode` / `openai-api`；每个适配器把 CLI 的流式事件翻译成统一 `SessionEvent` | 现在在压缩 bundle 里，P2 逐个外提 |
+| **host（能力）** | 审批、工具门禁、MCP、Skills、计划/待办、团队编排、IM、Butler、记忆 | 现在散在 `src/main/extensions/*.cjs`（64 个），P1 起逐个规范化 |
+| **ui（界面贡献）** | 会话装饰（状态点、来源标记）、设置页、面板、审批卡外观 | 已搬的 dsh 展示件（markdown/图标/会话流 CSS/审批卡）先作为**第一批 ui 插件**接入 |
+
+## 5. dsh 能力的吸收顺序（按依赖强度，不按名气）
+
+| 序 | 能力 | dsh 来源 | 依赖 | 判断 |
+|---|---|---|---|---|
+| 1 | 审批 / 工具门禁（五段式策略） | `packages/guard`、`sandbox`、`interaction` | 只需 `tools`+`approval` 服务 | **先做**，我们现在的审批卡是手搓的，这块最该吸收 |
+| 2 | Skills / MCP 注册表 | `packages/skill`、`mcp` | `tools` | 顺着做，迁移成本低 |
+| 3 | 计划 / 待办 / 目标 | `plan`、`todo`、`goal` | 会话事件流 | 中等 |
+| 4 | 会话投影 / 标题 / 统计 | `session-*` 系列（尤其 `session-projection`、`session-title`） | 会话事件模型要对齐 | 有价值但要先统一事件模型 |
+| 5 | 团队 / subagent（含 `subagent-claude-code`/`codex`） | `team`、`subagent/*` | 内核编排 | 最后做；它那套是"dsh 主对话 + CLI 当子 agent"，和我们方向相反，只取实现不取定位 |
+| 6 | UI slots 化 | `packages/client/ui-*`（62 个） | 它的 client 服务契约（api-gateway/stores） | 只在第 1–4 步稳定后再谈，避免又变成搬 CSS |
+
+## 6. 现有功能的精简（ShineAI 侧，按功能展示）
+
+> 已确认：**精简只针对 ShineAI**，不动 dsh。**工作台（首页看板：待处理/在跑/收藏/优先级）保留。**
+
+| 用户能看到的功能 | 涉及模块 | 建议 |
+|---|---|---|
+| 工作台首页看板 | （主 bundle 内 + `dev-workbench.css`） | **保留**，不动 |
+| 会话收发、流式输出、文件预览、图片缓存 | `chat-sync`、`chat-file-preview`、`chat-image-cache`、`running-input` | **留**；`chat-*` 三个合并为 `chat-render` |
+| 后台任务与工具历史、完成通知 | `background-tool-history`、`background-completion-policy`、`task-completion-policy`、`task-notifications` | **留**；四个合并为 `background` |
+| 轮次快照 / 上下文预算 / 崩溃恢复 | `turn-snapshot`、`snapshot-budget`、`recovery-context` | **留** |
+| 模型接入（Claude/Codex/Gemini/OpenCode/中转） | `provider-defaults`、`provider-probe-body`、`provider-proxy`、`relay-credentials`、`claude-auth`、`claude-effort`、`codex-endpoint`、`codex-routing`、`port-discovery` | **留**（核心差异化） |
+| 审批 / 工具门禁 / 执行策略 / 回滚保护 | `approval-request`、`tool-gate-policy`、`execution-policy`、`rollback-guard` | **留**；P3 起内部换成 dsh 的实现，行为不变 |
+| Skills + 市场 | `builtin-skills`、`public-skill-install`、`skill-leaderboard`、`market-download`、`market-install` | 合并为 `skills` + `market` 两个 |
+| MCP | `mcp-probe`、`mcp-save` | 合并为 `mcp` 一个 |
+| 网页 LLM 桥接 | `web-llm-mcp`、`web-llm-state`、`web-llm-target` | 待确认（还在用就留） |
+| 图片生成 / 异步图片 / 查看 | `direct-image`、`image-async-adapter`、`image-view-events` | 合并为 `image` |
+| 外观 / 窗口材质 / 启动画面 / 启动窗口 / 截屏快捷键 | `appearance`、`appearance-window-material`、`startup-screen`、`startup-window`、`screenshot-shortcuts` | 合并为 `theme` + `startup` |
+| 桌宠 | `pet-persona` | 建议删（确认无人使用后） |
+| 常驻/管家 | `resident`、`resident-judge`、`resident-runner`、`resident-store`、`resident-watcher` | 待确认 |
+| 开发者工具 | `project-run`、`webapp-testing-runtime`、`browser-cookies`、`browser-input-focus`、`reveal-local-path`、`moved-path`、`local-cli-status` | 合并为 `devtools` |
+| 记忆策略 / 108 备份 / 上游兼容 / 已下线云服务清理 | `memory-policy`、`memory108-backup`、`upstream108`、`removed-cloud-services` | `memory-policy` 留；后两个归档（一次性迁移补丁） |
+| 基础管道 | `async-process`、`runtime-info`、`extension-registry`、`request-diagnostics`、`local-identity` | **留**；`extension-registry` 由插件宿主取代 |
+
+净结果：**64 个模块 → 约 16 个插件**。
+
+### 6.1 已确认决策（2026-11-15）
+
+| 决定 | 内容 |
+|---|---|
+| 宿主 | 采用 `@deepseek-ai/cordis` 4.1.0（MIT，已在 `.chatv2-build` 安装并跑通 `apply → mounted → disposed`） |
+| 精简范围 | 只精简 ShineAI；dsh 不动 |
+| 工作台 | **保留**，不进精简名单 |
+| dsh 的结果回传契约 | **不采用**：不接受"子 agent 只回最终答案 + 安全错误诊断"，理由见 §5 说明（我们要可见、可中断、可审批） |
+
+## 7. 阶段与验收门
+
+| 阶段 | 内容 | 验收（硬指标） | 估时 |
+|---|---|---|---|
+| **P0 宿主骨架** | 引入 cordis，`bootstrap.cjs` 里建 `ctx`，提供 `ipc/db/sessions/providers/tools` 五个基础服务；写一个 `hello` 插件证明加载/卸载/依赖等待都工作 | 应用照常启动；`hello` 能加载并在退出时正确 dispose；旧 64 个 extension 一个没动 | 2–3 天 |
+| **P1 首批迁移** | 挑 2 个边界清晰的（建议 `background-tool-history` + `running-input`）改成插件；加插件开关 UI（先配置文件中） | 两个插件可独立启停；关闭后功能真的消失且不报错；`npm run check` 全绿 | 3–5 天 |
+| **P2 适配器插件化** | `claude-code` 适配器外提成 `adapter` 插件（其余先留旧壳） | 插件版跑一个真任务，事件流与旧实现一致；可随时切回旧适配器 | 1–2 周 |
+| **P3 吸收 dsh 审批/门禁** | 按第 5 节第 1 项接入，替换我们手搓的审批策略 | 写操作前必须人工确认这条不退化；审批卡 UI 不变（或更好） | 1–2 周 |
+| **P4 Skills/MCP + 计划待办** | 吸收 dsh 对应实现 | 现有 `SKILLs/` 与 MCP 配置可用 | 2–3 周 |
+| **P5 精简收口** | 按第 6 节删/合并；插件开关进设置页 | 删除的功能代码不在产物里；设置页可逐项启停 | 1 周 |
+
+粗估：**P0–P2 约 3 周**得到"插件化骨架 + 一个真适配器"，这是最关键的验证；**到 P4 约 6–8 周**才谈得上"有 dsh 的功能"。
+
+## 8. 风险
+
+| 风险 | 对策 |
+|---|---|
+| 压缩产物里没法优雅注入 cordis | 只在 `out/main/bootstrap.cjs`（可读源码）层做；插件通过"服务"调用内核，不让内核 require 插件 |
+| ESM/CJS 混用 | 插件全部 ESM（`.mjs`），内核侧用动态 `import()` 加载 |
+| 双栈并存期状态不同步（旧 extension 与新插件都改会话） | 每个能力只有一个归属：迁移完成即刻删除旧实现，禁止两边同时活着 |
+| Cordis 学习成本 | 先只用到 `inject` + `effect` + `apply` 三个概念，不用 loader/HMR |
+| 插件是 host 代码、不受沙箱限制 | 只加载本仓 `plugins/` 下的代码；第三方源一律不装 |
+
+## 9. 要你拍的三件事
+
+1. **宿主用 `@deepseek-ai/cordis`** 认不认（不自研，理由是将来吸 dsh 能力零阻抗）。
+2. **精简清单**：第 6 节"删"和"合并"两档按我的建议执行吗？"待你判断"那档里，`butler` / `team` / `wecom·telegram·feishu` / `meeting` 哪些还留着。
+3. **P1 先迁哪两个**：我建议 `background-tool-history` + `running-input`（边界清楚、失败影响小）。
