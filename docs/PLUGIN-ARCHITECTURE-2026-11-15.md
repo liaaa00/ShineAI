@@ -277,3 +277,27 @@ dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数�
 真机验证：`sessions-bridge: manager ready, 0 live session(s), writable=true`。
 
 **这是 P2"适配器外提"的最后一块前置**：适配器插件现在可以 `ctx.sessions.create()` 建会话、`ctx.sessions.send()` 推消息，不需要认识 sessionManager 的任何内部结构。
+
+## 15. P2 收口：插件真的能开出一个会话（受闸门控制）
+
+`src/main/plugins/adapter-claude-code.mjs` 是外提的第一步验证，三条安全约束：
+
+1. **默认待命**：没有 `SHINEAI_ADAPTER_SMOKE=1` 就什么都不做；
+2. **只在临时目录**（`os.tmpdir()` 下 mkdtemp）建会话，不碰用户工作区；
+3. **finally 一定 terminate**，不留残余。
+
+真机结果：
+
+```
+[plugins] adapter-claude-code: created session aa7f8b0d-4e96-4b50-b284-118b2cd03e65
+[plugins] adapter-claude-code: terminated aa7f8b0d-4e96-4b50-b284-118b2cd03e65 (no residue)
+[plugins] sessions-bridge: manager ready, 1 live session(s), writable=true
+```
+
+事后查库：`select id,name from sessions where name like '%adapter smoke%'` → 空，确认无残余。
+
+### 15.1 途中抓到的一个真 bug
+
+`createSession()` **不返回实例 id**（实测 `undefined`），第一版因此拿不到 id、也没能 terminate，会话变成了"孤儿"。修法是**前后比对**：建会话前记录已知 id 集合，建完后取差集定位新会话——既不依赖返回值形状，也不会误杀别人的会话。
+
+这条值得记住：**服务化之后，方法返回值形状不稳定是最容易埋雷的地方**，凡是"创建即需要句柄"的调用都要走"前后比对"。
