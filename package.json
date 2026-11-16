@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:chatv2": "node .chatv2-build/node_modules/vite/bin/vite.js build --config src/next/chat/react/vite.config.mjs && node scripts/patch-chat-v2-mount.mjs",
+    "patch:session-service": "node scripts/patch-session-service.mjs",
     "package:win": "npm run check && node scripts/package-windows.mjs",
     "package:mac": "npm run build && node scripts/package-macos.mjs",
     "test:mac-package": "node scripts/macos-package-smoke.mjs",

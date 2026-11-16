@@ -20,7 +20,69 @@ const CORDIS_ENTRY = path.join(__dirname, '../vendor/node_modules/@deepseek-ai/c
 const PLUGIN_DIR = path.join(__dirname, '../plugins');
 
 /** 宿主暴露给插件的基础服务名。加服务要改这里，不能各插件自己造名字。 */
-const BASE_SERVICES = ['app', 'ipc', 'paths', 'log'];
+const BASE_SERVICES = ['app', 'ipc', 'paths', 'log', 'sessions'];
+
+/**
+ * 会话服务：包住压缩产物里的 sessionManager（由 scripts/patch-session-service.mjs 注入到全局）。
+ * 插件只认这个门面，不认识 sessionManager 的内部结构；管理器不在时服务仍然存在，只是 available=false。
+ */
+function createSessionsService() {
+  const manager = () => globalThis.__shineaiSessionManager ?? null;
+  return {
+    get available() {
+      return Boolean(manager());
+    },
+    list() {
+      const target = manager();
+      if (!target?.sessions) return [];
+      try {
+        return [...target.sessions.values()].map((session) => ({
+          id: session?.id,
+          name: session?.name,
+          status: session?.status,
+          providerId: session?.config?.providerId,
+          workingDirectory: session?.config?.workingDirectory,
+        }));
+      } catch {
+        return [];
+      }
+    },
+    get(sessionId) {
+      return manager()?.sessions?.get?.(sessionId) ?? null;
+    },
+    conversation(sessionId) {
+      try {
+        return manager()?.getConversation?.(sessionId) ?? [];
+      } catch {
+        return [];
+      }
+    },
+    /**
+     * 等句柄出现（压缩产物的异步初始化晚于插件加载，会有一小段空窗）。
+     * 插件拿会话前先 await 它，避免在空窗期读到“未就绪”就下结论。
+     */
+    whenAvailable({ timeoutMs = 15000, intervalMs = 100 } = {}) {
+      if (manager()) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const deadline = Date.now() + timeoutMs;
+        const timer = setInterval(() => {
+          if (manager()) {
+            clearInterval(timer);
+            resolve(true);
+          } else if (Date.now() > deadline) {
+            clearInterval(timer);
+            resolve(false);
+          }
+        }, intervalMs);
+        timer.unref?.();
+      });
+    },
+    /** 给插件用的原始句柄；只在确实需要管理器专有能力时使用。 */
+    raw() {
+      return manager();
+    },
+  };
+}
 
 /** 从环境变量解析要禁用的插件 id：SHINEAI_PLUGINS_DISABLED=resident,image */
 function parseDisabled(env) {
@@ -65,6 +127,7 @@ async function startPluginHost(options = {}) {
   const services = {
     app: options.app,
     ipc: options.ipc,
+    sessions: createSessionsService(),
     paths: { pluginDir: PLUGIN_DIR, vendorDir: path.join(__dirname, '../vendor') },
     log: {
       info: (message) => console.log('[plugins]', message),
