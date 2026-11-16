@@ -238,3 +238,22 @@ dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数�
 - 截图：`artifacts/chat-v2/22-live-real-data.png`
 
 覆盖层**仍保持默认关闭**（`?chatV2=1` 或 `localStorage.chatV2='on'` 才开），符合之前的收缩决策。
+
+### 13.2 库路径已由应用自己确认（不再是反推）
+
+新增 `db-path` 插件，把应用真实打开的库文件打进启动日志：
+
+```
+[plugins] db-path: userData=D:\AI\ShineAI\.data\verify12 files=["D:\\AI\\ShineAI\\.data\\verify12\\dev\\claudeops.db"]
+```
+
+这是 `PRAGMA database_list` 的输出，不是我的推断。以后换版本、换平台，先看这一行即可。
+
+### 13.3 界面接真实数据的第二次核对（截图 `23-real-session-detail.png`）
+
+| 检查项 | 结果 |
+|---|---|
+| 数据来源标记 | 「实机数据」 |
+| 侧栏项目数 | 1（真实工作目录） |
+| 会话项 | 「你好 · 11/1」 |
+| 会话流 | 真实消息体「你好！有什么需要我帮你处理的？」 |
