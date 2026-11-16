@@ -35,19 +35,37 @@ export function injectIntoRenderer(html, tags) {
   return html.replace(/\n?\s*<\/head>/, `\n    ${block}\n  </head>`);
 }
 
-export function patchChatV2Mount() {
+/** 从 index.html 里摘掉注入块（收缩决策后默认走这条）。 */
+export function removeFromRenderer(html) {
+  if (!html.includes(MARKER)) return html;
+  return html.replace(new RegExp(`\\s*${MARKER}[\\s\\S]*?(?=\\n\\s*</head>)`), '');
+}
+
+/**
+ * 默认**不注入**：整页替换已按决策收缩，界面保持现有会话页。
+ * 需要临时验证挂载时用 `CHATV2_MOUNT=1 node scripts/patch-chat-v2-mount.mjs`。
+ */
+export function patchChatV2Mount(env = process.env) {
+  const wantMount = env.CHATV2_MOUNT === '1';
+  const before = fs.readFileSync(rendererIndex, 'utf8');
+  if (!wantMount) {
+    const after = removeFromRenderer(before);
+    if (after === before) return { changed: false, mode: 'off', tags: [] };
+    fs.writeFileSync(rendererIndex, after);
+    return { changed: true, mode: 'off', tags: [] };
+  }
   if (!fs.existsSync(mountHtml)) {
     throw new Error('缺少 src/renderer/assets/next/mount.html —— 先跑 npm run build:chatv2');
   }
   const tags = collectMountTags(fs.readFileSync(mountHtml, 'utf8'));
-  const before = fs.readFileSync(rendererIndex, 'utf8');
   const after = injectIntoRenderer(before, tags);
-  if (after === before) return { changed: false, tags };
+  if (after === before) return { changed: false, mode: 'on', tags };
   fs.writeFileSync(rendererIndex, after);
-  return { changed: true, tags };
+  return { changed: true, mode: 'on', tags };
 }
 
 if (process.argv[1] && process.argv[1].endsWith('patch-chat-v2-mount.mjs')) {
   const result = patchChatV2Mount();
-  console.log(result.changed ? `chatv2 mount injected (${result.tags.length} tags)` : 'chatv2 mount already current');
+  if (result.mode === 'off') console.log(result.changed ? 'chatv2 mount removed (default off)' : 'chatv2 mount not present');
+  else console.log(result.changed ? `chatv2 mount injected (${result.tags.length} tags)` : 'chatv2 mount already current');
 }

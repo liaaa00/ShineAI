@@ -1,7 +1,7 @@
 // ChatV2 注入脚本的纯函数测试：只测标签抽取与幂等替换，不碰真实 index.html。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectMountTags, injectIntoRenderer } from '../scripts/patch-chat-v2-mount.mjs';
+import { collectMountTags, injectIntoRenderer, removeFromRenderer } from '../scripts/patch-chat-v2-mount.mjs';
 
 const MOUNT_HTML = `<!doctype html><html><head>
   <script type="module" crossorigin src="./chatv2-mount.js"></script>
@@ -35,4 +35,12 @@ test('injectIntoRenderer: 首次注入在 </head> 之前，重建后整体替换
   assert.ok(!rebuilt.includes('a.css'), '旧 hash 必须被替换掉');
 
   assert.equal(injectIntoRenderer(rebuilt, ['<link href="./assets/next/b.css">']), rebuilt, '同输入应幂等');
+});
+
+test('removeFromRenderer: 摘干净注入块且不动其他脚本（收缩后的默认行为）', () => {
+  const renderer = '<html><head>\n  <script src="./assets/index-old.js"></script>\n  </head><body></body></html>';
+  const injected = injectIntoRenderer(renderer, ['<link href="./assets/next/a.css">', '<script src="./assets/next/x.js"></script>']);
+  const cleaned = removeFromRenderer(injected);
+  assert.equal(cleaned, renderer, '摘除后应还原成注入前的样子');
+  assert.equal(removeFromRenderer(renderer), renderer, '没有注入块时幂等');
 });

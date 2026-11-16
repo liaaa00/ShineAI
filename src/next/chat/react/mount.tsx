@@ -5,8 +5,8 @@
 //      `html[data-chatv2="on"]` 时用 CSS 藏住旧 #root。所以「退回旧界面」= 去掉这个属性 + 卸载自己。
 //   2. 一切数据读取都走 bindings/client.mjs（只读），没有 preload 时退回同形状夹具，
 //      右上角如实标「离线夹具」，绝不假装是真数据。
-//   3. 开关落在 localStorage('chatV2')：'off' 表示用户主动退回，下次启动不再盖上来；
-//      URL 上的 ?chatV2=0/1 可以临时覆盖，便于排障。
+//   3. 开关默认关闭（收缩决策）：只有 localStorage.chatV2='on' 或 ?chatV2=1 才挂载；
+//      「退回旧界面」把它写回 'off'。
 import { createRoot } from 'react-dom/client';
 import { useEffect, useMemo, useState } from 'react';
 import '../vendor/dsh/theme/design-platform.css';
@@ -22,14 +22,18 @@ import { SESSION_MESSAGES, PERSISTED_SESSIONS, WORKSPACE } from '../preview/fixt
 
 const FLAG_KEY = 'chatV2';
 
+// C 决策（2026-11-15）：整页替换默认关闭，保留代码与手动开启通道。
+//   ?chatV2=1 或 localStorage.chatV2='on' → 挂载覆盖层
+//   其余一律不挂，界面保持现有 ShineAI 会话页
 function readFlag() {
   const params = new URLSearchParams(location.search);
   const fromUrl = params.get('chatV2');
-  if (fromUrl === '1' || fromUrl === '0') return fromUrl === '1';
+  if (fromUrl === '1') return true;
+  if (fromUrl === '0') return false;
   try {
-    return localStorage.getItem(FLAG_KEY) !== 'off';
+    return localStorage.getItem(FLAG_KEY) === 'on';
   } catch {
-    return true;
+    return false;
   }
 }
 
