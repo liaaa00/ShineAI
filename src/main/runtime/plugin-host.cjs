@@ -28,6 +28,12 @@ const BASE_SERVICES = ['app', 'ipc', 'paths', 'log', 'sessions', 'team', 'appear
  */
 function createSessionsService() {
   const manager = () => globalThis.__shineaiSessionManager ?? null;
+  /** 统一转发：方法不存在时返回 undefined，而不是抛错。 */
+  const call = (name, ...args) => {
+    const target = manager();
+    if (!target || typeof target[name] !== 'function') return undefined;
+    return target[name](...args);
+  };
   return {
     get available() {
       return Boolean(manager());
@@ -76,6 +82,22 @@ function createSessionsService() {
         }, intervalMs);
         timer.unref?.();
       });
+    },
+    // ---- 写能力（方法名来自运行时枚举，见 docs §14）----
+    /** 建会话。config 与 session:create 通道同构。 */
+    create: (config) => call('createSession', config),
+    createStandalone: (config) => call('create_standalone_session', config),
+    resumeLast: () => call('resume_last_session'),
+    send: (sessionId, text, options) => call('sendMessage', sessionId, text, options),
+    sendInput: (sessionId, payload) => call('sendInput', sessionId, payload),
+    abort: (sessionId) => call('abortSession', sessionId),
+    terminate: (sessionId) => call('terminateSession', sessionId),
+    rename: (sessionId, name) => call('updateSessionName', sessionId, name),
+    setPermissionMode: (sessionId, mode) => call('updateSessionPermissionMode', sessionId, mode),
+    /** 写能力是否可用（管理器在且方法齐）。 */
+    get writable() {
+      const target = manager();
+      return Boolean(target && typeof target.createSession === 'function' && typeof target.sendMessage === 'function');
     },
     /** 给插件用的原始句柄；只在确实需要管理器专有能力时使用。 */
     raw() {

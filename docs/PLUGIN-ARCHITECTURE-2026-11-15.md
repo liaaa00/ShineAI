@@ -257,3 +257,23 @@ dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数�
 | 侧栏项目数 | 1（真实工作目录） |
 | 会话项 | 「你好 · 11/1」 |
 | 会话流 | 真实消息体「你好！有什么需要我帮你处理的？」 |
+
+## 14. sessions 服务的写能力（运行时枚举得出）
+
+用一次性探针枚举 `sessionManager` 原型：**364 个方法**，按用途挑出白名单后接进服务（探针已删）。
+
+| 服务方法 | 转发到的真实方法 | 用途 |
+|---|---|---|
+| `create(config)` | `createSession` | 与 `session:create` 通道同构 |
+| `createStandalone(config)` | `create_standalone_session` | 独立会话 |
+| `resumeLast()` | `resume_last_session` | 恢复上次会话 |
+| `send(id, text, opts)` | `sendMessage` | 发消息（适配器插件的主入口） |
+| `sendInput(id, payload)` | `sendInput` | 结构化输入 |
+| `abort(id)` / `terminate(id)` | `abortSession` / `terminateSession` | 中断 / 终止 |
+| `rename(id, name)` | `updateSessionName` | 重命名 |
+| `setPermissionMode(id, mode)` | `updateSessionPermissionMode` | 权限模式 |
+| `writable`（getter） | 检查 `createSession` + `sendMessage` 是否存在 | 能力自检 |
+
+真机验证：`sessions-bridge: manager ready, 0 live session(s), writable=true`。
+
+**这是 P2"适配器外提"的最后一块前置**：适配器插件现在可以 `ctx.sessions.create()` 建会话、`ctx.sessions.send()` 推消息，不需要认识 sessionManager 的任何内部结构。
