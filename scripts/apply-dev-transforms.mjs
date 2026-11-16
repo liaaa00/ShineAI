@@ -168,6 +168,8 @@ await import('./patch-browser-error.mjs').then(module => module.patchBrowserErro
 await import('./patch-chat-stream-layout.mjs').then(module => module.patchChatStreamLayoutFiles());
 // Windows paths contain backslashes, which Markdown eats as escapes: \_dist renders as _dist.
 await import('./patch-windows-path-escapes.mjs').then(module => module.patchWindowsPathEscapesFiles());
+// Resident butler stays off unless SHINEAI_RESIDENT=1 (kept, not deleted).
+await import('./patch-resident-flag.mjs').then(module => module.patchResidentFlag());
 // P2: expose the recovered bundle's session manager to the plugin host (anchor-guarded, idempotent).
 await import('./patch-session-service.mjs').then(module => module.patchSessionService());
 // ChatV2 mount: the new session page rides on top of the old one and can hand control back.
