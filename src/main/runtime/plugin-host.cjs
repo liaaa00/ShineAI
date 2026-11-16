@@ -22,6 +22,13 @@ const PLUGIN_DIR = path.join(__dirname, '../plugins');
 /** 宿主暴露给插件的基础服务名。加服务要改这里，不能各插件自己造名字。 */
 const BASE_SERVICES = ['app', 'ipc', 'paths', 'log'];
 
+/** 从环境变量解析要禁用的插件 id：SHINEAI_PLUGINS_DISABLED=resident,image */
+function parseDisabled(env) {
+  const raw = String(env.SHINEAI_PLUGINS_DISABLED ?? '').trim();
+  if (!raw) return new Set();
+  return new Set(raw.split(',').map((name) => name.trim()).filter(Boolean));
+}
+
 let host = null;
 
 function listPluginFiles(dir = PLUGIN_DIR) {
@@ -67,11 +74,20 @@ async function startPluginHost(options = {}) {
   for (const name of BASE_SERVICES) ctx.provide(name, services[name]);
 
   const files = listPluginFiles(options.pluginDir ?? PLUGIN_DIR);
+  const disabled = parseDisabled(env);
+  const skipped = [];
   for (const file of files) {
     try {
       const module = await import(pathToFileURL(file).href);
-      const fork = ctx.plugin(module.default ?? module);
-      loaded.push({ name: path.basename(file), fork });
+      const plugin = module.default ?? module;
+      // 插件 id 优先用 manifest 里的 name，退回文件名（不含扩展名）。
+      const id = plugin?.name ?? path.basename(file, '.mjs');
+      if (disabled.has(id)) {
+        skipped.push(id);
+        continue;
+      }
+      const fork = ctx.plugin(plugin);
+      loaded.push({ name: path.basename(file), id, fork });
     } catch (error) {
       // 单个插件坏掉不能影响其他插件，也不能影响启动。
       console.warn('[plugins] failed to load', path.basename(file), error && error.message);
@@ -79,7 +95,7 @@ async function startPluginHost(options = {}) {
   }
 
   host = { ctx, loaded };
-  return { ok: true, loaded: loaded.map((entry) => entry.name) };
+  return { ok: true, loaded: loaded.map((entry) => entry.id), skipped };
 }
 
 async function stopPluginHost() {

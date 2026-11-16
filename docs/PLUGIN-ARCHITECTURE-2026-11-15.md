@@ -127,3 +127,27 @@ manifest 必填字段（我们自己的最小集）：
 1. **宿主用 `@deepseek-ai/cordis`** 认不认（不自研，理由是将来吸 dsh 能力零阻抗）。
 2. **精简清单**：第 6 节"删"和"合并"两档按我的建议执行吗？"待你判断"那档里，`butler` / `team` / `wecom·telegram·feishu` / `meeting` 哪些还留着。
 3. **P1 先迁哪两个**：我建议 `background-tool-history` + `running-input`（边界清楚、失败影响小）。
+
+
+## 10. 执行进度（滚动更新）
+
+| 阶段 | 状态 | 证据 |
+|---|---|---|
+| P0 宿主骨架 | **完成**（`d9bece4`） | 真机日志 `[plugins] hello plugin mounted`；宿主测试 4 条 |
+| P1 首批迁移 | **完成** | `request-diagnostics` + `running-input` 已成为插件，bootstrap 的旧接线已摘除；真机用渲染端 API 验证：`development.inputFlow.get('session-probe')` 返回真实状态对象，`getRequestSummary` 有响应；日志显示 `mounted (1 channel)` / `mounted (5 channels)` |
+| P2 适配器插件化 | **未开始（有阻塞）** | claude-code 适配器在压缩产物 `src/main/index.js` 内部，与 sessionManager 强耦合；外提需要先做"服务化包装"（把 sessionManager 的会话创建/事件流包成 ctx 服务），否则无法只搬适配器 |
+| P3 吸收 dsh 审批/门禁 | 未开始 | 需先完成 P2 的服务边界 |
+| P4 Skills/MCP/计划待办 | 未开始 | 同上 |
+| P5 精简收口 | 部分 | 已具备按 id 禁用插件的能力（`SHINEAI_PLUGINS_DISABLED`）；删除类动作待逐个确认 |
+
+### P1 与计划的一处偏差（记录在案）
+
+计划里 P1 定的是 `background-tool-history` + `running-input`。实际检查发现 `background-tool-history` 并不是 bootstrap 级扩展，而是 `background-completion-policy` 的内部模块（`install(native, sdk)` 由后者调用），没有独立接线可摘。因此改用同在 bootstrap 注册、且边界自洽的 `request-diagnostics` 顶上——它同样是"单通道、无内部依赖"的干净样本。
+
+### 下一步（P2 的前置）
+
+P2 不是"把文件挪过去"，而是先补一层服务边界：
+
+1. 在宿主里加 `sessions` 服务：`create(config)`、`send(id, text)`、`events(id)`、`abort(id)`，内部转调现有 sessionManager；
+2. 适配器插件只依赖 `sessions` 服务，不认识 sessionManager；
+3. 只有第 2 步跑通（能用一个插件版适配器开出一个真会话并收到事件流），才算 P2 完成。

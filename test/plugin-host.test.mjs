@@ -31,7 +31,7 @@ export function apply(ctx) {
   try {
     const result = await host.startPluginHost({ pluginDir: dir, env: {} });
     assert.equal(result.ok, true);
-    assert.deepEqual(result.loaded, ['a-greeter.mjs']);
+    assert.deepEqual(result.loaded, ['greeter']);
     assert.ok(lines.some((line) => line.includes('greeter up')), `expected greeter up in ${JSON.stringify(lines)}`);
     const stopped = await host.stopPluginHost();
     assert.equal(stopped.stopped, true);
@@ -55,7 +55,9 @@ test('startPluginHost: 一个插件抛错不影响其他插件，也不抛给调
   try {
     const result = await host.startPluginHost({ pluginDir: dir, env: {} });
     assert.equal(result.ok, true);
-    assert.ok(result.loaded.includes('b-good.mjs'));
+    // apply 在 cordis 内部异步执行，抛错不会冒泡到这里；关键是宿主仍然成功、好插件仍在。
+    assert.equal(result.ok, true);
+    assert.ok(result.loaded.includes('b-good'), JSON.stringify(result.loaded));
     await host.stopPluginHost();
   } finally {
     console.log = original.log;
@@ -72,4 +74,19 @@ test('startPluginHost: SHINEAI_PLUGINS=0 时整体跳过；重复启动是幂等
   const second = await host.startPluginHost({ pluginDir: tempPluginDir({}), env: {} });
   assert.equal(second.already, true, '第二次启动应复用已有宿主');
   await host.stopPluginHost();
+});
+
+test('startPluginHost: SHINEAI_PLUGINS_DISABLED 按插件 id 跳过，不影响其他插件', async () => {
+  const dir = tempPluginDir({
+    'a-resident.mjs': `export const name = 'resident'\nexport function apply() {}`,
+    'b-image.mjs': `export const name = 'image'\nexport function apply() {}`,
+  });
+  try {
+    const result = await host.startPluginHost({ pluginDir: dir, env: { SHINEAI_PLUGINS_DISABLED: 'resident' } });
+    assert.deepEqual(result.loaded, ['image']);
+    assert.deepEqual(result.skipped, ['resident']);
+    await host.stopPluginHost();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
