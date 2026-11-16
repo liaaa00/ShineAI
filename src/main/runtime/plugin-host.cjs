@@ -1,0 +1,102 @@
+'use strict';
+// 插件宿主（P0）：把 cordis 装进主进程，作为"一切插件化"的底座。
+//
+// 设计边界（刻意保守）：
+//   1. **默认不接管任何现有功能**。宿主只提供 ctx 与基础服务，加载 src/main/plugins/*.mjs；
+//      64 个旧 extension 仍由 bootstrap 原样注册。宿主挂了不影响应用启动。
+//   2. 内核 → 插件的方向只有一个：内核通过 `provide` 暴露服务，插件用 `inject` 等它就绪。
+//      插件绝不允许 require 内核内部符号（否则插件化就退化成再 import 一遍压缩产物）。
+//   3. 每个插件都可能被卸载重载，所以它注册的一切必须走 `ctx.effect()` 的 disposer。
+//
+// cordis 用 vendored 副本（src/main/vendor/cordis，MIT，4.1.0），不从 node_modules 解析：
+// 根 node_modules 是发布快照，不能往里面装东西。
+const path = require('node:path');
+const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
+
+// vendored 布局刻意用 node_modules 形状：cordis 的 lib 里有裸 specifier（@deepseek-ai/cosmokit），
+// Node 的 ESM 解析会从 vendor/ 往上找，所以放在 vendor/node_modules/ 下才能解析。
+const CORDIS_ENTRY = path.join(__dirname, '../vendor/node_modules/@deepseek-ai/cordis/lib/index.js');
+const PLUGIN_DIR = path.join(__dirname, '../plugins');
+
+/** 宿主暴露给插件的基础服务名。加服务要改这里，不能各插件自己造名字。 */
+const BASE_SERVICES = ['app', 'ipc', 'paths', 'log'];
+
+let host = null;
+
+function listPluginFiles(dir = PLUGIN_DIR) {
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith('.mjs'))
+      .sort()
+      .map((name) => path.join(dir, name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 启动宿主。任何失败都只记日志，不抛给调用方 —— 启动路径不能被插件拖死。
+ * @param {{ app?: unknown, ipc?: unknown, env?: NodeJS.ProcessEnv }} [options]
+ */
+async function startPluginHost(options = {}) {
+  const env = options.env ?? process.env;
+  if (env.SHINEAI_PLUGINS === '0') return { ok: true, skipped: true, loaded: [] };
+  if (host) return { ok: true, already: true, loaded: host.loaded };
+
+  let Context;
+  try {
+    ({ Context } = await import(pathToFileURL(CORDIS_ENTRY).href));
+  } catch (error) {
+    console.warn('[plugins] cordis unavailable:', error && error.message);
+    return { ok: false, error: String(error && error.message), loaded: [] };
+  }
+
+  const ctx = new Context();
+  const loaded = [];
+  const services = {
+    app: options.app,
+    ipc: options.ipc,
+    paths: { pluginDir: PLUGIN_DIR, vendorDir: path.join(__dirname, '../vendor') },
+    log: {
+      info: (message) => console.log('[plugins]', message),
+      warn: (message) => console.warn('[plugins]', message),
+    },
+  };
+  for (const name of BASE_SERVICES) ctx.provide(name, services[name]);
+
+  const files = listPluginFiles(options.pluginDir ?? PLUGIN_DIR);
+  for (const file of files) {
+    try {
+      const module = await import(pathToFileURL(file).href);
+      const fork = ctx.plugin(module.default ?? module);
+      loaded.push({ name: path.basename(file), fork });
+    } catch (error) {
+      // 单个插件坏掉不能影响其他插件，也不能影响启动。
+      console.warn('[plugins] failed to load', path.basename(file), error && error.message);
+    }
+  }
+
+  host = { ctx, loaded };
+  return { ok: true, loaded: loaded.map((entry) => entry.name) };
+}
+
+async function stopPluginHost() {
+  if (!host) return { ok: true, stopped: false };
+  const { ctx, loaded } = host;
+  host = null;
+  for (const entry of loaded.reverse()) {
+    try {
+      await entry.fork?.dispose?.();
+    } catch (error) {
+      console.warn('[plugins] dispose failed', entry.name, error && error.message);
+    }
+  }
+  try {
+    await ctx.dispose?.();
+  } catch { /* 已经停掉 */ }
+  return { ok: true, stopped: true };
+}
+
+module.exports = { startPluginHost, stopPluginHost, listPluginFiles, BASE_SERVICES, PLUGIN_DIR };

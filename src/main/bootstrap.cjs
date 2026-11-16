@@ -65,4 +65,9 @@ if (!app.requestSingleInstanceLock()) { app.quit(); } else {
   require('./index.js');
   registerSchemes([...schemes.values()]);
   protocol.registerSchemesAsPrivileged = registerSchemes;
+  // 插件宿主（P0）：只建 ctx 与基础服务并加载 src/main/plugins/*.mjs。
+  // 默认不接管任何现有功能；SHINEAI_PLUGINS=0 可整体关闭；失败只记日志，不影响启动。
+  const pluginHost = require('./runtime/plugin-host.cjs');
+  app.whenReady().then(() => pluginHost.startPluginHost({ app, ipc: ipcMain })).catch(error => console.warn('[plugins] host start failed:', error && error.message));
+  app.on('will-quit', () => { pluginHost.stopPluginHost().catch(() => {}); });
 }
