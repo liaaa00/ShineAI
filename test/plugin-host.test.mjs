@@ -90,3 +90,20 @@ test('startPluginHost: SHINEAI_PLUGINS_DISABLED 按插件 id 跳过，不影响�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('startPluginHost: plugins.json 的 disabled 与 env 取并集', async () => {
+  const dir = tempPluginDir({
+    'a-resident.mjs': `export const name = 'resident'\nexport function apply() {}`,
+    'b-pet.mjs': `export const name = 'pet'\nexport function apply() {}`,
+    'c-image.mjs': `export const name = 'image'\nexport function apply() {}`,
+  });
+  fs.writeFileSync(path.join(dir, 'plugins.json'), JSON.stringify({ disabled: ['pet'] }));
+  try {
+    const result = await host.startPluginHost({ pluginDir: dir, env: { SHINEAI_PLUGINS_DISABLED: 'resident' } });
+    assert.deepEqual(result.loaded, ['image']);
+    assert.deepEqual(result.skipped.sort(), ['pet', 'resident']);
+    await host.stopPluginHost();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

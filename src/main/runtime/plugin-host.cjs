@@ -84,11 +84,22 @@ function createSessionsService() {
   };
 }
 
-/** 从环境变量解析要禁用的插件 id：SHINEAI_PLUGINS_DISABLED=resident,image */
-function parseDisabled(env) {
+/**
+ * 禁用名单有两个来源，取并集：
+ *   - 环境变量 SHINEAI_PLUGINS_DISABLED=resident,image（临时排查用）
+ *   - plugins.json（长期开关，设置页以后读写它）：{ "disabled": ["resident"] }
+ */
+function parseDisabled(env, dir = PLUGIN_DIR) {
+  const ids = new Set();
   const raw = String(env.SHINEAI_PLUGINS_DISABLED ?? '').trim();
-  if (!raw) return new Set();
-  return new Set(raw.split(',').map((name) => name.trim()).filter(Boolean));
+  if (raw) for (const name of raw.split(',')) if (name.trim()) ids.add(name.trim());
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(dir, 'plugins.json'), 'utf8'));
+    for (const name of Array.isArray(config?.disabled) ? config.disabled : []) {
+      if (typeof name === 'string' && name.trim()) ids.add(name.trim());
+    }
+  } catch { /* 没有配置文件或格式不对：等同于"没有禁用项" */ }
+  return ids;
 }
 
 let host = null;
@@ -137,7 +148,7 @@ async function startPluginHost(options = {}) {
   for (const name of BASE_SERVICES) ctx.provide(name, services[name]);
 
   const files = listPluginFiles(options.pluginDir ?? PLUGIN_DIR);
-  const disabled = parseDisabled(env);
+  const disabled = parseDisabled(env, options.pluginDir ?? PLUGIN_DIR);
   const skipped = [];
   for (const file of files) {
     try {
