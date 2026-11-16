@@ -45,8 +45,9 @@ installCloudNetworkPolicy(app);
 registerRuntimeInfo({ ipcMain, config });
 registerServiceAccess(ipcMain, config);
 require('./extensions/appearance.cjs').registerAppearance({app,ipcMain,config,...require('electron')});
-require('./extensions/pet-persona.cjs').registerPetPersona({app,ipcMain,config,...require('electron')});
+// startup-screen 必须在 app ready 之前注册特权 scheme，不能走插件宿主（宿主在 ready 之后启动）。
 require('./extensions/startup-screen.cjs').registerStartupScreen({app,ipcMain,config,...require('electron')});
+// 桌宠 IPC 已下线（精简决策）；模块文件保留，因为 bundle 的 butler:persona 仍调用 readPersona/savePersona。
 require('./extensions/startup-window.cjs').registerStartupWindow({app,ipcMain,config,...require('electron')});
 ipcMain.on('dev:preload-info', event => { event.returnValue = { cwd: root, home: require('node:os').homedir() }; });
 app.on('browser-window-created', (_event, window) => {

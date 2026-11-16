@@ -199,3 +199,18 @@ dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数�
 | `thresholdChars`（工具结果剪枝） | `8192` | 单条工具结果超过此码点数就按固定预算剪枝，**不发起模型调用** |
 
 后两条对我们的直接启示：① 我们的上下文压缩没有"余量"概念，小窗口模型会顶爆；② 工具结果应该先做**确定性剪枝**（无模型调用、成本为零）再做摘要，而不是一上来就摘要。
+
+## 12. 精简的实际边界（2026-11-15，实测后修正）
+
+原计划"把 appearance / startup-* / mcp-* 继续插件化、删 pet、关 resident"在执行时撞到三类硬边界，逐一记录：
+
+| 候选 | 结论 | 原因（实证） |
+|---|---|---|
+| `pet-persona` | **IPC 已下线**（bootstrap 注册行删除） | bundle 里的 `butler:persona` 处理器直接 `require('./extensions/pet-persona.cjs').readPersona/savePersona`，**文件不能删**，否则 Butler 人格坏掉。所以"删桌宠"= 只摘 UI/IPC 入口 |
+| `startup-screen` | **不能插件化**（回滚到 bootstrap） | 它调用 `protocol.registerSchemesAsPrivileged([{scheme:'shineai-startup'}])`，**必须在 app ready 之前**执行；宿主在 `app.whenReady()` 之后才加载插件，时机不成立 |
+| `startup-window` | 不能动 | bundle 直接调用 `createStartupWindow()` 与 `revealWorkbench()` |
+| `mcp-probe` / `mcp-save` | 不能动 | bundle 的 `mcp:*` 处理器直接 `require` 它们的函数 |
+| `appearance` | 不能动 | `startup-screen` 反过来依赖 `appearance.cjs` 的 `rangeFor`；bundle 也直接用 |
+| `resident`（默认关闭） | **未能实现** | 它不经 bootstrap 注册、由 bundle 内部接线，`plugins.json` 的禁用名单对它无效。要关它必须先把它从 bundle 里拆出来（等于改写产物），成本高于收益 |
+
+由此修正"64 → 16 个插件"的估算：**真正可插件化的只是 bootstrap 级、且 bundle 不引用的那几个**。其余所谓"插件化"如果不改产物，只能做到"服务化+白名单"（已在 sessions / team 上落地）。
