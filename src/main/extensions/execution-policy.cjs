@@ -44,7 +44,14 @@ function permissionHook(adapter, id, config) {
     await require('./turn-snapshot.cjs').beforeTool(id,input.tool_name);
     // Interactive questions and plan approval keep their dedicated SDK callbacks.
     if (['AskUserQuestion','ExitPlanMode'].includes(input.tool_name)) return {continue:true};
-    const decision=await require('./tool-gate-policy.cjs').evaluate(()=>check(input.tool_name,input.tool_input || {}));
+    const policy=require('./tool-gate-policy.cjs');
+    // 规则表与 SDK 的判定一起聚合（deny > ask > grant）。
+    // 全自动模式下不额外打扰：那条模式的语义就是"别问我"，规则表只在这里做兜底放行。
+    const applyRules=config.permissionMode!=='full_auto';
+    const decision=await policy.evaluate(async ()=>{
+      const sdk=await check(input.tool_name,input.tool_input || {});
+      return applyRules?policy.aggregate([policy.ruleDecision(input.tool_name,input.tool_input || {}),sdk]):sdk;
+    });
     if (decision.allow) return verdict('allow');
     if (decision.decision==='ask') return confirm(adapter,id,input,decision.reason);
     return verdict('deny',decision.reason);

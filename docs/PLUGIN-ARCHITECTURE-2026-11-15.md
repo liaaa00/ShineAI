@@ -156,3 +156,46 @@ P2 不是"把文件挪过去"，而是先补一层服务边界：
 1. 在宿主里加 `sessions` 服务：`create(config)`、`send(id, text)`、`events(id)`、`abort(id)`，内部转调现有 sessionManager；
 2. 适配器插件只依赖 `sessions` 服务，不认识 sessionManager；
 3. 只有第 2 步跑通（能用一个插件版适配器开出一个真会话并收到事件流），才算 P2 完成。
+
+## 11. 三处单点借鉴的结论（2026-11-15）
+
+### 11.1 工具门禁规则表 —— 已落地（代码）
+
+`src/main/extensions/tool-gate-policy.cjs` 里原有词汇表、deny>ask>grant 聚合、`ask` 通道与超时兜底。这次补的是**规则表本体**：
+
+| 档位 | 规则 | 例子 |
+|---|---|---|
+| deny | 系统级不可逆，不给"允许一次"的机会 | 格式化磁盘/分区、删系统注册表项、关机重启 |
+| ask | 写操作一律问 | `Write`/`Edit`/`MultiEdit`/`create_file`… |
+| ask | 有限破坏性 | `git push`、`git reset --hard`、`git clean -f`、递归删除、`DROP TABLE`、`npm publish` |
+| allow | 只读 | `Read`/`Grep`/`Glob`/`WebFetch`；shell 首个词属只读（`ls`/`cat`/`rg`/`git status`…） |
+| ask | 兜底 | 未登记的工具、看起来会改工作区的命令 |
+
+接线：`execution-policy.cjs` 的 `permissionHook` 里把规则结论与 SDK 判定一起 `aggregate`，**`full_auto` 模式跳过规则表**（该模式语义就是"别问我"）。单测 8 条，覆盖串联命令只按第一段判定的坑。
+
+顺手修掉一个真 bug：`aggregate()` 原先只认 `{behavior}` 与字符串，不认本模块规则返回的 `{decision}`，导致规则结论被静默降级成 deny。现在两者都接受。
+
+### 11.2 子代理隔离三档 —— 设计结论（暂不写码）
+
+dsh 的做法是三个后端并存：`subagent-fork-in-process` / `subagent-spawn-in-process` / `subagent-acp`（另有 `subagent-claude-code`、`subagent-codex` 走平台锁定运行时）。
+
+我们的现状：`spawn_agent` 只有"开子会话"一档，没有隔离级别概念。建议的选档规则（**等有第二个消费方时再实现，现在写码是投机**）：
+
+| 档 | 何时用 | 隔离度 | 代价 |
+|---|---|---|---|
+| `in-process` | 只读分析、共享父上下文 | 无 | 最便宜，但子任务能影响父状态 |
+| `spawn` | 会写文件、长任务 | 独立工作目录 + 独立会话 | 中 |
+| `external-cli` | 要"真实 Claude/Codex 行为" | 平台锁定运行时 | 重，且结果只回最终答案 |
+
+### 11.3 会话投影 / 压缩策略 —— 对照结论（参数抄，代码不抄）
+
+dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数而不是实现：
+
+| 参数 | dsh 默认 | 含义 |
+|---|---|---|
+| `thresholdRatio` | `0.8` | 触发压缩的窗口占比：`floor(min(W×0.8, W−O−headroom))` |
+| `retainRatio` | `0.16` | 逐字保留的近期历史占 `W−O` 的比例 |
+| `headroomTokens` | `65536` | 给输出与安全留的余量 |
+| `thresholdChars`（工具结果剪枝） | `8192` | 单条工具结果超过此码点数就按固定预算剪枝，**不发起模型调用** |
+
+后两条对我们的直接启示：① 我们的上下文压缩没有"余量"概念，小窗口模型会顶爆；② 工具结果应该先做**确定性剪枝**（无模型调用、成本为零）再做摘要，而不是一上来就摘要。
