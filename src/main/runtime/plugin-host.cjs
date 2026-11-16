@@ -20,7 +20,7 @@ const CORDIS_ENTRY = path.join(__dirname, '../vendor/node_modules/@deepseek-ai/c
 const PLUGIN_DIR = path.join(__dirname, '../plugins');
 
 /** 宿主暴露给插件的基础服务名。加服务要改这里，不能各插件自己造名字。 */
-const BASE_SERVICES = ['app', 'ipc', 'paths', 'log', 'sessions', 'team'];
+const BASE_SERVICES = ['app', 'ipc', 'paths', 'log', 'sessions', 'team', 'appearance', 'mcp'];
 
 /**
  * 会话服务：包住压缩产物里的 sessionManager（由 scripts/patch-session-service.mjs 注入到全局）。
@@ -170,6 +170,46 @@ function createTeamService() {
 }
 
 /**
+ * 外观服务：纯函数门面，直接转发 appearance.cjs 的 normalize/defaults/sniff/rangeFor。
+ * 这一层没有任何状态，所以在插件里可以随便用，也不需要 whenAvailable。
+ */
+function createAppearanceService() {
+  const load = () => {
+    try { return require('../extensions/appearance.cjs'); } catch { return null; }
+  };
+  const call = (name, ...args) => {
+    const mod = load();
+    if (!mod || typeof mod[name] !== 'function') return undefined;
+    return mod[name](...args);
+  };
+  return {
+    get available() { return Boolean(load()); },
+    defaults: () => call('defaults'),
+    textDefaults: () => call('textDefaults'),
+    normalize: (input) => call('normalize', input),
+    sniff: (header, extension) => call('sniff', header, extension),
+    rangeFor: (text) => call('rangeFor', text),
+  };
+}
+
+/**
+ * MCP 服务：只读列表 + 探测入口。
+ * 数据来源是压缩产物里的 database.getAllMcps()（注入的 app 上下文），不自己读库。
+ */
+function createMcpService() {
+  const database = () => globalThis.__shineaiAppContext?.database ?? null;
+  return {
+    get available() { return Boolean(database()); },
+    list() {
+      try { return database()?.getAllMcps?.() ?? []; } catch { return []; }
+    },
+    probe(command, args, env) {
+      try { return require('../extensions/mcp-probe.cjs').probeMcp(command, args, env); } catch { return undefined; }
+    },
+  };
+}
+
+/**
  * 启动宿主。任何失败都只记日志，不抛给调用方 —— 启动路径不能被插件拖死。
  * @param {{ app?: unknown, ipc?: unknown, env?: NodeJS.ProcessEnv }} [options]
  */
@@ -193,6 +233,8 @@ async function startPluginHost(options = {}) {
     ipc: options.ipc,
     sessions: createSessionsService(),
     team: createTeamService(),
+    appearance: createAppearanceService(),
+    mcp: createMcpService(),
     paths: { pluginDir: PLUGIN_DIR, vendorDir: path.join(__dirname, '../vendor') },
     log: {
       info: (message) => console.log('[plugins]', message),

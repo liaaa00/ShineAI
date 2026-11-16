@@ -171,7 +171,31 @@ function evaluateToolRule(toolName, toolInput, sources = []) {
   return { allow: GRANTS.has(picked.decision), decision: picked.decision, reason: picked.reason, rule: rule.decision };
 }
 
+
+/**
+ * 取向开关（不改变默认行为）：
+ *   SHINEAI_GATE_LOOSE=1 时，写操作**在工作区内**直接放行，只有工作区外才 ask。
+ * 为什么放在这里而不是各工具里：取向是用户习惯，属于策略层，不该污染规则判定。
+ * @param {{ toolName: string, toolInput: unknown, workspaceRoot?: string, env?: NodeJS.ProcessEnv }} input
+ */
+function evaluateToolRuleWithOrientation(input) {
+  const { toolName, toolInput, workspaceRoot, env = process.env } = input ?? {};
+  const base = ruleDecision(toolName, toolInput);
+  const loose = String(env.SHINEAI_GATE_LOOSE ?? '') === '1';
+  if (!loose || base.decision !== 'ask') return { allow: GRANTS.has(base.decision), decision: base.decision, reason: base.reason, rule: base.decision };
+  const tool = String(toolName ?? '');
+  if (!WRITE_TOOLS.has(tool)) return { allow: false, decision: 'ask', reason: base.reason, rule: 'ask' };
+  const raw = toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? '';
+  const target = typeof raw === 'string' ? raw.replace(/\\/g, '/').toLowerCase() : '';
+  const root = typeof workspaceRoot === 'string' ? workspaceRoot.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '') : '';
+  if (root && target && target.startsWith(root + '/')) {
+    return { allow: true, decision: 'allow', reason: '工作区内写入（宽松取向放行）', rule: 'allow' };
+  }
+  return { allow: false, decision: 'ask', reason: base.reason, rule: 'ask' };
+}
+
 module.exports = {
+  evaluateToolRuleWithOrientation,
   MAX_REASON, VOCABULARY, PRECEDENCE, reason, normalize, aggregate, decide, failed, evaluate,
   ruleDecision, evaluateToolRule, shellShape,
   READ_ONLY_COMMANDS, READ_ONLY_GIT, READ_ONLY_TOOLS, WRITE_TOOLS,

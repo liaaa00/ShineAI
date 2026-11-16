@@ -214,3 +214,27 @@ dsh 的 `compaction-basic` 默认值可以照抄，因为它是可测量参数�
 | `resident`（默认关闭） | **未能实现** | 它不经 bootstrap 注册、由 bundle 内部接线，`plugins.json` 的禁用名单对它无效。要关它必须先把它从 bundle 里拆出来（等于改写产物），成本高于收益 |
 
 由此修正"64 → 16 个插件"的估算：**真正可插件化的只是 bootstrap 级、且 bundle 不引用的那几个**。其余所谓"插件化"如果不改产物，只能做到"服务化+白名单"（已在 sessions / team 上落地）。
+
+## 13. 会话数据库的真实位置（重要发现）
+
+之前"通道返回空"的谜底解开了：**库不在 `<userData>/claudeops.db`，而在 `<userData>/dev/claudeops.db`**。
+
+| 事实 | 证据 |
+|---|---|
+| 路径形状 | `<userData>/dev/claudeops.db`（连同 `-wal` / `-shm`） |
+| 之前为什么一直读到空 | 所有验证 profile 我都只把库拷到 `<userData>/` 根下，应用实际打开的是 `dev/` 子目录里的空库 |
+| 修正后的实测 | 把库放到 `.data/verify/dev/` 后，`session:get-history` 立刻返回真实会话：`session-1793501158845`「你好」，`providerId=codex`，`workingDirectory=c:/Users/Asus/Downloads/Sub2API_…` |
+| 单会话通道 | 单个 `session:conversation-history(id)` 同样可读（同一库、同一映射） |
+
+**连带结论**：默认 `.data` profile 下会话列表本来就是好的——问题从来不在读取链路，而在我的验证环境搭错了路径。这一条解释了过去几轮"通道通了但数据空"的全部现象。
+
+### 13.1 界面接真实数据的实测结果
+
+用 `localStorage.chatV2='on'` 打开覆盖层，在带真实库的 profile 里：
+
+- 顶栏标记变成 **「实机数据」**（不再是"离线夹具"）
+- 侧栏显示真实项目分组（`Sub2API_支付宝收款码接入包_脱敏复核修正版_20261016`）与真实会话「你好 · 11/1」
+- 会话流渲染真实消息体
+- 截图：`artifacts/chat-v2/22-live-real-data.png`
+
+覆盖层**仍保持默认关闭**（`?chatV2=1` 或 `localStorage.chatV2='on'` 才开），符合之前的收缩决策。
