@@ -20,7 +20,7 @@ const CORDIS_ENTRY = path.join(__dirname, '../vendor/node_modules/@deepseek-ai/c
 const PLUGIN_DIR = path.join(__dirname, '../plugins');
 
 /** 宿主暴露给插件的基础服务名。加服务要改这里，不能各插件自己造名字。 */
-const BASE_SERVICES = ['app', 'ipc', 'paths', 'log', 'sessions'];
+const BASE_SERVICES = ['app', 'ipc', 'paths', 'log', 'sessions', 'team'];
 
 /**
  * 会话服务：包住压缩产物里的 sessionManager（由 scripts/patch-session-service.mjs 注入到全局）。
@@ -117,6 +117,59 @@ function listPluginFiles(dir = PLUGIN_DIR) {
 }
 
 /**
+ * 团队服务：包住压缩产物里的 teamManager（同样来自注入的 app 上下文）。
+ * 方法白名单是按真实原型方法挑的（见 docs 里的枚举记录），没有逐个转发 60 个 ——
+ * 只暴露"读"全量 + "写"最常用的那几个，其余需要时再逐个加，避免一次开太大口子。
+ */
+function createTeamService() {
+  const manager = () => globalThis.__shineaiAppContext?.teamManager ?? null;
+  const call = (name, ...args) => {
+    const target = manager();
+    if (!target || typeof target[name] !== 'function') return undefined;
+    return target[name](...args);
+  };
+  return {
+    get available() {
+      return Boolean(manager());
+    },
+    whenAvailable({ timeoutMs = 15000, intervalMs = 100 } = {}) {
+      if (manager()) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const deadline = Date.now() + timeoutMs;
+        const timer = setInterval(() => {
+          if (manager()) { clearInterval(timer); resolve(true); }
+          else if (Date.now() > deadline) { clearInterval(timer); resolve(false); }
+        }, intervalMs);
+        timer.unref?.();
+      });
+    },
+    // ---- 读 ----
+    definitions: () => call('getAllTeamDefinitions') ?? [],
+    definition: (id) => call('getTeamDefinition', id),
+    instance: (id) => call('getTeamInstance', id),
+    tasks: (instanceId) => call('getTasks', instanceId) ?? [],
+    claimableTasks: (instanceId) => call('getClaimableTasks', instanceId) ?? [],
+    messages: (instanceId) => call('getMessages', instanceId) ?? [],
+    memberSessions: (instanceId) => call('getMemberSessions', instanceId) ?? [],
+    idleStates: () => call('getIdleStates') ?? {},
+    snapshots: (instanceId) => call('getMemberSnapshots', instanceId) ?? [],
+    productivity: (instanceId) => call('getProductivitySnapshot', instanceId),
+    goalSummaries: (instanceId) => call('getGoalSummaries', instanceId) ?? [],
+    // ---- 写（都从 IPC 同源调用，行为与界面按钮一致）----
+    start: (config) => call('startTeam', config),
+    stop: (instanceId, reason) => call('stopTeam', instanceId, reason),
+    interrupt: (instanceId, reason) => call('interruptTeam', instanceId, reason),
+    resume: (instanceId) => call('resumeTeam', instanceId),
+    createTask: (instanceId, task) => call('createTask', instanceId, task),
+    claimTask: (taskId, memberId) => call('claimTask', taskId, memberId),
+    completeTask: (taskId, memberId, payload) => call('completeTask', taskId, memberId, payload),
+    sendToRole: (instanceId, role, text) => call('sendToRole', instanceId, role, text),
+    broadcast: (instanceId, text) => call('broadcastToTeam', instanceId, text),
+    raw: () => manager(),
+  };
+}
+
+/**
  * 启动宿主。任何失败都只记日志，不抛给调用方 —— 启动路径不能被插件拖死。
  * @param {{ app?: unknown, ipc?: unknown, env?: NodeJS.ProcessEnv }} [options]
  */
@@ -139,6 +192,7 @@ async function startPluginHost(options = {}) {
     app: options.app,
     ipc: options.ipc,
     sessions: createSessionsService(),
+    team: createTeamService(),
     paths: { pluginDir: PLUGIN_DIR, vendorDir: path.join(__dirname, '../vendor') },
     log: {
       info: (message) => console.log('[plugins]', message),
