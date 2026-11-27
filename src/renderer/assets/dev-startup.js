@@ -1,9 +1,21 @@
-import {mountCinematic} from './vendor/startup-cinematic.mjs';
+const loadCinematic = () => import('./vendor/startup-cinematic.mjs');
+let cancelPendingPreview;
 const bridge=window.development?.startup;
 let running=null;
 const day=()=>{const d=new Date();return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;};
 function theme(config){return config.theme==='system'?(document.documentElement.style.colorScheme|| (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')):config.theme;}
-export function showStartup(snapshot,{preview=false,onClose}={}){
+export function showStartup(snapshot, options = {}) {
+ cancelPendingPreview?.();
+ let cancelled = false, close;
+ const cancel = () => { cancelled = true; close?.(); };
+ cancelPendingPreview = cancel;
+ loadCinematic().then(({mountCinematic}) => {
+  if (!cancelled) close = mountStartup(snapshot, options, mountCinematic);
+ }).catch(error => { if (!cancelled) { console.warn('[ShineAI opening]', error); options.onClose?.(); } })
+   .finally(() => { if (cancelPendingPreview === cancel) cancelPendingPreview = undefined; });
+ return cancel;
+}
+function mountStartup(snapshot,{preview=false,onClose}={},mountCinematic){
  running?.finish(true);
  const config=snapshot.config,previousFocus=document.activeElement,host=document.createElement('div');
  host.id='shine-startup';host.dataset.theme=theme(config);host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-label',preview?'ShineAI 启动动画预览':'ShineAI 正在启动');
@@ -91,7 +103,8 @@ async function boot(){
   const snapshot=await bridge.get();
   if(!snapshot.success||!snapshot.config.enabled){await complete();return;}
   if(snapshot.config.frequency==='daily')try{if(localStorage.getItem('shineai-startup:day')===day()){await complete();return;}}catch{}
-  showStartup(snapshot,{onClose:complete});
+  const {mountCinematic} = await loadCinematic();
+  mountStartup(snapshot,{onClose:complete},mountCinematic);
   await bridge.beginLaunch();
  }catch{if(launch?.openingWindow)await complete(); /* Native watchdog also releases the workbench. */ }
 }

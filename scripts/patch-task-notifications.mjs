@@ -33,8 +33,9 @@ export function patchTaskNotificationsMain(source) {
     'a02[\'on\']("activity",(a0j,a0k)=>{taskCompletionTracker.activity(a0j,a0k);const bL9=bL2,');
   source=once(source,'await a06["sendMessage"](a02,a0a,this["buildAdapterSendMessageOptions"](a03,a07));',
     'const cancelTaskNotificationTurn=require("./extensions/task-completion-policy.cjs").beginTurn(this,a02,a07);try{await a06["sendMessage"](a02,a0a,this["buildAdapterSendMessageOptions"](a03,a07));}catch(error){cancelTaskNotificationTurn();throw error;}');
-  source=once(source,'await a09["sendMessage"](a02,a0f,this["buildAdapterSendMessageOptions"](a05,a06))',
-    'await require("./extensions/task-completion-policy.cjs").sendTurn(this,a02,a06,()=>a09["sendMessage"](a02,a0f,this["buildAdapterSendMessageOptions"](a05,a06)))');
+  const wrappedTurn = 'await require("./extensions/task-completion-policy.cjs").sendTurn(this,a02,a06,()=>a09["sendMessage"](a02,a0f,';
+  if (!source.includes(wrappedTurn)) source=once(source,'await a09["sendMessage"](a02,a0f,this["buildAdapterSendMessageOptions"](a05,a06))',
+    wrappedTurn+'this["buildAdapterSendMessageOptions"](a05,a06)))');
   source=once(source,'await a05["sendMessage"](a02,a0b,this["buildAdapterSendMessageOptions"](a03,a0a));',
     'await require("./extensions/task-completion-policy.cjs").sendTurn(this,a02,a0a,()=>a05["sendMessage"](a02,a0b,this["buildAdapterSendMessageOptions"](a03,a0a)));');
   source=once(source,'}),"resume"===a0b["mode"]?a0g["resumeSession"]',

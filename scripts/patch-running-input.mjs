@@ -64,7 +64,11 @@ export function patchRunningInputRenderer(s){
   s=s.includes(priorCall)?s.replace(priorCall,inputFlowCall):once(s,'jsxRuntimeExports.jsx(InputFlowStatus, { sessionId }),',inputFlowCall);
  }
  s=once(s,'    const nextText = draftReplacement.text ?? "";', '    const restoredText = draftReplacement.text ?? "";\n    const nextText = draftReplacement.append && text2 ? text2 + "\\n\\n" + restoredText : restoredText;');
- s=once(s,'const { InputFlowStatus, useInputFlow } = createInputFlowUI', 'const { InputFlowStatus, useInputFlow, pruneWithdrawnNotices } = createInputFlowUI');
+ if(!s.includes('const { InputFlowStatus, useInputFlow, useWithdrawnDraft,')){
+  s=once(s,'const { InputFlowStatus, useInputFlow } = createInputFlowUI','const { InputFlowStatus, useInputFlow, pruneWithdrawnNotices } = createInputFlowUI');
+  s=once(s,'const { InputFlowStatus, useInputFlow, pruneWithdrawnNotices }','const { InputFlowStatus, useInputFlow, useWithdrawnDraft, pruneWithdrawnNotices }');
+ }
+ s=once(s,'  }, [text2, draftKey, setDraftInput]);','  }, [text2, draftKey, setDraftInput]);\n  useWithdrawnDraft(sessionId, text2, next => { setDraftInput(sessionId, next); setText(next); setOriginalText(null); });');
  s=once(s,'  const [deferredLiveEntries, setDeferredLiveEntries] = reactExports.useState([]);',`  const [deferredLiveEntries, setDeferredLiveEntries] = reactExports.useState([]);
   const withdrawalFlow = useInputFlow(sessionId);
   reactExports.useEffect(() => {
@@ -80,6 +84,13 @@ export function patchRunningInputRenderer(s){
  withdrawalSend=once(withdrawalSend,'          { normalizedText, sentAt, anchorBeforeTs, expiresAt: sentAt + 12e4 }','          { inputId:dispatch2.inputId, normalizedText, sentAt, anchorBeforeTs, expiresAt: sentAt + 12e4 }');
  s=s.slice(0,withdrawalSendStart)+withdrawalSend+s.slice(withdrawalSendEnd);
  s=patchStopButtonLayout(s);
+  // The dispatch boundary varies by adapter. Claude Code waits for the current turn to end.
+  s=once(s,
+    'placeholderLiveRunning: "The AI is running; you can insert a new message directly. It is queued and inserted at the next tool-round boundary."',
+    'placeholderLiveRunning: "The AI is running. You can still send a message and it will be queued."');
+  s=once(s,
+    'placeholderLiveRunning: "AI 正在执行中，可直接插入新消息，消息会排队并在工具轮边界插入执行。"',
+    'placeholderLiveRunning: "AI 正在执行中，仍可发送新消息，消息将排队等待处理。"');
  s=once(s,'text: "已插入当前运行输入流，AI 会在当前回合接收"','text: "消息已排队，等待后续模型请求"');
  // 排队即"本轮结束后自动发送"：文案要说清会自动执行，否则看起来像消息丢了。
  s=once(s,'return { state: "queue_after_turn", text: "当前任务执行中，消息已排队" };','return { state: "queue_after_turn", text: instance.language.startsWith("zh") ? "当前任务执行中 · 本轮结束后自动发送" : "Running · sends automatically when this turn ends" };');
@@ -90,7 +101,7 @@ export function patchRunningInputRenderer(s){
 }
 function patchStopButtonLayout(s){
  const centered='"data-testid":"stop-generating-row", className: "flex justify-center px-4 py-2 shrink-0"';
- if(s.includes(centered))return s;
+ if(s.includes(centered)||s.includes('"data-shine-composer": true'))return s;
  s=s.replace('className: "absolute -top-10 left-0 right-0 flex justify-center z-10 pointer-events-none"','"data-testid":"stop-generating-row", className: "flex justify-end px-4 py-1"');
  const start='                canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-testid":"stop-generating-row", className: "flex justify-end px-4 py-1",';
  const begin=s.indexOf(start),end=s.indexOf('\n                isTeamLeaderSession &&',begin);

@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildDev } from '../scripts/build-dev.mjs';
+
+test('incremental sync repairs changed output, deletes stale paths and handles type changes', t => {
+  const root = fs.mkdtempSync(path.join(process.env.FEIBO_TMP || os.tmpdir(), 'dev-build-'));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const file = (...parts) => path.join(root,...parts);
+  fs.mkdirSync(file('src'));
+  fs.writeFileSync(file('src','a.css'),'old');
+  const first = buildDev(root);
+  assert.equal(first.copied,1);
+  assert.equal(buildDev(root).copied,0);
+  fs.writeFileSync(file('out','a.css'),'bad');
+  assert.equal(buildDev(root).fingerprint,first.fingerprint);
+  assert.equal(fs.readFileSync(file('out','a.css'),'utf8'),'old');
+  fs.renameSync(file('src','a.css'),file('src','b.css'));
+  fs.mkdirSync(file('src','a.css'));
+  fs.writeFileSync(file('out','stale'),'');
+  const after = buildDev(root);
+  assert.ok(fs.statSync(file('out','a.css')).isDirectory());
+  assert.equal(after.removed,2);
+  assert.ok(!fs.existsSync(file('out','stale')));
+  fs.writeFileSync(file('src','b.css'),'new');
+  assert.equal(buildDev(root).copied,1);
+  assert.equal(fs.readFileSync(file('out','b.css'),'utf8'),'new');
+});

@@ -44,6 +44,12 @@ try{
  assert.equal(created.success,true,JSON.stringify(created));sessionId=created.sessionId||created.id;await select();
  const initial=await page.evaluate(id=>window.shineAI.session.sendMessage(id,'先执行旧计划（本地固定样例）'),sessionId);assert.equal(initial.success,true,JSON.stringify(initial));
  await until(()=>waiting.has(2),'second request held');
+ if (!installedExecutable) {
+  const composer=page.locator('textarea[placeholder="AI 正在执行中，仍可发送新消息，消息将排队等待处理。"]');
+  await composer.waitFor({state:'visible'});
+  assert.equal(await composer.isEditable(),true);
+  report.checks.updatedRunningPlaceholderVisibleAndComposerEditable=true;
+ }
  const correction='先分析，不要修改，保留现有配置';
  const sent=await page.evaluate(({id,text})=>window.shineAI.session.sendMessage(id,text,{runningStrategy:'enqueue_while_running'}),{id:sessionId,text:correction});assert.equal(sent.success,true,JSON.stringify(sent));
  await until(async()=>['queued','submitted'].includes((await state()).inputs[0]?.state),'pending delivery');
@@ -90,7 +96,32 @@ try{
  assert.match(await board.innerText(),/旧方案：直接改配置/);
  report.checks.actualNextRequestContainsCorrectionAndReviewInstruction=true;report.checks.explicitRevisionUpdatesPlanAndCancellationIsSeparate=true;
  const row=page.getByTestId('stop-generating-row');await row.waitFor();
- const measure=async label=>{const b=await board.boundingBox(),r=await row.boundingBox(),button=row.locator('button'),buttonBox=await button.boundingBox();assert.ok(b&&r&&buttonBox);assert.ok(r.y+r.height<=b.y+1,'stop button row must be above the plan');assert.ok(Math.abs(buttonBox.x+buttonBox.width/2-(b.x+b.width/2))<2,'stop button must be centered in the chat pane');assert.ok(await button.isEnabled());const hit=await button.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});assert.ok(hit,'stop button is covered');assert.equal(await page.getByTestId('execution-evidence').count(),0,'debug panel must not occupy the composer');report.checks[label]=true;};
+ const measure=async label=>{
+  const button=row.locator('button');
+  assert.ok(await button.isEnabled());
+  const overlap=await button.evaluate((el, plan)=>{
+   const a=el.getBoundingClientRect(), b=plan.getBoundingClientRect();
+   return a.left<b.right && a.right>b.left && a.top<b.bottom && a.bottom>b.top;
+  },await board.elementHandle());
+  assert.equal(overlap,false,'stop button overlaps the plan');
+  if(!installedExecutable){
+   assert.equal(await button.getAttribute('aria-label'),'停止生成');
+   const actions=page.locator('[data-shine-composer] [data-composer-actions]');
+   const send=actions.locator('[data-composer-send]');
+   assert.equal(await actions.locator('[data-testid="stop-generating-row"]').count(),1);
+   const stopBox=await button.boundingBox(),sendBox=await send.boundingBox();
+   assert.ok(stopBox&&sendBox,'both composer actions must be visible');
+   assert.ok(Math.abs(stopBox.y-sendBox.y)<=1,'send and stop must share an action row');
+   const actionGap=sendBox.x-(stopBox.x+stopBox.width);
+   assert.ok(actionGap>=0&&actionGap<=8,`send and stop are separated by ${actionGap}px`);
+   const overflow=await page.locator('[data-shine-composer] [data-composer-toolbar]').evaluate(el=>el.scrollWidth-el.clientWidth);
+   assert.ok(overflow<=1,`composer toolbar overflows by ${overflow}px`);
+  }
+  const hit=await button.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
+  assert.ok(hit,'stop button is covered');
+  assert.equal(await page.getByTestId('execution-evidence').count(),0,'debug panel must not occupy the composer');
+  report.checks[label]=true;
+ };
  await measure('expandedBoardDoesNotOverlapStop');await page.screenshot({path:path.join(dir,'reviewed-plan-expanded.png')});
  await board.locator('button').first().click();await measure('collapsedBoardDoesNotOverlapStop');
  await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/renderer/index.html'));w.setSize(920,760);});
@@ -166,9 +197,9 @@ try{
  holdStop=false;
  await until(async()=>(await page.evaluate(()=>window.shineAI.session.getAll())).find(s=>s.id===sessionId)?.status==='waiting_input','chat restoration completed before idle follow-up');
  await idleFollowup('重新打开已结束会话后的新问题','finishedChatFollowupAfterRestartReachesTransport');
- // Reproduce the screenshot with two SDK ledger entries left unconfirmed when
- // the previous process exited. Neither restoration nor dismissal may resend.
- const beforeRecoveryRequests=requests.length,recoveryText='旧记录：放回草稿不自动重发',ignoredText='旧记录：忽略不再提醒';
+ // The ledger retains unconfirmed SDK rows, but the composer hides them to
+ // avoid presenting old messages as actionable send failures.
+ const beforeRecoveryRequests=requests.length,recoveryText='旧记录：未确认送达（一）',ignoredText='旧记录：未确认送达（二）';
  await app.close();app=null;
  const ledgerFile=path.join(data,'running-input',createHash('sha256').update(sessionId).digest('hex')+'.json');
  const ledger=JSON.parse(fs.readFileSync(ledgerFile,'utf8'));
@@ -176,27 +207,14 @@ try{
  for(const [index,text]of [recoveryText,ignoredText].entries())ledger.inputs.push({id:recoveredIds[index],revision:++ledger.revision,text,state:'submitted',transport:'sdk',createdAt:new Date().toISOString()});
  ledger.version++;fs.writeFileSync(ledgerFile,JSON.stringify(ledger));
  ({app,page}=await openInputTestApp(data,{auth:19777,meeting:18577}));page.on('pageerror',e=>report.errors.push(e.message));await select();
- const recoveryDetails=page.getByTestId('input-flow-recovery'),recoveryRow=page.locator(`[data-input-id="${recoveredIds[0]}"]`),ignoreRow=page.locator(`[data-input-id="${recoveredIds[1]}"]`);
- await recoveryDetails.locator('summary').getByText('有 2 条消息在上次关闭时未确认送达',{exact:false}).waitFor();
- assert.equal(await recoveryRow.getByText('上次关闭时未确认送达',{exact:true}).isVisible(),false,'recovery rows start collapsed');
- await recoveryDetails.locator('summary').click();
- await recoveryRow.getByText('上次关闭时未确认送达',{exact:true}).waitFor();
- assert.equal(await recoveryRow.getByRole('button',{name:'重新发送',exact:true}).isVisible(),true);
- await page.screenshot({path:path.join(dir,'interrupted-before-recovery.png')});
- const recoveryComposer=page.locator('textarea').first();await recoveryComposer.fill('保留我正在写的草稿');
- await recoveryRow.getByRole('button',{name:'放回输入框',exact:true}).click();
- await until(async()=>(await recoveryComposer.inputValue())==='保留我正在写的草稿\n\n'+recoveryText,'interrupted input restored without replacing draft');
- await recoveryRow.waitFor({state:'detached'});
- await ignoreRow.getByRole('button',{name:'忽略',exact:true}).click();await ignoreRow.waitFor({state:'detached'});
- assert.equal(requests.length,beforeRecoveryRequests,'recovery or dismissal made a model request');
- const resolved=await state();assert.equal(resolved.inputs.find(i=>i.id===recoveredIds[0]).state,'restored');assert.equal(resolved.inputs.find(i=>i.id===recoveredIds[1]).state,'dismissed');
- report.checks.interruptedRestoreAndDismissDoNotResendOrOverwriteDraft=true;
- await page.screenshot({path:path.join(dir,'interrupted-restored-to-draft.png')});
- await app.close();app=null;
- ({app,page}=await openInputTestApp(data,{auth:19777,meeting:18577}));page.on('pageerror',e=>report.errors.push(e.message));await select();
- const restarted=await state();assert.equal(restarted.inputs.find(i=>i.id===recoveredIds[0]).state,'restored');assert.equal(restarted.inputs.find(i=>i.id===recoveredIds[1]).state,'dismissed');
- assert.equal(await page.locator(`[data-input-id="${recoveredIds[0]}"]`).count(),0);assert.equal(await page.locator(`[data-input-id="${recoveredIds[1]}"]`).count(),0);
- assert.equal(requests.length,beforeRecoveryRequests);report.checks.resolvedInterruptionDoesNotReturnAfterRestart=true;
+ await until(async()=>{
+  const snapshot=await state();
+  return recoveredIds.every(id=>snapshot.inputs.some(item=>item.id===id&&item.state==='interrupted'));
+ },'both records remain in the ledger as interrupted');
+ assert.equal(await page.getByTestId('input-flow-recovery').count(),0);
+ for(const id of recoveredIds)assert.equal(await page.locator(`[data-input-id="${id}"]`).count(),0);
+ assert.equal(requests.length,beforeRecoveryRequests);
+ report.checks.interruptedRowsStayInLedgerWithoutAStaleComposerBanner=true;
  report.requestCount=requests.length;report.inputStates=after.inputs.map(({revision,state,transport})=>({revision,state,transport}));
 }catch(error){report.errors.push(error.stack);process.exitCode=1;if(page&&!page.isClosed())await page.screenshot({path:path.join(dir,'failure.png')}).catch(()=>{});}
 finally{

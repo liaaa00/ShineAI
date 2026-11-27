@@ -27,11 +27,42 @@ export function displayToolName(value, zh = true) {
   return aliases[short(value).toLowerCase()] || (/browser/i.test(value) ? '操作浏览器' : '调用工具');
 }
 
+const TURN_ERROR_RE = /^(?:API Error:\s*\d{3}\b|API Error:|Error:\s*(?:400|401|403|404|408|429|500|502|503|504|529)\b|Initialization failed:|会话启动失败|请求失败|Not logged in\s*·)/i;
+
+export function isTurnErrorMessage(message) {
+  if (!message || typeof message !== 'object') return false;
+  if (message.role === 'error' || message.isError === true || message.isApiErrorMessage === true) return true;
+  if (message.role !== 'assistant' && message.role !== 'system') return false;
+  if (message.isThinking || message.isDelta) return false;
+  const text = String(message.content || '').trim();
+  return Boolean(text && TURN_ERROR_RE.test(text));
+}
+
+export function turnEndedWithError(messages = []) {
+  const turn = currentTurn(messages);
+  const candidates = turn.messages.filter(message => {
+    if (!message || typeof message !== 'object') return false;
+    if (message.role === 'error') return true;
+    if ((message.role === 'assistant' || message.role === 'system') && !message.isThinking && !message.isDelta) {
+      return Boolean(String(message.content || '').trim() || message.isError || message.isApiErrorMessage);
+    }
+    return false;
+  });
+  const last = candidates.at(-1);
+  return isTurnErrorMessage(last);
+}
+
 // Translate known runtime notices only. Never rewrite paths, command output,
 // provider errors, or arbitrary assistant prose in a log or history entry.
-export function displayRuntimeActivity(text, zh = true) {
+export function displayRuntimeActivity(text, zh = true, context = null) {
+  const isTurnCompleted = /^Turn completed \(waiting for next input(?:, tokens: [\d,]+)?\)$/i.test(text);
+  if (isTurnCompleted) {
+    const failed = Boolean(context?.turnFailed || context?.sessionStatus === 'error' || (Array.isArray(context?.messages) && turnEndedWithError(context.messages)));
+    if (failed) return zh ? '本轮请求失败，请检查模型或配置后重试' : 'Turn failed — check model/config and retry';
+    if (zh) return '本轮回复已结束，等待下一条消息';
+    return text;
+  }
   if (!zh) return text;
-  if (/^Turn completed \(waiting for next input(?:, tokens: \d+)?\)$/i.test(text)) return '本轮回复已结束，等待下一条消息';
   if (/^(Thinking|Thinking\.\.\.|Waiting for model response)$/i.test(text)) return '正在等待模型返回';
   return text;
 }
@@ -94,8 +125,10 @@ export function deriveTaskProgress(input = {}) {
   const runningOp = active && (tool ? recorded || { name: tool.toolName, input: {}, at: timestamp(tool.startedAt) } : pendingOps.at(-1));
   const good = ops.filter(op => op.state === 'done').length, failed = ops.filter(op => op.state === 'failed').length;
   const hasDelta = turn.messages.some(message => message.role === 'assistant' && message.isDelta && !message.isThinking);
+  const answerFailed = ended && turnEndedWithError(input.messages);
   let stage = 'unknown', label, animate = false;
   if (status === 'error') { stage = 'failed'; label = zh ? '本轮执行失败' : 'Turn failed'; }
+  else if (answerFailed) { stage = 'failed'; label = zh ? '本轮请求失败，请检查模型或配置后重试' : 'Turn failed — check model/config and retry'; }
   else if (status === 'terminated') { stage = 'stopped'; label = zh ? '本轮已停止' : 'Turn stopped'; }
   else if (status === 'interrupted') { stage = 'interrupted'; label = zh ? '运行已中断，可继续会话' : 'Run interrupted'; }
   else if (waiting) { stage = 'waiting'; label = zh ? input.pendingAskQuestion ? '等待你的回答' : input.pendingPlanApproval ? '等待你确认计划' : '等待你确认操作' : 'Waiting for your response'; }
@@ -117,7 +150,7 @@ export function deriveTaskProgress(input = {}) {
   if (stage === 'complete' && allRelatedFailures.length) label = zh ? '本轮回复已结束，后台执行失败' : 'Reply ended · background task failed';
   // 与 WorkBuddy 对齐：过程信息由对话内的折叠头承载，输入框上方不再常驻状态框。
   // 这里只在「需要你介入」时保留一行轻提示：等待授权、等待回答、失败或后台任务未结束。
-  const needsAttention = !!(waiting || status === 'error' || status === 'terminated' || status === 'interrupted' || background.length > 0 || input.hasActiveAgents);
+  const needsAttention = !!(waiting || status === 'error' || answerFailed || status === 'terminated' || status === 'interrupted' || background.length > 0 || input.hasActiveAgents);
   const visible = needsAttention;
   const parts = [];
   if (background.length) parts.push(zh ? `${background.length} 个后台运行中` : `${background.length} in background`);

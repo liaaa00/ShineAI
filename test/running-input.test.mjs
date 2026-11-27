@@ -6,7 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {createRequire} from 'node:module';
 import {patchRunningInputMain,patchRunningInputRenderer,patchRunningInputPreload} from '../scripts/patch-running-input.mjs';
-import {pruneWithdrawnNotices,visibleInputFlowItems} from '../src/renderer/assets/dev-running-input.mjs';
+import {applyPendingDraft,createRetryTracker,pruneWithdrawnNotices,visibleInputFlowItems} from '../src/renderer/assets/dev-running-input.mjs';
 const require=createRequire(import.meta.url),flow=require('../src/main/extensions/running-input.cjs');
 const root=path.resolve(import.meta.dirname,'..');
 function setup(t,{native=true,hasPlan=true,beforeDispatch,database}={}){
@@ -87,11 +87,43 @@ test('network failure is retryable; historical markers and tool quotes do not in
  flow.beginRequest('s',{messages:[{role:'user',content:calls[0]}]});assert.equal(flow.snapshot('s').inputs[0].state,'sent');
  assert.deepEqual(flow.beginRequest('s',{messages:[{role:'user',content:calls[0]}]}),[]);assert.equal(flow.snapshot('s').inputs[0].id,r.inputId);
 });
-test('stop removes unsent envelopes and restart keeps them available without automatic replay',async t=>{
- const {manager,adapter,dir}=setup(t);await manager.sendMessage('s','do not lose this');
- await manager.abortSession('s');assert.equal(adapter.sessions.get('s').pendingMessages.length,0);
- assert.equal(flow.snapshot('s').inputs[0].state,'interrupted');
- flow.configureForTest(dir);assert.equal(flow.snapshot('s').inputs[0].state,'interrupted');assert.equal(flow.snapshot('s').inputs[0].text,'do not lose this');
+test('stop keeps confirmed unsent queue entries recoverable without replay',async t=>{
+ const {manager,adapter,dir,calls}=setup(t);
+ const {inputId}=await manager.sendMessage('s','do not lose this');
+ await manager.abortSession('s');
+ assert.equal(adapter.sessions.get('s').pendingMessages.length,0);
+ assert.deepEqual(flow.beginRequest('s',{messages:[{role:'user',content:calls[0]}]}),[]);
+ flow.configureForTest(dir);
+ const [stopped]=flow.snapshot('s').inputs;
+ assert.equal(stopped.state,'cancelled');
+ assert.equal(stopped.stoppedWhileQueued,true);
+ assert.equal(flow.needsReview('s'),false);
+ assert.deepEqual(visibleInputFlowItems([stopped]),[stopped]);
+ const handlers=new Map();flow.register({handle:(key,fn)=>handlers.set(key,fn)});
+ const resolve=handlers.get('dev:input-flow:resolve');
+ assert.equal(resolve({},'s',inputId,'ack-draft').success,false);
+ assert.equal(resolve({},'s',inputId,'restore').success,true);
+ assert.equal(resolve({},'s',inputId,'restore').success,true);
+ flow.configureForTest(dir);
+ const pending=flow.snapshot('s'),applied=new Set(),drafts={s:'A',b:'B'};
+ assert.equal(pending.inputs[0].pendingDraftRestore,true);
+ assert.equal(pending.inputs[0].resolvedAt,undefined);
+ assert.equal(resolve({},'s',inputId,'dismiss').success,false);
+ for(const id of ['b','s','s'])applyPendingDraft(id,pending,applied,drafts[id],text=>{drafts[id]=text;});
+ assert.deepEqual(drafts,{s:'A\n\ndo not lose this',b:'B'});
+ assert.equal(resolve({},'s',inputId,'ack-draft').success,true);
+ assert.equal(resolve({},'s',inputId,'restore').success,false);
+ assert.equal(flow.snapshot('s').inputs[0].state,'cancelled');
+ assert.deepEqual(visibleInputFlowItems(flow.snapshot('s').inputs),[]);
+});
+test('stopping an SDK handoff without queue ownership leaves delivery uncertain',async t=>{
+ const {manager}=setup(t,{native:false});
+ await manager.sendMessage('s','handoff');
+ await manager.abortSession('s');
+ const [item]=flow.snapshot('s').inputs;
+ assert.equal(item.state,'interrupted');
+ assert.equal(item.stoppedWhileQueued,undefined);
+ assert.deepEqual(visibleInputFlowItems([item]),[]);
 });
 test('restart preserves an adapter-only queued input as interrupted, not delivered',async t=>{
  const {manager,dir}=setup(t);await manager.sendMessage('s','pending before restart');
@@ -175,7 +207,9 @@ test('actual native update_plan accepts cancellation, requires matching input re
 test('patches remain idempotent on the current source and layout no longer floats into the plan',()=>{
  const main=fs.readFileSync(path.join(root,'src/main/index.js'),'utf8'),renderer=fs.readFileSync(path.join(root,'src/renderer/assets/index-0LVJEr5c.js'),'utf8'),preload=fs.readFileSync(path.join(root,'src/preload/index.js'),'utf8');
  assert.equal(patchRunningInputMain(main),main);assert.equal(patchRunningInputRenderer(renderer),renderer);assert.equal(patchRunningInputPreload(preload),preload);
- const prior=renderer.replace('useSendPreview(sessionId,messages2,reloadConversation)','useSendPreview(sessionId,messages2)');
+ const prior=renderer.replace('useSendPreview(sessionId,messages2,reloadConversation)','useSendPreview(sessionId,messages2)')
+    .replace('The AI is running. You can still send a message and it will be queued.', 'The AI is running; you can insert a new message directly. It is queued and inserted at the next tool-round boundary.')
+    .replace('AI 正在执行中，仍可发送新消息，消息将排队等待处理。', 'AI 正在执行中，可直接插入新消息，消息会排队并在工具轮边界插入执行。');
  assert.notEqual(prior,renderer);assert.equal(patchRunningInputRenderer(prior),renderer);
  assert.doesNotMatch(renderer,/absolute -top-10 left-0 right-0 flex justify-center/);
 });
@@ -244,6 +278,37 @@ test('merged recovery prompts and non-user queued data cannot be deleted as one 
  assert.equal(flow.cancelInput('s',inputId).success,false);assert.equal(adapter.inputStreams.get('s').queue.length,1);
 });
 
+test('withdrawal survives a switch and ledger reload, and appends only once to the original draft',async t=>{
+ const {manager,dir}=setup(t);
+ const {inputId}=await manager.sendMessage('s','撤回原文');
+ const handlers=new Map();flow.register({handle:(name,fn)=>handlers.set(name,fn)});
+ handlers.get('dev:input-flow:cancel')({},'s',inputId);
+ flow.configureForTest(dir);
+ const state=flow.snapshot('s'),applied=new Set(),drafts={s:'A草稿',b:'B草稿'};
+ const restore=(id,snapshot)=>applyPendingDraft(id,snapshot,applied,drafts[id],text=>{drafts[id]=text;});
+ assert.deepEqual(restore('b',state),[]);
+ assert.equal(drafts.b,'B草稿');
+ assert.deepEqual(restore('s',state),[inputId]);
+ assert.deepEqual(restore('s',state),[inputId]);
+ assert.equal(drafts.s,'A草稿\n\n撤回原文');
+ assert.equal(handlers.get('dev:input-flow:resolve')({},'s',inputId,'ack-draft').success,true);
+ assert.deepEqual(restore('s',flow.snapshot('s')),[]);
+});
+test('failed items stay actionable beyond the four-row queue preview',()=>{
+ const failed={id:'f',state:'failed'},queue=Array.from({length:6},(_,i)=>({id:String(i),state:'queued'}));
+ assert.deepEqual(visibleInputFlowItems([failed,...queue]),[failed,...queue.slice(-4)]);
+});
+test('overlapping retries release only their own row and block duplicate clicks',async()=>{
+ const tracker=createRetryTracker();let endA,endB,calls=0;
+ const first=tracker.run('a',()=>new Promise(resolve=>{endA=resolve;}),'failed');
+ const second=tracker.run('b',()=>new Promise(resolve=>{endB=resolve;}),'failed');
+ await tracker.run('a',()=>{calls++;},'failed');
+ assert.equal(calls,0);assert.equal(tracker.snapshot().get('b').busy,true);
+ endB({success:false,error:'B failed'});await second;
+ assert.equal(tracker.snapshot().get('a').busy,true);
+ endA({success:true});await first;
+ assert.equal(tracker.snapshot().has('a'),false);assert.equal(tracker.snapshot().get('b').error,'B failed');
+});
 test('cancel IPC validates the target and never cancels a different chat',async t=>{
  const {manager}=setup(t);const {inputId}=await manager.sendMessage('s','keep target scoped');
  const handlers=new Map();flow.register({handle:(name,fn)=>handlers.set(name,fn)});
@@ -260,6 +325,22 @@ test('a late adapter failure cannot revive a withdrawn message as retryable',asy
  const item=flow.snapshot('s').inputs[0];assert.equal(flow.cancelInput('s',item.id).removed,true);
  reject(Error('late failure'));await assert.rejects(sending,/late failure/);
  assert.equal(flow.snapshot('s').inputs[0].state,'cancelled');
+});
+
+test('old failed and stopped rows remain actionable past the recent-input limit',async t=>{
+ const {manager,calls,dir}=setup(t);
+ const failed=await manager.sendMessage('s','retry me');
+ flow.requestFailed('s',flow.beginRequest('s',{messages:[{role:'user',content:calls.at(-1)}]}));
+ const stopped=await manager.sendMessage('s','restore me');
+ await manager.abortSession('s');
+ for(let i=0;i<42;i++){
+  await manager.sendMessage('s','delivered '+i);
+  flow.beginRequest('s',{messages:[{role:'user',content:calls.at(-1)}]});
+ }
+ flow.configureForTest(dir);
+ const {inputs}=flow.snapshot('s');
+ assert.equal(inputs.length,40);
+ assert.deepEqual(visibleInputFlowItems(inputs).map(i=>i.id),[failed.inputId,stopped.inputId]);
 });
 
 test('withdrawal replay protection survives the recent-input limit and a restart',async t=>{

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -27,13 +28,37 @@ export async function completeOnboarding(page) {
   await page.locator('[data-onboarding-wizard-container][data-wizard-step="risk"]').getByRole('button').last().click();
   await page.locator('[data-onboarding-wizard-container]').waitFor({ state: 'hidden', timeout: 30000 });
 }
-export async function openTestApp(dataDir, ports = { auth: 19312, meeting: 18082 }, executablePath, extraEnv = {}) {
+export async function openIsolatedDevApp(dataDir, ports, extraEnv = {}) {
+  const home = path.join(dataDir, 'home');
+  const appData = path.join(home, 'app-data');
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(appData, { recursive: true });
+  const launcher = path.join(dataDir, 'test-launch.cjs');
+  const timingProbe = extraEnv.SHINEAI_TEST_WINDOW_TIMING === '1' ? `
+    globalThis.__testWindowShown = new Map();
+    app.on('browser-window-created', (_event, win) => {
+      const id = win.id;
+      const record = () => { if (!globalThis.__testWindowShown.has(id)) globalThis.__testWindowShown.set(id, Date.now()); };
+      win.once('show', record);
+      if (win.isVisible()) record();
+    });` : '';
+  fs.writeFileSync(launcher, `const { app } = require('electron');\n${timingProbe}\napp.setAsDefaultProtocolClient = () => false;\napp.setPath('home', ${JSON.stringify(home)});\napp.setPath('appData', ${JSON.stringify(appData)});\nrequire(${JSON.stringify(path.join(root, 'out/main/bootstrap.cjs'))});\n`);
+  return openTestApp(dataDir, ports, undefined, {
+    ...extraEnv, HOME: home, USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: appData,
+    SHINEAI_SKIP_WORKTREE_CLEANUP: '1'
+  }, [launcher, `--user-data-dir=${dataDir}`]);
+}
+
+export async function openTestApp(dataDir, ports = { auth: 19312, meeting: 18082 }, executablePath, extraEnv = {}, devArgs) {
   const env = { ...process.env, SHINEAI_DEV_BUTLER_DIR: path.join(dataDir, 'butler'), ...extraEnv, SHINEAI_DEV_USER_DATA_DIR: dataDir, SHINEAI_LOCAL_AUTH_PORT: String(ports.auth), SHINEAI_MEETING_GATEWAY_PORT: String(ports.meeting) };
   // Explicit legacy-install tests must also isolate the former development
   // edition's profile and ports; never fall through to the user's live data.
   if (executablePath) Object.assign(env, { SPECTRAI_DEV_USER_DATA_DIR: dataDir, SPECTRAI_LOCAL_AUTH_PORT: String(ports.auth), SPECTRAI_MEETING_GATEWAY_PORT: String(ports.meeting) });
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ executablePath: executablePath || path.join(root, '.runtime/electron/electron.exe'), args: executablePath ? [] : [root], cwd: executablePath ? path.dirname(executablePath) : root, env, timeout: 120000 });
+  delete env.CHROME_CRASHPAD_PIPE_NAME;
+  const devExecutable = process.env.SHINEAI_TEST_ELECTRON || path.join(root, '.runtime', 'electron',
+    process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : process.platform === 'win32' ? 'electron.exe' : 'electron');
+  const app = await _electron.launch({ executablePath: executablePath || devExecutable, args: executablePath ? [] : devArgs || [root], cwd: executablePath ? path.dirname(executablePath) : root, env, timeout: 120000 });
   try {
     // Keep animation frames available to screenshot/actionability checks while
     // Codex or another window covers the isolated test app on Windows.

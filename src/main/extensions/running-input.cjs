@@ -244,7 +244,7 @@ function withoutCancelled(id,messages) {
   const state=read(id),cancelled=new Set([...(state.cancelledInputIds||[]),...state.inputs.filter(i=>i.state==='cancelled').map(i=>i.id)]);
   return messages.filter(m=>m.role!=='user'||!tokens(m.content).some(t=>cancelled.has(t.id)));
 }
-function cancelInput(id,inputId) {
+function cancelInput(id,inputId,restoreToComposer=false) {
   validId(id);
   if(typeof inputId!=='string'||inputId.length>100)return {success:false,removed:false,error:'无效的消息编号'};
   const state=read(id),item=state.inputs.find(i=>i.id===inputId);
@@ -257,6 +257,7 @@ function cancelInput(id,inputId) {
   // No await between checking and splicing: queue consumption cannot interleave.
   for(const {owner,key}of locations)for(let i=owner[key].length-1;i>=0;i--)if(matchesInput(owner[key][i],item))owner[key].splice(i,1);
   item.state='cancelled';item.cancelledAt=new Date().toISOString();delete item.error;
+  if(restoreToComposer)item.pendingDraftRestore=true;
   state.cancelledInputIds=[...new Set([...(state.cancelledInputIds||[]),item.id])];
   const manager=findManager(id),session=manager.sessions.get(id),adapter=manager.resolveAdapter(session.provider),a=adapter.sessions?.get(id);
   // SDKs may emit a local conversation row before consuming their input stream.
@@ -285,7 +286,13 @@ function create(id,text,initialState='queued') {
   if (state.inputs.filter(i=>waiting.has(i.state)).length >= 30) throw Error('仍有过多消息等待投递，请先处理或清理队列');
   const item={id:randomUUID(),revision:++state.revision,text,state:initialState,createdAt:new Date().toISOString(),transport:'unknown'};
   state.inputs.push(item);
-  while(state.inputs.length>40){const index=state.inputs.findIndex(i=>!waiting.has(i.state));if(index<0)break;state.inputs.splice(index,1);}
+  // Keep actionable rows even when they alone exceed the recent-history budget.
+  while(state.inputs.length>40){
+    const index=state.inputs.findIndex(i=>!waiting.has(i.state) && i.state!=='failed' &&
+      !i.pendingDraftRestore && !(i.stoppedWhileQueued && !i.resolvedAt));
+    if(index<0)break;
+    state.inputs.splice(index,1);
+  }
   save(state);return item;
 }
 function change(id,inputId,patch) {
@@ -431,23 +438,53 @@ function installManager(manager) {
   };
   const abort=manager.abortSession;
   manager.abortSession=async function(id){
-    const state=read(id);removePending(id,state);
+    const state=read(id);
+    for(const item of state.inputs){
+      if(!waiting.has(item.state)||item.sentAt)continue;
+      const locations=pendingLocations(id,item);
+      if(!locations.length)continue;
+      for(const {owner,key} of locations)for(let i=owner[key].length-1;i>=0;i--){
+        if(matchesInput(owner[key][i],item))owner[key].splice(i,1);
+      }
+      item.state='cancelled';
+      item.cancelledAt=new Date().toISOString();
+      item.stoppedWhileQueued=true;
+      state.cancelledInputIds=[...new Set([...(state.cancelledInputIds||[]),item.id])];
+    }
+    removePending(id,state);
     for(const item of state.inputs)if(waiting.has(item.state))item.state='interrupted';
+    const session=this.sessions.get(id);
+    const adapter=session&&this.resolveAdapter(session.provider)?.sessions?.get(id);
+    for(const owner of [adapter,adapter?.adapter])if(Array.isArray(owner?.messages))owner.messages=withoutCancelled(id,owner.messages);
     save(state);
     this.emit('queue-update',id,this.getScheduledMessages(id));
     return abort.call(this,id);
   };
 }
 function register(ipcMain) {
-  ipcMain.handle('dev:input-flow:cancel',(_event,id,inputId)=>cancelInput(id,inputId));
+  ipcMain.handle('dev:input-flow:cancel',(_event,id,inputId)=>cancelInput(id,inputId,true));
   ipcMain.handle('dev:input-flow:resolve',(_event,id,inputId,action)=>{
     validId(id);
-    if(!['restore','dismiss'].includes(action))return {success:false,error:'无效的处理方式'};
+    if(!['restore','dismiss','ack-draft'].includes(action))return {success:false,error:'无效的处理方式'};
     const state=read(id),item=state.inputs.find(i=>i.id===inputId);
-    if(!item||!['submitted','interrupted'].includes(item.state))return {success:false,error:'这条消息已处理或不需要恢复'};
+    if(action==='ack-draft'){
+      if(item?.state!=='cancelled'||!item.pendingDraftRestore)return {success:false,error:'没有待写入的草稿'};
+      delete item.pendingDraftRestore;
+      item.resolvedAt=new Date().toISOString();
+      save(state);
+      return {success:true,inputId:item.id};
+    }
+    const stoppedWhileQueued=item?.state==='cancelled'&&item.stoppedWhileQueued&&!item.resolvedAt;
+    if(stoppedWhileQueued && action==='restore'){
+      if(!item.pendingDraftRestore){item.pendingDraftRestore=true;save(state);}
+      return {success:true,inputId:item.id};
+    }
+    if(item?.pendingDraftRestore)return {success:false,error:'正在恢复到草稿'};
+    if(!stoppedWhileQueued&&(!item||!['submitted','interrupted'].includes(item.state)))return {success:false,error:'这条消息已处理或不需要恢复'};
     if(withdrawalStatus(id,item).canCancel)return {success:false,error:'这条消息仍在本地队列，请使用撤回，避免重复发送'};
     const text=action==='restore'?item.text:undefined;
-    item.state=action==='restore'?'restored':'dismissed';item.resolvedAt=new Date().toISOString();
+    if(!stoppedWhileQueued)item.state=action==='restore'?'restored':'dismissed';
+    item.resolvedAt=new Date().toISOString();
     save(state);
     return {success:true,...text!==undefined?{text,inputId:item.id}:{}};
   });

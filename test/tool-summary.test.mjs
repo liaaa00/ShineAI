@@ -1,0 +1,121 @@
+// 工具行文案：断言与 WorkBuddy metaFold 中文文案逐字一致。
+// 依据：WorkBuddy 本地资源 im-cloud-assistant-host-Cnzf0x_7.js 的 fpe/Epe/Lpe 与 zh 文案表。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  toolGroup, toolVerb, toolObject, describeTool, describeToolGroup,
+  summarizeToolSegment, runningToolSummary, FALLBACK_SUMMARY,
+} from '../src/renderer/assets/dev-tool-summary.mjs';
+import { patchChatNoiseRenderer } from '../scripts/patch-chat-noise.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const bundle = fs.readFileSync(path.join(root, 'src/renderer/assets/index-0LVJEr5c.js'), 'utf8');
+const op = (toolName, toolInput = {}, result) => ({ toolUse: { toolName, toolInput }, result });
+
+test('tools fall into WorkBuddy groups', () => {
+  assert.equal(toolGroup('Read'), 'read');
+  assert.equal(toolGroup('Edit'), 'modify');
+  assert.equal(toolGroup('Write'), 'modify');
+  assert.equal(toolGroup('Grep'), 'search');
+  assert.equal(toolGroup('Bash'), 'command');
+  assert.equal(toolGroup('PowerShell'), 'command');
+  assert.equal(toolGroup('WebFetch'), 'research');
+  assert.equal(toolGroup('TaskUpdate'), 'plan');
+  assert.equal(toolGroup('Agent'), 'collab');
+  assert.equal(toolGroup('mcp__github__search'), 'external');
+  assert.equal(toolGroup('SomethingNew'), 'other');
+});
+
+test('single tool actions use WorkBuddy wording', () => {
+  assert.equal(toolVerb('Read'), '读取');
+  assert.equal(toolVerb('Edit'), '修改');
+  assert.equal(toolVerb('Bash'), '运行命令');
+  assert.equal(toolVerb('Grep'), '搜索代码');
+});
+
+test('a command never shows its text, exactly like WorkBuddy', () => {
+  assert.equal(toolObject({ command: 'npm run build' }, 'Bash'), '');
+  assert.equal(describeTool('Bash', { command: 'rm -rf dist && npm run build' }), '运行命令');
+  assert.equal(describeToolGroup([op('PowerShell', { command: 'Get-Process' })]), '运行命令');
+});
+
+test('a single tool with a target reads「动作 目标」', () => {
+  assert.equal(describeTool('Read', { file_path: 'D:/a/01-collapsed.png' }), '读取 01-collapsed.png');
+  assert.equal(describeTool('Edit', { file_path: 'D:/projects/lite-hr/docs/prd/PRD-V0.2.md' }), '修改 PRD-V0.2.md');
+  assert.equal(describeTool('Edit', {}), '修改文件');
+  assert.equal(describeTool('Read', {}), '查看相关文件');
+});
+
+test('targets follow WorkBuddy path, url and text shortening', () => {
+  assert.equal(toolObject({ file_path: 'file:///D:/a/b/c.md?x=1' }, 'Read'), 'c.md');
+  assert.equal(toolObject({ url: 'https://docs.example.com/a/b?c' }, 'WebFetch'), 'docs.example.com');
+  assert.equal(toolObject({ pattern: 'isWeakProcessNarration' }, 'Grep'), 'isWeakProcessNarration');
+  assert.equal(toolObject({ pattern: '版本说明与接口文档需要同步更新到最新的版本' }, 'Grep'), '版本说明与接口文档需要同步更新到…');
+});
+
+test('same-group runs use the group template', () => {
+  assert.equal(describeToolGroup([op('Edit', { file_path: 'D:/a/x.md' }), op('Write', { file_path: 'D:/a/PRD.md' })]), '修改PRD.md');
+  assert.equal(describeToolGroup([op('Read', { file_path: 'D:/a/x.md' }), op('Read', { file_path: 'D:/a/y.md' })]), '查看 y.md');
+  assert.equal(describeToolGroup([op('Bash', { command: 'a' }), op('Bash', { command: 'b' })]), '运行命令');
+});
+
+test('mixed runs use two group verbs and the last target', () => {
+  assert.equal(
+    describeToolGroup([op('Edit', { file_path: 'D:/a/chat-noise-preview.mjs' }), op('Bash', { command: 'node x' })]),
+    '修改、运行校验：chat-noise-preview.mjs',
+  );
+  // 数量多的组在前；数量相同保持首次出现顺序。
+  assert.equal(
+    describeToolGroup([op('Bash'), op('Read', { file_path: 'D:/a/a.md' }), op('Read', { file_path: 'D:/a/b.md' })]),
+    '查看文件、运行校验：b.md',
+  );
+});
+
+test('mixed runs without any target fall back to the largest group or a category count', () => {
+  assert.equal(describeToolGroup([op('Bash'), op('Bash'), op('TaskUpdate')]), '运行命令');
+  assert.equal(describeToolGroup([op('Bash'), op('TaskUpdate'), op('Agent'), op('ImageGen')]), '4 类操作');
+});
+
+test('unclassifiable runs show the WorkBuddy fallback line', () => {
+  assert.equal(FALLBACK_SUMMARY, '继续处理任务过程');
+  assert.equal(describeToolGroup([op('SomethingNew')]), '继续处理任务过程');
+  assert.equal(describeToolGroup([]), '继续处理任务过程');
+});
+
+test('running lines read「正在…」but the fallback stays as is', () => {
+  assert.equal(runningToolSummary('运行命令'), '正在运行命令');
+  assert.equal(runningToolSummary(FALLBACK_SUMMARY), FALLBACK_SUMMARY);
+});
+
+test('a segment reports its icon group and failures for the red mark', () => {
+  const failed = summarizeToolSegment([op('Bash', {}, { isError: true }), op('Read', { file_path: 'D:/a/b.md' }, { isError: false })]);
+  assert.equal(failed.failed, 1);
+  assert.equal(summarizeToolSegment([op('Bash'), op('Bash'), op('Read')]).group, 'command');
+  assert.equal(summarizeToolSegment([op('Read', {}, {})]).failed, 0);
+});
+
+test('the bundle renders one grey line per tool run with a red failure mark', () => {
+  assert.ok(bundle.includes('import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";'));
+  assert.ok(bundle.includes('    return toolSegment.text;'), 'settled lines show only the summary text');
+  assert.ok(!bundle.includes('t2("toolGroup.ranOperations", { count: toolCount })'), 'no operation count');
+  assert.ok(bundle.includes('if (effectiveActive) return runningToolSummary(toolSegment.text);'));
+  assert.ok(bundle.includes('"data-failed": toolSegment.failed > 0 ? "true" : "false"'));
+  assert.ok(bundle.includes('wb-tool-failed text-tiny text-accent-red'));
+  assert.ok(!bundle.includes('children: "MIXED" })'), 'the MIXED badge is replaced');
+});
+
+test('tool runs separated by any message are no longer merged', () => {
+  assert.ok(bundle.includes('break; /* wb-no-bridge-merge'));
+});
+
+test('the live turn shows the whole process and the turn header says 已处理 / 已完成', () => {
+  assert.ok(bundle.includes('if (lightCollapseLastTurn) continue; /* wb-show-live-turn */'));
+  assert.ok(bundle.includes('processed: "已完成",\n  processing: "已处理"'));
+});
+
+test('the noise patch stays idempotent', () => {
+  assert.equal(patchChatNoiseRenderer(bundle), bundle);
+});

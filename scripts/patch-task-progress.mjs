@@ -37,7 +37,23 @@ export function patchTaskProgressRenderer(source) {
   source = source.replace('allCompleted: "全部完成",', 'allCompleted: "计划步骤已完成",');
   source = source.replace('allCompleted: "All done",', 'allCompleted: "Plan steps completed",');
   source = source.replace('  alwaysReplyInChinese: false,', '  alwaysReplyInChinese: true,');
-  source = once(source, '  if (!detail2.includes("[object Object]")) return detail2;', '  if (!detail2.includes("[object Object]")) return displayRuntimeActivity(detail2, instance.language.startsWith("zh"));');
+  source = once(source, 'function getFilteredActivity(activity2) {', 'function getFilteredActivity(activity2, context2) {');
+  if (!source.includes('displayRuntimeActivity(detail2, instance.language.startsWith("zh"), context2)')) {
+    const prevCall = '  if (!detail2.includes("[object Object]")) return displayRuntimeActivity(detail2, instance.language.startsWith("zh"));';
+    const baseCall = '  if (!detail2.includes("[object Object]")) return detail2;';
+    const nextCall = '  if (!detail2.includes("[object Object]")) return displayRuntimeActivity(detail2, instance.language.startsWith("zh"), context2);';
+    source = source.includes(prevCall) ? once(source, prevCall, nextCall) : once(source, baseCall, nextCall);
+  }
+  source = once(
+    source,
+    '  const lastActivity = useSessionStore((state2) => state2.lastActivities[sessionId]);',
+    '  const lastActivity = useSessionStore((state2) => state2.lastActivities[sessionId]);\n  const sessionMessages = useSessionStore((state2) => state2.conversations[sessionId]);'
+  );
+  source = once(
+    source,
+    '  const activityText = getFilteredActivity(lastActivity);',
+    '  const activityText = getFilteredActivity(lastActivity, { sessionStatus: session2.status, messages: sessionMessages });'
+  );
   return source;
 }
 

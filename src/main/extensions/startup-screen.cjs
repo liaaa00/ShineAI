@@ -8,7 +8,7 @@ const SCHEME='shineai-startup';
 const PREVIEW='https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/f1/46/4b/f1464b16-811a-06a2-ea7e-3e4d323a39f0/mzaf_7567213402739821401.plus.aac.p.m4a';
 const TYPES={'.mp3':'audio/mpeg','.m4a':'audio/mp4','.wav':'audio/wav','.ogg':'audio/ogg'};
 const validId=id=>typeof id==='string'&&/^[a-f0-9]{32}\.(mp3|m4a|wav|ogg)$/.test(id);
-const defaults=()=>({version:1,enabled:true,frequency:'always',theme:'system',duration:'cinematic',music:'silent',volume:20,audioId:null});
+const defaults=()=>({version:1,enabled:false,frequency:'always',theme:'system',duration:'cinematic',music:'silent',volume:20,audioId:null});
 function normalize(input){
  if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.enabled!=='boolean')throw Error('启动动画设置无效');
  const out=defaults();out.enabled=input.enabled;

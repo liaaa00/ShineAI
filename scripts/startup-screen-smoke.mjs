@@ -1,23 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
-import {root,openTestApp,completeOnboarding,waitForStartupHandoff} from './electron-test-helper.mjs';
+import {root,openIsolatedDevApp,completeOnboarding,waitForStartupHandoff} from './electron-test-helper.mjs';
 const {defaults}=createRequire(import.meta.url)('../src/main/extensions/startup-screen.cjs');
-const artifacts=path.join(root,'artifacts/startup-screen');fs.mkdirSync(artifacts,{recursive:true});
-const data=path.join(root,'.test-data','startup-'+Date.now());fs.mkdirSync(path.join(data,'startup-screen'),{recursive:true});
-fs.writeFileSync(path.join(data,'startup-screen/settings.json'),JSON.stringify({...defaults(),duration:'cinematic',theme:'dark'}));
+const artifacts=path.join(process.env.FEIBO_TMP || path.join(root,'artifacts'),'startup-screen');fs.mkdirSync(artifacts,{recursive:true});
+const data=path.join(process.env.FEIBO_TMP || path.join(root,'.test-data'),'startup-'+Date.now());fs.mkdirSync(path.join(data,'startup-screen'),{recursive:true});
+fs.writeFileSync(path.join(data,'startup-screen/settings.json'),JSON.stringify({...defaults(),enabled:true,duration:'cinematic',theme:'dark'}));
 const report={buildFingerprint:JSON.parse(fs.readFileSync(path.join(root,'artifacts/build-manifest.json'),'utf8')).fingerprint,checks:{},errors:[],scope:'Real isolated Electron UI: full cinematic acts and automatic finish, local WAV playback, optional --real-preview Apple clip playback (muted), mocked preview failure and restart persistence. No user profile changes or model requests.'};
-const backups=[];let app,page,cdp,remoteRequests=0;
-async function open(){({app,page}=await openTestApp(data,{auth:19692,meeting:18492}));app.process().stderr.on('data',chunk=>fs.appendFileSync(path.join(artifacts,'isolated-runtime.log'),chunk));cdp=await page.context().newCDPSession(page);for(const p of app.windows()){p.on('pageerror',e=>report.errors.push(e.message));p.on('request',r=>{if(r.url().includes('audio-ssl.itunes.apple.com'))remoteRequests++;});}}
+let app,page,cdp,remoteRequests=0;
+async function open(){({app,page}=await openIsolatedDevApp(data,{auth:19692,meeting:18492},{SHINEAI_TEST_LANGUAGE:'zh-CN'}));app.process().stderr.on('data',chunk=>fs.appendFileSync(path.join(artifacts,'isolated-runtime.log'),chunk));cdp=await page.context().newCDPSession(page);for(const p of app.windows()){p.on('pageerror',e=>report.errors.push(e.message));p.on('request',r=>{if(r.url().includes('audio-ssl.itunes.apple.com'))remoteRequests++;});}}
 async function capture(name,target=page){const session=target===page?cdp:await target.context().newCDPSession(target);const result=await session.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,optimizeForSpeed:true});fs.writeFileSync(path.join(artifacts,name),Buffer.from(result.data,'base64'));if(target!==page)await session.detach();}
 async function handedOff(){await waitForStartupHandoff(page);let visible=false;for(let n=0;n<40;n++){visible=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/renderer/index.html'))?.isVisible());if(visible)break;await page.waitForTimeout(100);}assert.equal(visible,true,JSON.stringify(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().map(w=>({id:w.id,url:w.webContents.getURL(),visible:w.isVisible()})))));assert.equal(app.windows().filter(p=>p.url().includes('/renderer/startup.html')).length,0);assert.equal(await page.locator('#shine-startup').count(),0);}
 async function gone(){await page.locator('#shine-startup').waitFor({state:'detached',timeout:35000});assert.equal(await page.locator('#root').evaluate(e=>e.inert),false);}
 async function saved(){await page.waitForFunction(()=>document.querySelector('.shine-startup-settings [role=status]')?.textContent==='已保存到本机'&& !document.querySelector('[data-action=startup-preview]')?.disabled);}
 async function preview(){await page.locator('[data-action=startup-preview]').click();await page.locator('#shine-startup').waitFor();await page.waitForFunction(()=>getComputedStyle(document.querySelector('#shine-startup')).opacity==='1');}
 try{
- for(const scheme of ['shineai-dev','claudeops-dev']){const key='HKCU\\Software\\Classes\\'+scheme,file=path.join(artifacts,scheme+'.reg');try{execFileSync('reg.exe',['export',key,file,'/y'],{stdio:'ignore',windowsHide:true});backups.push({key,file});}catch{backups.push({key});}}
  await open();
  const opening=app.windows().find(p=>p.url().includes('/renderer/startup.html'));assert.ok(opening,'Earliest loading window must be the new cinematic');
  await opening.locator('#shine-startup').waitFor();
@@ -96,4 +94,4 @@ try{
  await app.close();app=null;await open();await handedOff();const restored=await page.evaluate(()=>window.development.startup.get());assert.equal(restored.config.frequency,'daily');assert.equal(restored.config.theme,'light');assert.equal(restored.audio.id,snapshot.audio.id);report.checks.dailyFrequencyAndMusicPersistWithoutChangingAppearance=true;
  await page.evaluate(async()=>{const s=await window.development.startup.get();await window.development.startup.save({...s.config,enabled:false,frequency:'always'});});await app.close();app=null;await open();await handedOff();report.checks.disabledOpeningStaysDisabledAfterRestart=true;
 }catch(error){report.errors.push(error.stack);if(app)report.failedContext=await page.evaluate(()=>window.development.startup.launchContext()).catch(()=>null);process.exitCode=1;if(page&&!page.isClosed())await capture('failure.png').catch(()=>{});}
-finally{if(app)await app.close();for(const {key,file}of backups){try{execFileSync('reg.exe',['delete',key,'/f'],{stdio:'ignore',windowsHide:true});}catch{}if(file)execFileSync('reg.exe',['import',file],{stdio:'ignore',windowsHide:true});}fs.writeFileSync(path.join(artifacts,'report.json'),JSON.stringify(report,null,2)+'\n');if(report.applePreview)fs.writeFileSync(path.join(artifacts,'real-preview-report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));}
+finally{if(app)await app.close();fs.writeFileSync(path.join(artifacts,'report.json'),JSON.stringify(report,null,2)+'\n');if(report.applePreview)fs.writeFileSync(path.join(artifacts,'real-preview-report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));}

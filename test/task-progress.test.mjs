@@ -14,8 +14,30 @@ test('tool aliases and elapsed time are readable Chinese', () => {
   assert.equal(displayToolName('unknown'), '调用工具');
   assert.equal(formatTaskElapsed(402), '6 分 42 秒');
   assert.equal(displayRuntimeActivity('Turn completed (waiting for next input, tokens: 314)'), '本轮回复已结束，等待下一条消息');
+  assert.equal(displayRuntimeActivity('Turn completed (waiting for next input, tokens: 1,234)'), '本轮回复已结束，等待下一条消息');
+  assert.equal(
+    displayRuntimeActivity('Turn completed (waiting for next input, tokens: 0)', true, {
+      sessionStatus: 'waiting_input',
+      messages: [user, { role: 'assistant', content: 'API Error: 400 {"error":{"message":"claude-opus-5-5 requires adaptive thinking"}}', timestamp: 103000 }]
+    }),
+    '本轮请求失败，请检查模型或配置后重试'
+  );
+  assert.equal(
+    displayRuntimeActivity('Turn completed (waiting for next input, tokens: 0)', true, {
+      sessionStatus: 'error',
+      messages: [user, answer]
+    }),
+    '本轮请求失败，请检查模型或配置后重试'
+  );
   assert.equal(displayRuntimeActivity('npm run test'), 'npm run test');
   assert.equal(displayRuntimeActivity('Thinking', false), 'Thinking');
+});
+test('an API error assistant reply surfaces as failed instead of normal completion', () => {
+  const apiErr = { role: 'assistant', content: 'API Error: 400 {"error":{"message":"requires adaptive thinking"}}', timestamp: 103000 };
+  const p = derive({ status: 'waiting_input', messages: [user, apiErr] });
+  assert.equal(p.stage, 'failed');
+  assert.equal(p.visible, true);
+  assert.match(p.label, /失败/);
 });
 test('runtime counts come from actual uses and results, not plan or percentages', () => {
   const p = derive({ messages: [user, use('a', 'Read'), result('a'), use('b')] });

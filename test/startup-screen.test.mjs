@@ -7,7 +7,8 @@ import {createRequire} from 'node:module';
 import {patchStartupPreload,patchStartupRenderer,patchStartupMain} from '../scripts/patch-startup-screen.mjs';
 const {defaults,normalize,sniff,validId,registerStartupScreen}=createRequire(import.meta.url)('../src/main/extensions/startup-screen.cjs');
 test('startup defaults are silent; config rejects arbitrary music URLs and paths',()=>{
- assert.equal(defaults().music,'silent');assert.equal(defaults().enabled,true);
+ assert.equal(defaults().music,'silent');assert.equal(defaults().enabled,false);
+ assert.equal(normalize({...defaults(),enabled:true}).enabled,true);
  assert.deepEqual(normalize(defaults()),defaults());
  for(const value of [{music:'https://attacker.invalid/x.mp3'},{volume:NaN},{volume:101},{audioId:'../x.mp3'},{music:'local'},{enabled:'true'},{theme:'automatic'}])assert.throws(()=>normalize({...defaults(),...value}));
  assert.equal(validId('a'.repeat(32)+'.mp3'),true);assert.equal(validId('a'.repeat(32)+'.mp3/../settings.json'),false);
