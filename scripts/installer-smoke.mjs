@@ -75,10 +75,16 @@ try {
   passed('allApplicationFilesExtracted');
   const nodeEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   const cliVersions = {};
-  for (const [name, entry] of Object.entries({ claude: '@anthropic-ai/claude-agent-sdk/cli.js', codex: '@openai/codex/bin/codex.js' })) {
-    cliVersions[name] = (await run(executable, [path.join(appRoot, 'node_modules', entry), '--version'], { env: nodeEnv, cwd: installDir })).trim();
-    assert.ok(cliVersions[name]);
+  const bundledClaudeNative = path.join(appRoot, 'node_modules', `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`, process.platform === 'win32' ? 'claude.exe' : 'claude');
+  const bundledClaudeJs = path.join(appRoot, 'node_modules', '@anthropic-ai/claude-agent-sdk/cli.js');
+  if (fs.existsSync(bundledClaudeNative)) {
+    cliVersions.claude = (await run(bundledClaudeNative, ['--version'], { cwd: installDir })).trim();
+  } else {
+    cliVersions.claude = (await run(executable, [bundledClaudeJs, '--version'], { env: nodeEnv, cwd: installDir })).trim();
   }
+  assert.ok(cliVersions.claude);
+  cliVersions.codex = (await run(executable, [path.join(appRoot, 'node_modules', '@openai/codex/bin/codex.js'), '--version'], { env: nodeEnv, cwd: installDir })).trim();
+  assert.ok(cliVersions.codex);
   report.cliVersions = cliVersions;
   passed('bundledClaudeAndCodexCliLaunchWithoutSystemNode');
   ({ app, page } = await openTestApp(dataDir, { auth: 19331, meeting: 18101 }, executable));

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { configureAuthentication } = createRequire(import.meta.url)('../src/main/extensions/claude-auth.cjs');
+const { resolveSdkBundledCliPath, buildCliSpawnSpec } = createRequire(import.meta.url)('../src/main/extensions/claude-bundled-cli.cjs');
 fs.mkdirSync(path.join(root, '.test-data'), { recursive: true });
 const dir = fs.mkdtempSync(path.join(root, '.test-data', 'claude-auth-'));
 const workspace = path.join(dir, 'workspace');
@@ -42,8 +43,10 @@ try {
   for (const file of [path.join(configDir, 'settings.json'), path.join(workspace, '.claude/settings.json'), path.join(workspace, '.claude/settings.local.json')]) fs.writeFileSync(file, JSON.stringify(stale));
   const options = configureAuthentication({ apiKey: 'local-selected-key', apiBaseUrl: `http://127.0.0.1:${server.address().port}` }, { env: { ...process.env, ...stale.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', ...(process.platform === 'win32' ? { CLAUDE_CODE_GIT_BASH_PATH: path.join(root, 'resources/git-bash/bin/bash.exe') } : {}) } });
   delete options.env.ELECTRON_RUN_AS_NODE;
-  const cli = path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk/cli.js');
-  const child = spawn(process.execPath, [cli, '-p', 'Reply OK. Do not use tools.', '--output-format', 'json', '--model', 'claude-sonnet-4-6', '--max-turns', '1', '--tools', '', '--setting-sources', 'user,project,local', '--settings', JSON.stringify(options.settings)], { cwd: workspace, env: options.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const cli = resolveSdkBundledCliPath({ cwd: root });
+  assert.ok(cli, 'Bundled Claude CLI must be resolvable');
+  const spec = buildCliSpawnSpec(cli, ['-p', 'Reply OK. Do not use tools.', '--output-format', 'json', '--model', 'claude-sonnet-4-6', '--max-turns', '1', '--tools', '', '--setting-sources', 'user,project,local', '--settings', JSON.stringify(options.settings)], { env: options.env, nodeExecutable: process.execPath });
+  const child = spawn(spec.command, spec.args, { cwd: workspace, env: spec.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.stdout.on('data', data => { output += data; });
   let errors = '';

@@ -25,10 +25,14 @@ const appRoot = path.resolve(path.dirname(exe), '../Resources/app');
 const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
 execFileSync(exe, ['-e', `const r=require('node:module').createRequire(${JSON.stringify(path.join(appRoot, 'package.json'))}); const d=new (r('better-sqlite3'))(':memory:'); if(d.prepare('select 42 as n').get().n!==42)process.exit(2);d.close();const p=r('node-pty').spawn('/bin/sh',['-c','echo shineai-pty-ok'],{env:process.env});let out='';p.onData(s=>out+=s);p.onExit(e=>process.exit(e.exitCode || (out.includes('shineai-pty-ok')?0:1)));setTimeout(()=>process.exit(3),15000).unref();`], { env, timeout: 25000 });
 checks.nativeDatabaseAndRealTerminal = true;
-for (const cli of ['@anthropic-ai/claude-agent-sdk/cli.js', '@openai/codex/bin/codex.js']) {
-  const version = execFileSync(exe, [path.join(appRoot, 'node_modules', cli), '--version'], { env, timeout: 60000 }).toString().trim();
-  assert.ok(version); checks[cli] = version;
-}
+const bundledClaudeNative = path.join(appRoot, 'node_modules', `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`, 'claude');
+const bundledClaudeJs = path.join(appRoot, 'node_modules', '@anthropic-ai/claude-agent-sdk/cli.js');
+const claudeVersion = fs.existsSync(bundledClaudeNative)
+  ? execFileSync(bundledClaudeNative, ['--version'], { timeout: 60000 }).toString().trim()
+  : execFileSync(exe, [bundledClaudeJs, '--version'], { env, timeout: 60000 }).toString().trim();
+assert.ok(claudeVersion); checks['@anthropic-ai/claude-agent-sdk'] = claudeVersion;
+const codexVersion = execFileSync(exe, [path.join(appRoot, 'node_modules', '@openai/codex/bin/codex.js'), '--version'], { env, timeout: 60000 }).toString().trim();
+assert.ok(codexVersion); checks['@openai/codex/bin/codex.js'] = codexVersion;
 let app;
 try {
   const opened = await openTestApp(path.join(root, '.test-data/mac-package'), { auth: 19471, meeting: 18241 }, exe);

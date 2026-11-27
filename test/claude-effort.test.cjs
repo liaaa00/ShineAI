@@ -1,16 +1,59 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { configureQueryOptions, setSessionEffort, synchronizeBeforeInput, selectedEffort } = require('../src/main/extensions/claude-effort.cjs');
+const { configureQueryOptions, setSessionEffort, synchronizeBeforeInput, selectedEffort, requiresAdaptiveThinkingOverride } = require('../src/main/extensions/claude-effort.cjs');
+const { rewriteMessagesBody, installFetchShim } = require('../src/main/extensions/claude-adaptive-shim.cjs');
 function adapter(config) { return { sessionEfforts: new Map(), sessionConfigs: new Map([['test', config]]), sdkQueries: new Map(), sessions: new Map() }; }
 test('Claude custom model aliases forward explicit effort and override stale inherited effort', () => {
   const config = { model: 'claude-opus-5-5', reasoningEffort: 'high' };
   const instance = adapter(config);
-  const result = configureQueryOptions(instance, 'test', config, { env: { ANTHROPIC_BASE_URL: 'https://relay.example', CLAUDE_CODE_EFFORT_LEVEL: 'low' } });
+  const result = configureQueryOptions(instance, 'test', config, {
+    pathToClaudeCodeExecutable: 'D:/app/node_modules/@anthropic-ai/claude-agent-sdk/cli.js',
+    env: { ANTHROPIC_BASE_URL: 'https://relay.example', CLAUDE_CODE_EFFORT_LEVEL: 'low' }
+  });
   assert.equal(result.effort, 'high');
   assert.equal(result.env.CLAUDE_CODE_EFFORT_LEVEL, 'high');
   assert.equal(result.env.CLAUDE_CODE_ALWAYS_ENABLE_EFFORT, '1');
   assert.equal(result.settings.env.CLAUDE_CODE_EFFORT_LEVEL, 'high');
   assert.equal(result.settings.env.CLAUDE_CODE_ALWAYS_ENABLE_EFFORT, '1');
+  assert.deepEqual(result.thinking, { type: 'adaptive' });
+  assert.ok(Array.isArray(result.executableArgs) && result.executableArgs.includes('-r'));
+});
+test('newer 5.x/4.8+ Claude models attach adaptive shim only for bundled JS CLI and never for native binaries', () => {
+  assert.equal(requiresAdaptiveThinkingOverride('claude-opus-5-5'), true);
+  assert.equal(requiresAdaptiveThinkingOverride('claude-sonnet-5-0'), true);
+  assert.equal(requiresAdaptiveThinkingOverride('claude-opus-4-8'), true);
+  assert.equal(requiresAdaptiveThinkingOverride('claude-opus-4-7'), false);
+  assert.equal(requiresAdaptiveThinkingOverride('claude-haiku-4-5-20251001'), false);
+
+  const nativeOpts = configureQueryOptions(adapter({ model: 'claude-opus-5-5' }), 'test', { model: 'claude-opus-5-5' }, {
+    pathToClaudeCodeExecutable: 'D:/node/node_modules/@anthropic-ai/claude-code/bin/claude.exe',
+    env: {}
+  });
+  assert.deepEqual(nativeOpts.thinking, { type: 'adaptive' });
+  assert.equal(nativeOpts.executableArgs, undefined);
+
+  const disabledOpts = configureQueryOptions(adapter({ model: 'claude-opus-5-5' }), 'test', { model: 'claude-opus-5-5' }, {
+    pathToClaudeCodeExecutable: 'D:/app/node_modules/@anthropic-ai/claude-agent-sdk/cli.js',
+    env: { CLAUDE_CODE_DISABLE_THINKING: '1' }
+  });
+  assert.equal(disabledOpts.thinking, undefined);
+  assert.equal(disabledOpts.executableArgs, undefined);
+});
+test('adaptive fetch shim rewrites enabled thinking to adaptive only for newer Claude models', async () => {
+  const opusBody = JSON.stringify({ model: 'claude-opus-5-5', thinking: { type: 'enabled', budget_tokens: 31999, display: 'summarized' } });
+  const rewritten = JSON.parse(rewriteMessagesBody(opusBody));
+  assert.deepEqual(rewritten.thinking, { type: 'adaptive', display: 'summarized' });
+
+  const haikuBody = JSON.stringify({ model: 'claude-haiku-4-5-20251001', thinking: { type: 'enabled', budget_tokens: 4000 } });
+  assert.equal(rewriteMessagesBody(haikuBody), haikuBody);
+
+  const seen = [];
+  const fakeHost = { fetch: async (url, init) => { seen.push({ url, body: init?.body }); return { ok: true }; } };
+  installFetchShim(fakeHost);
+  await fakeHost.fetch('https://relay.example/v1/messages?beta=true', { method: 'POST', body: opusBody });
+  await fakeHost.fetch('https://relay.example/v1/messages?beta=true', { method: 'POST', body: haikuBody });
+  assert.deepEqual(JSON.parse(seen[0].body).thinking, { type: 'adaptive', display: 'summarized' });
+  assert.deepEqual(JSON.parse(seen[1].body).thinking, { type: 'enabled', budget_tokens: 4000 });
 });
 test('default and official Claude sessions preserve model capability detection', () => {
   for (const config of [{}, { reasoningEffort: 'medium', apiBaseUrl: 'https://api.anthropic.com' }]) {

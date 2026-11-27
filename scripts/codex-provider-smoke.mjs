@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
-import { root, openTestApp, completeOnboarding } from './electron-test-helper.mjs';
+import { root, openIsolatedDevApp, completeOnboarding } from './electron-test-helper.mjs';
 
 const requests = [];
 const responseDelayMs = Number(process.env.CODEX_PROBE_SLOW_MS || 0);
@@ -30,7 +30,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const dataDir = path.join(root, '.test-data', `codex-probe-${Date.now()}`);
 let application;
 try {
-  const { app, page } = await openTestApp(dataDir, { auth: 19321, meeting: 18091 });
+  const { app, page } = await openIsolatedDevApp(dataDir, { auth: 19321, meeting: 18091 });
   application = app;
   assert.ok(page, 'development renderer opened');
   await page.waitForFunction(() => window.shineAI?.provider?.testApi, undefined, { timeout: 120000 });
