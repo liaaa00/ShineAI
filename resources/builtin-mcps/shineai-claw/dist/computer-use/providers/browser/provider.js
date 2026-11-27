@@ -1,3 +1,4 @@
+import { executeTransfer } from "./shine-file-transfers.mjs";
 import { CdpError, CdpHttpClient, CdpSession } from './cdp-client.js';
 import { buildActionExpression, buildDomSnapshotExpression, buildElementStateExpression, buildFindElementExpression } from './dom-scripts.js';
 import { ensureDebugBrowser } from './ensure-debug-browser.js';
@@ -55,6 +56,7 @@ export class BrowserDomCdpProvider {
     }
     async executeAction(action, target) {
         const normalizedInput = coerceBrowserAction(action);
+        /* shine-browser-transfers */ if (normalizedInput.type === 'upload' || normalizedInput.type === 'download') return executeTransfer(this, normalizedInput, target, CdpSession);
         if (normalizedInput.type === 'navigate') {
             return await this.navigateUrl(normalizedInput, target);
         }
@@ -170,7 +172,8 @@ export class BrowserDomCdpProvider {
                 hover: 'thin',
                 menu: 'thin',
                 contextMenu: 'thin',
-                upload: 'fallback',
+                upload: 'project-files',
+                download: 'completion-event',
                 navigate: 'native',
                 reload: 'native',
                 back: 'native',
@@ -187,13 +190,13 @@ export class BrowserDomCdpProvider {
                 ],
                 permissions: [
                     'Chrome/Edge/Brave must expose a remote debugging endpoint such as --remote-debugging-port=9222.',
-                    'File upload requires explicit local file permission and DOM.setFileInputFiles; the current provider returns a fallback suggestion.',
+                    'Upload uses DOM.setFileInputFiles only for regular files within the current project (real paths checked). Existing browser action approval still applies.',
                 ],
                 userGesture: [
                     'DOM click/input runs with Runtime.evaluate userGesture=true, but browser-gated flows such as clipboard, popups, downloads or passkeys may still require foreground or a Playwright/CDP Input fallback.',
                 ],
                 upload: [
-                    'Thin interface is modeled as action=upload with files[], but the safe implementation is intentionally deferred to a permission-aware path.',
+                    'Use browser_execute_action with action={type:upload,selector:{css:input[type=file]},files:[projectFile]}. It verifies selected file names and sizes; separately submit and verify server acceptance. For downloads use type:download with the download button selector and timeoutMs (max30000). It waits for a completed/canceled browser event, preserves save dialogs, and never infers file path or content hash.',
                 ],
             },
             fallbackOrder: ['browser-dom-cdp', 'playwright-with-existing-cdp-session', 'desktop-vision-hid'],

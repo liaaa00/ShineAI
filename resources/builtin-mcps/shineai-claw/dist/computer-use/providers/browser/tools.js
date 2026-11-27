@@ -96,6 +96,7 @@ const actionSchema = {
                 'menu',
                 'contextMenu',
                 'upload',
+                /* shine-transfer-schema */ 'download',
                 'navigate',
                 'goto',
                 'open',
@@ -194,7 +195,7 @@ export function registerBrowserComputerUseTools() {
         const element = await provider.findElement(normalizeBrowserSelector(readObject(args.selector)) ?? {}, readObject(args.target));
         return json({ element });
     }, { title: 'Browser find element', readOnlyHint: true, destructiveHint: false, idempotentHint: false });
-    registerTool('browser_execute_action', 'Browser Computer Use (ShineAI built-in browser by default — use browser_* for all web tasks): execute DOM/CDP semantic browser actions such as click, setValue/type, select, scroll, hover, contextMenu, navigate, reload, back and forward. Page-level reload/back/forward use background CDP (Page.reload / Page.getNavigationHistory), not DOM click or HID. To open a page, use action.type=navigate (aliases: goto/open/load) with action.url — do not click the address bar or type into omnibox. Do not use desktop screenshot, followForeground or HID.', {
+    registerTool('browser_execute_action', 'Browser Computer Use (ShineAI built-in browser by default — use browser_* for all web tasks): execute DOM/CDP semantic browser actions such as click, setValue/type, select, scroll, hover, contextMenu, navigate, reload, back and forward. Upload selects project files: action={type:upload,selector:{css:input[type=file]},files:[path]}; then submit and check website acceptance separately. Download verification: action={type:download,selector:{css:downloadButton},timeoutMs:15000} waits for a browser completion event. On timeout check save prompts before retrying. Page-level reload/back/forward use background CDP (Page.reload / Page.getNavigationHistory), not DOM click or HID. To open a page, use action.type=navigate (aliases: goto/open/load) with action.url — do not click the address bar or type into omnibox. Do not use desktop screenshot, followForeground or HID.', {
         type: 'object',
         properties: {
             connection: connectionSchema,

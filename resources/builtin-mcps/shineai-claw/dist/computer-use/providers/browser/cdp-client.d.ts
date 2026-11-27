@@ -35,6 +35,7 @@ export declare class CdpHttpClient {
     private toPageTarget;
 }
 export declare class CdpSession {
+    onEvent?: (method: string, params: Record<string, unknown>) => void;
     private readonly wsUrl;
     private readonly defaultTimeoutMs;
     private socket;

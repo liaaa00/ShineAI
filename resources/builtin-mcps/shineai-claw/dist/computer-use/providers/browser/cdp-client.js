@@ -271,6 +271,7 @@ export class CdpSession {
             catch {
                 continue;
             }
+            /* shine-transfer-events */ if (typeof message.method === 'string') { this.onEvent?.(message.method, message.params ?? {}); continue; }
             if (typeof message.id !== 'number') {
                 continue;
             }

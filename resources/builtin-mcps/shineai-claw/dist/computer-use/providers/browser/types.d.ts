@@ -108,7 +108,7 @@ export interface BrowserDomSnapshot {
     warnings: string[];
     capabilityHints: Pick<BrowserCapabilityReport, 'backgroundRead' | 'backgroundInvoke' | 'backgroundType' | 'requiresForeground' | 'visionFallbackNeeded'>;
 }
-export type BrowserActionType = 'click' | 'type' | 'setValue' | 'pressKey' | 'hotkey' | 'select' | 'scroll' | 'hover' | 'menu' | 'contextMenu' | 'upload' | 'navigate' | 'reload' | 'back' | 'forward';
+export type BrowserActionType = 'click' | 'type' | 'setValue' | 'pressKey' | 'hotkey' | 'select' | 'scroll' | 'hover' | 'menu' | 'contextMenu' | 'upload' | 'download' | 'navigate' | 'reload' | 'back' | 'forward';
 export type BrowserScreenshotFormat = 'png' | 'jpeg';
 export interface BrowserScreenshotOptions {
     format?: BrowserScreenshotFormat;
@@ -222,7 +222,14 @@ export interface BrowserElementState {
 }
 export interface BrowserActionVerificationResult {
     ok: boolean;
-    status: 'passed' | 'failed' | 'not_requested' | 'best_effort';
+    status: 'passed' | 'failed' | 'not_requested' | 'best_effort' | 'completed' | 'canceled' | 'unconfirmed';
+    /* shine-transfer-types */ scope?: 'file-input-selection';
+    files?: Array<{name:string;size:number}>;
+    guid?: string;
+    url?: string;
+    suggestedFilename?: string;
+    receivedBytes?: number;
+    totalBytes?: number;
     checks: Array<{
         name: string;
         ok: boolean;
@@ -237,7 +244,7 @@ export interface BrowserFallbackSuggestion {
     reason: string;
 }
 export interface BrowserActionFailure {
-    code: 'target_not_found' | 'element_not_found' | 'cdp_unavailable' | 'unsupported_action' | 'verification_failed' | 'permission_required' | 'cross_origin_frame' | 'internal_error';
+    code: 'target_not_found' | 'element_not_found' | 'cdp_unavailable' | 'unsupported_action' | 'verification_failed' | 'permission_required' | 'cross_origin_frame' | 'internal_error' | 'transfer_unconfirmed';
     message: string;
     details?: Record<string, unknown>;
 }
@@ -245,7 +252,9 @@ export interface BrowserActionResult {
     ok: boolean;
     provider: 'browser';
     action: BrowserActionType;
-    method: 'dom' | 'cdp-input' | 'cdp-dom' | 'not-supported';
+    method: 'dom' | 'cdp-input' | 'cdp-dom' | 'not-supported' | 'cdp-file-input' | 'cdp-download-event';
+    targetId?: string;
+    click?: BrowserActionResult;
     target?: BrowserElement;
     before?: BrowserElementState;
     after?: BrowserElementState;
@@ -270,7 +279,7 @@ export interface BrowserCapabilityReport {
     requiresForeground: boolean;
     visionFallbackNeeded: boolean;
     selectorSupport: Array<'css' | 'xpath' | 'text' | 'role' | 'aria-label' | 'testId' | 'framePath' | 'url/title' | 'bounds'>;
-    actions: Record<BrowserActionType | 'screenshot' | 'wait' | 'newTab' | 'closeTab', 'native' | 'thin' | 'fallback' | 'unsupported'>;
+    actions: Record<BrowserActionType | 'screenshot' | 'wait' | 'newTab' | 'closeTab', 'native' | 'thin' | 'fallback' | 'unsupported' | 'project-files' | 'completion-event'>;
     limitations: {
         frames: string[];
         permissions: string[];
