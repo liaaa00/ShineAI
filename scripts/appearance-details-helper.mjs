@@ -11,17 +11,15 @@ export async function routeDetails({page,route,pair,report,aliases}) {
     await pair('expert-detail',null,.65);report.checks.expertCardMenuAndDetail=true;
   }
   if(route==='workflow'){
-    await page.getByRole('button',{name:'空白创建',exact:true}).click();await page.locator('.react-flow').waitFor();
-    await pair('workflow-editor',null,.65);
-    await page.evaluate(async alias=>{
-      const m=await import('./assets/index-0LVJEr5c.js'),store=m[alias],workflow={id:'material-workflow-fixture',name:'整体外观测试工作流',description:'仅显示，不执行模型',variables:{},isTemplate:false,steps:[
-        {id:'review',name:'检查外观',type:'manual_review',reviewConfig:{message:'检查背景与控件',requireApproval:true},position:{x:0,y:0},dependsOn:[],trigger:'auto'},
-        {id:'agent',name:'示例节点',type:'agent',claudeConfig:{prompt:'不要执行这个测试节点'},position:{x:300,y:0},dependsOn:['review'],trigger:'auto'}]};
-      store.setState({workflows:[...store.getState().workflows,workflow]});store.getState().setV2View({kind:'flow',workflowId:workflow.id});
-    },aliases.useWorkflowStore);
-    const node=page.locator('.react-flow__node').first();await node.waitFor();await pair('workflow-node',null,.65,node);await node.click();await page.waitForTimeout(300);await pair('workflow-node-inspector',null,.65);
+    // Workflow builder was intentionally retired by retired-features.cjs. Keep the
+    // route in the wallpaper matrix, but verify that the retired editor is not
+    // exposed instead of trying to interact with its removed "空白创建" entry.
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByRole('button',{name:'空白创建',exact:true}).count(),0);
+    assert.equal(await page.locator('.react-flow').count(),0);
+    assert.equal(await page.getByText('应用渲染异常',{exact:true}).count(),0);
     report.workflowEditorButtons=await page.getByRole('button').allTextContents();
-    report.checks.workflowEditorMaterial=true;
+    report.checks.workflowRetiredSurfaceHidden=true;
   }
 }
 
