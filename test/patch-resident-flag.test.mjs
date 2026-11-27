@@ -1,27 +1,29 @@
-// resident 默认关闭开关：幂等 + 锚点守卫（不碰真实产物）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { injectResidentFlag, countAnchors } from '../scripts/patch-resident-flag.mjs';
-
-const BUNDLE = 'x();const residentRuntime=require("./extensions/resident.cjs").register(residentCtx);if(residentRuntime&&residentRuntime.tick){y()}z();';
-
-test('injectResidentFlag: 默认关闭，保留原有 tick 逻辑', () => {
+const REGISTER = 'const residentRuntime=require("./extensions/resident.cjs").register(residentCtx);';
+const TIMERS = 'if(residentRuntime&&residentRuntime.tick){start("routine")}if(residentRuntime&&residentRuntime.watcher){start("watcher")}';
+const BUNDLE = REGISTER + TIMERS;
+function execute(source, enabled) {
+  const state = { registrations: 0, timers: [] };
+  vm.runInNewContext(source, {process:{env:{SHINEAI_RESIDENT:enabled}}, residentCtx:{},console:{log(){}},start:name=>state.timers.push(name),require:()=>({register:()=>{state.registrations++;return {tick(){},watcher:{}};}})});
+  return state;
+}
+test('resident pages register without enabling periodic tasks', () => {
   const { source, changed } = injectResidentFlag(BUNDLE);
-  assert.equal(changed, true);
-  assert.ok(source.includes('SHINEAI_RESIDENT==="1"'));
-  assert.ok(source.includes('?require("./extensions/resident.cjs").register(residentCtx):null'));
-  assert.ok(source.includes('residentRuntime.tick'), '原 tick 判断必须保留');
+  assert.equal(changed,true);
+  assert.deepEqual(execute(source,undefined),{registrations:1,timers:[]});
+  assert.deepEqual(execute(source,'1'),{registrations:1,timers:['routine','watcher']});
 });
-
-test('injectResidentFlag: 幂等', () => {
-  const once = injectResidentFlag(BUNDLE).source;
-  const twice = injectResidentFlag(once);
-  assert.equal(twice.changed, false);
-  assert.equal(twice.source, once);
-  assert.equal(countAnchors(twice.source), 0, '注入后原锚点已被替换掉');
+test('resident registration migration repairs existing default-off builds', () => {
+  const old='const __shineaiResidentEnabled=process.env.SHINEAI_RESIDENT==="1";const residentRuntime=__shineaiResidentEnabled?require("./extensions/resident.cjs").register(residentCtx):null;if(!__shineaiResidentEnabled)console.log("[resident] disabled (set SHINEAI_RESIDENT=1 to enable)");'+TIMERS;
+  assert.deepEqual(execute(injectResidentFlag(old).source,undefined),{registrations:1,timers:[]});
 });
-
-test('injectResidentFlag: 锚点缺失或重复时抛错', () => {
-  assert.throws(() => injectResidentFlag('var a=1;'), /锚点数量异常/);
-  assert.throws(() => injectResidentFlag(`${BUNDLE}${BUNDLE}`), /锚点数量异常/);
+test('resident flag is idempotent and rejects missing/ambiguous anchors', () => {
+  const first=injectResidentFlag(BUNDLE).source;
+  assert.equal(injectResidentFlag(first).changed,false);
+  assert.equal(countAnchors(first),1);
+  assert.throws(()=>injectResidentFlag('var a=1;'),/锚点数量异常/);
+  assert.throws(()=>injectResidentFlag(BUNDLE+BUNDLE),/锚点数量异常/);
 });

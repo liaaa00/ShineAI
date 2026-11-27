@@ -23,12 +23,37 @@ const PLUGIN_DIR = path.join(__dirname, '../plugins');
 const BASE_SERVICES = ['app', 'ipc', 'paths', 'log', 'sessions', 'team', 'appearance', 'mcp'];
 
 /**
+ * 统一调用底层管理器方法，明确区分：
+ *   - unavailable：管理器尚未就绪
+ *   - unsupported：管理器已就绪但不支持该方法
+ *   - ok：调用已发出（异步返回则解析后包装）
+ *   - error：底层方法抛错
+ */
+function invokeManager(getManager, method, args) {
+  const target = getManager();
+  if (!target) return { ok: false, status: 'unavailable', method, error: 'manager-not-ready' };
+  if (typeof target[method] !== 'function') return { ok: false, status: 'unsupported', method, error: 'method-unsupported' };
+  try {
+    const value = target[method](...args);
+    if (value && typeof value.then === 'function') {
+      return value.then(
+        (resolved) => ({ ok: true, status: 'ok', method, value: resolved }),
+        (error) => ({ ok: false, status: 'error', method, error: error instanceof Error ? error.message : String(error) }),
+      );
+    }
+    return { ok: true, status: 'ok', method, value };
+  } catch (error) {
+    return { ok: false, status: 'error', method, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
  * 会话服务：包住压缩产物里的 sessionManager（由 scripts/patch-session-service.mjs 注入到全局）。
  * 插件只认这个门面，不认识 sessionManager 的内部结构；管理器不在时服务仍然存在，只是 available=false。
  */
 function createSessionsService() {
   const manager = () => globalThis.__shineaiSessionManager ?? null;
-  /** 统一转发：方法不存在时返回 undefined，而不是抛错。 */
+  /** 兼容旧调用的直接转发。需要区分“未就绪 / 不支持 / 成功返回 undefined”时请用 invoke()。 */
   const call = (name, ...args) => {
     const target = manager();
     if (!target || typeof target[name] !== 'function') return undefined;
@@ -37,6 +62,16 @@ function createSessionsService() {
   return {
     get available() {
       return Boolean(manager());
+    },
+    get status() {
+      return manager() ? 'ready' : 'unavailable';
+    },
+    supports(method) {
+      const target = manager();
+      return Boolean(target && typeof target[method] === 'function');
+    },
+    invoke(method, ...args) {
+      return invokeManager(manager, method, args);
     },
     list() {
       const target = manager();
@@ -154,6 +189,16 @@ function createTeamService() {
     get available() {
       return Boolean(manager());
     },
+    get status() {
+      return manager() ? 'ready' : 'unavailable';
+    },
+    supports(method) {
+      const target = manager();
+      return Boolean(target && typeof target[method] === 'function');
+    },
+    invoke(method, ...args) {
+      return invokeManager(manager, method, args);
+    },
     whenAvailable({ timeoutMs = 15000, intervalMs = 100 } = {}) {
       if (manager()) return Promise.resolve(true);
       return new Promise((resolve) => {
@@ -232,6 +277,20 @@ function createMcpService() {
 }
 
 /**
+ * 导入插件前静态读取它声明的 `export const name = '...'`，以便在禁用命中时跳过 import，
+ * 避免执行已禁用插件的顶层副作用代码。
+ */
+function peekDeclaredPluginName(file) {
+  try {
+    const source = fs.readFileSync(file, 'utf8');
+    const match = source.match(/^\s*export\s+(?:const|let|var)\s+name\s*=\s*(['"`])([^'"`\r\n]+)\1/m);
+    return match ? match[2].trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 启动宿主。任何失败都只记日志，不抛给调用方 —— 启动路径不能被插件拖死。
  * @param {{ app?: unknown, ipc?: unknown, env?: NodeJS.ProcessEnv }} [options]
  */
@@ -269,11 +328,18 @@ async function startPluginHost(options = {}) {
   const disabled = parseDisabled(env, options.pluginDir ?? PLUGIN_DIR);
   const skipped = [];
   for (const file of files) {
+    const fileId = path.basename(file, '.mjs');
+    const declaredName = peekDeclaredPluginName(file);
+    const staticId = declaredName || fileId;
+    if (disabled.has(fileId) || (declaredName && disabled.has(declaredName))) {
+      skipped.push(disabled.has(staticId) ? staticId : fileId);
+      continue;
+    }
     try {
       const module = await import(pathToFileURL(file).href);
       const plugin = module.default ?? module;
       // 插件 id 优先用 manifest 里的 name，退回文件名（不含扩展名）。
-      const id = plugin?.name ?? path.basename(file, '.mjs');
+      const id = plugin?.name ?? fileId;
       if (disabled.has(id)) {
         skipped.push(id);
         continue;
@@ -307,4 +373,13 @@ async function stopPluginHost() {
   return { ok: true, stopped: true };
 }
 
-module.exports = { startPluginHost, stopPluginHost, listPluginFiles, BASE_SERVICES, PLUGIN_DIR };
+module.exports = {
+  startPluginHost,
+  stopPluginHost,
+  listPluginFiles,
+  createSessionsService,
+  createTeamService,
+  peekDeclaredPluginName,
+  BASE_SERVICES,
+  PLUGIN_DIR,
+};

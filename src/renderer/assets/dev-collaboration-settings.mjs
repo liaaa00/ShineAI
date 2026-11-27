@@ -1,0 +1,63 @@
+export function createCollaborationSettings({ React, jsx }) {
+  const field = 'w-full min-w-0 rounded-md border border-border bg-bg-primary px-2 py-1 text-xs text-text-primary';
+  return function CollaborationSettings({ providers, zh }) {
+    const api = window.development?.collaboration;
+    const [draft, setDraft] = React.useState(null);
+    const [saved, setSaved] = React.useState(null);
+    const [saving, setSaving] = React.useState(false);
+    const [error, setError] = React.useState('');
+    React.useEffect(() => {
+      let live = true;
+      Promise.resolve().then(() => api.get()).then(value => {
+        if (live) { setDraft(value); setSaved(value); }
+      }).catch(() => { if (live) setError(zh ? '无法读取设置' : 'Could not load settings'); });
+      return () => { live = false; };
+    }, [api, zh]);
+    const label = (text, control) => jsx.jsxs('label', { className: 'grid min-w-0 gap-1 text-xs text-text-secondary', children: [text, control] });
+    const routes = providers.flatMap(({ id, name, availableModels, defaultModel }) =>
+      [...new Set([defaultModel, ...(Array.isArray(availableModels) ? availableModels : [])])]
+        .filter(model => typeof model === 'string' && model.trim())
+        .map(model => ({ key: JSON.stringify({ providerId: id, model }), name: `${name} · ${model}` })));
+    const selected = draft?.route ? JSON.stringify(draft.route) : '';
+    const formId = React.useId();
+    const limits = {maxDepth: [0, 8], maxActive: [1, 32]};
+    const inRange = key => {
+      const value = draft?.[key], [min, max] = limits[key];
+      return Number.isInteger(value) && value >= min && value <= max;
+    };
+    const valid = Object.keys(limits).every(inRange);
+    const number = key => {
+      const [min, max] = limits[key], invalid = !inRange(key), hintId = `${formId}-${key}-error`;
+      return jsx.jsxs('span', {className: 'grid gap-1', children: [
+        jsx.jsx('input', { className: field, type: 'number', min, max, step: 1, value: draft[key], disabled: saving,
+          'aria-invalid': invalid, 'aria-describedby': invalid ? hintId : undefined,
+          onChange: event => { const value = event.target.value; setDraft(previous => ({ ...previous, [key]: value === '' ? '' : Number(value) })); } }),
+        invalid && jsx.jsx('span', { id: hintId, className: 'text-xs text-accent-red', children: zh ? `请输入 ${min}–${max} 的整数` : `Enter a whole number from ${min} to ${max}` })
+      ]});
+    };
+    return jsx.jsxs('section', { className: 'grid gap-3 border-y border-border/60 py-3', 'data-shine-collaboration-settings': true, children: [
+      jsx.jsx('h4', { className: 'text-sm font-semibold text-text-primary', children: zh ? '子智能体默认设置' : 'Subagent defaults' }),
+      draft && jsx.jsxs('div', { className: 'grid gap-3', children: [
+        jsx.jsxs('div', { className: 'grid grid-cols-2 gap-2', children: [
+          label(zh ? '最大层级' : 'Max depth', number('maxDepth')),
+          label(zh ? '全树并发' : 'Tree concurrency', number('maxActive'))
+        ] }),
+        label(zh ? '子智能体模型' : 'Subagent model', jsx.jsxs('select', { className: field, value: selected, disabled: saving,
+          onChange: event => setDraft({ ...draft, route: event.target.value ? JSON.parse(event.target.value) : null }), children: [
+            jsx.jsx('option', { value: '', children: zh ? '使用现有模型路由' : 'Use existing routing' }),
+            selected && !routes.some(route => route.key === selected) && jsx.jsx('option', { value: selected, children: `${draft.route.model} (${zh ? '不可用' : 'Unavailable'})` }),
+            ...routes.map(route => jsx.jsx('option', { value: route.key, children: route.name }, route.key))
+          ] })),
+        jsx.jsx('button', { type: 'button', className: 'justify-self-end rounded-md bg-accent-blue px-3 py-1 text-xs text-white disabled:opacity-50',
+          disabled: saving || !valid || JSON.stringify(draft) === JSON.stringify(saved),
+          onClick: async () => {
+            setSaving(true); setError('');
+            try { const next = await api.save(draft); setDraft(next); setSaved(next); }
+            catch { setError(zh ? '保存失败，请重试' : 'Could not save settings'); }
+            finally { setSaving(false); }
+          }, children: zh ? '保存' : 'Save' })
+      ] }),
+      error && jsx.jsx('p', { role: 'alert', className: 'px-3 pb-2 text-xs text-accent-red', children: error })
+    ] });
+  };
+}

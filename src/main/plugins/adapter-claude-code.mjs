@@ -10,9 +10,103 @@
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
 
 export const name = 'adapter-claude-code'
 export const inject = ['log', 'sessions']
+
+function normalizeDir(value) {
+  if (typeof value !== 'string' || !value.trim()) return ''
+  const normalized = path.resolve(value.trim())
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
+/**
+ * 仅凭唯一归属特征（本次生成的 smokeToken 或唯一临时目录）从新增会话中识别自测会话，
+ * 绝不把同期由用户创建的其它会话当成自测会话终止。
+ */
+export function findOwnedSmokeSessionId(sessionsList, beforeIds, { smokeToken, workspace }) {
+  const targetDir = normalizeDir(workspace)
+  const matches = (Array.isArray(sessionsList) ? sessionsList : []).filter((item) => {
+    if (!item || !item.id || beforeIds.has(item.id)) return false
+    const byName = typeof item.name === 'string' && smokeToken && item.name.includes(smokeToken)
+    const byDir = Boolean(targetDir && normalizeDir(item.workingDirectory) === targetDir)
+    return byName || byDir
+  })
+  return matches.length === 1 ? matches[0].id : null
+}
+
+export async function runAdapterSmoke(ctx, { timeoutMs = 15000, isDisposed = () => false } = {}) {
+  let createdId = null
+  let workspace = null
+  const smokeToken = `adapter-smoke-${crypto.randomUUID()}`
+  const knownIds = () => new Set((ctx.sessions.list() ?? []).map((item) => item.id).filter(Boolean))
+
+  const ready = await ctx.sessions.whenAvailable({ timeoutMs })
+  if (isDisposed()) return { status: 'disposed', createdId: null, terminated: false }
+  if (!ready || !ctx.sessions.writable) {
+    ctx.log.warn('adapter-claude-code: sessions service not writable, smoke skipped')
+    return { status: 'skipped', createdId: null, terminated: false }
+  }
+
+  const before = knownIds()
+  let status = 'error'
+  let terminated = false
+  try {
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'shineai-adapter-smoke-'))
+    const config = {
+      name: `adapter smoke (${smokeToken})`,
+      workingDirectory: workspace,
+      providerId: 'claude-code',
+      initialPromptVisibility: 'hidden',
+      smokeToken,
+    }
+    const callResult = typeof ctx.sessions.invoke === 'function'
+      ? await ctx.sessions.invoke('createSession', config)
+      : { ok: true, status: 'ok', value: await ctx.sessions.create(config) }
+
+    if (!callResult.ok) {
+      ctx.log.warn(`adapter-claude-code: createSession ${callResult.status} (${callResult.error})`)
+      status = callResult.status
+    } else {
+      const session = callResult.value
+      const directId = typeof session === 'string' ? session : (session?.id ?? session?.sessionId ?? null)
+      if (directId && !before.has(directId)) {
+        createdId = directId
+      } else {
+        createdId = findOwnedSmokeSessionId(ctx.sessions.list(), before, { smokeToken, workspace })
+      }
+      ctx.log.info(
+        `adapter-claude-code: created session ${createdId ?? '(id not uniquely resolvable)'}` +
+        `${createdId ? '' : ' — 未能确认归属，跳过清理以防误杀其他会话'}`
+      )
+      status = createdId ? 'ok' : 'unverified-id'
+    }
+  } catch (error) {
+    ctx.log.warn(`adapter-claude-code: create failed (${error && error.message})`)
+    status = 'error'
+  } finally {
+    if (createdId) {
+      try {
+        const termResult = typeof ctx.sessions.invoke === 'function'
+          ? await ctx.sessions.invoke('terminateSession', createdId)
+          : { ok: true, status: 'ok', value: await ctx.sessions.terminate(createdId) }
+        if (termResult.ok) {
+          terminated = true
+          ctx.log.info(`adapter-claude-code: terminated ${createdId} (no residue)`)
+        } else {
+          ctx.log.warn(`adapter-claude-code: terminate ${termResult.status} for ${createdId} (${termResult.error})`)
+        }
+      } catch (error) {
+        ctx.log.warn(`adapter-claude-code: terminate failed for ${createdId} (${error && error.message})`)
+      }
+    }
+    if (workspace) {
+      try { fs.rmSync(workspace, { recursive: true, force: true }) } catch {}
+    }
+  }
+  return { status, createdId, terminated }
+}
 
 export function apply(ctx) {
   ctx.effect(() => {
@@ -23,50 +117,7 @@ export function apply(ctx) {
     }
 
     let disposed = false
-    let createdId = null
-    let workspace = null
-    // createSession 不保证返回 id（实测返回 undefined），所以用"前后比对"定位新会话：
-    // 既不会误杀别人的会话，也不依赖返回值形状。
-    const knownIds = () => new Set((ctx.sessions.list() ?? []).map((item) => item.id).filter(Boolean))
-
-    ctx.sessions.whenAvailable({ timeoutMs: 15000 }).then(async (ready) => {
-      if (disposed) return
-      if (!ready || !ctx.sessions.writable) {
-        ctx.log.warn('adapter-claude-code: sessions service not writable, smoke skipped')
-        return
-      }
-      const before = knownIds()
-      try {
-        workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'shineai-adapter-smoke-'))
-        const session = await ctx.sessions.create({
-          name: 'adapter smoke (temp)',
-          workingDirectory: workspace,
-          providerId: 'claude-code',
-          initialPromptVisibility: 'hidden',
-        })
-        createdId = session?.id ?? session?.sessionId ?? null
-        if (!createdId) {
-          const fresh = [...knownIds()].filter((id) => !before.has(id))
-          createdId = fresh[0] ?? null
-        }
-        ctx.log.info(`adapter-claude-code: created session ${createdId ?? '(id not resolvable)'}${createdId ? '' : ' — 无法定位，可能留下残余'}`)
-      } catch (error) {
-        ctx.log.warn(`adapter-claude-code: create failed (${error && error.message})`)
-      } finally {
-        if (createdId) {
-          try {
-            await ctx.sessions.terminate(createdId)
-            ctx.log.info(`adapter-claude-code: terminated ${createdId} (no residue)`)
-          } catch (error) {
-            ctx.log.warn(`adapter-claude-code: terminate failed for ${createdId} (${error && error.message})`)
-          }
-        }
-        if (workspace) {
-          try { fs.rmSync(workspace, { recursive: true, force: true }) } catch {}
-        }
-      }
-    })
-
+    void runAdapterSmoke(ctx, { isDisposed: () => disposed })
     return () => { disposed = true }
   })
 }
