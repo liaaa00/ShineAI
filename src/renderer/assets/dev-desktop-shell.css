@@ -1,0 +1,657 @@
+/* The desktop chrome recedes into a three-tier surface hierarchy (shell -> floating canvas -> elevated cards).
+   Wallpapers (html[data-dev-material="on"]) retain transparent surfaces so the shared media stage shines through. */
+[data-shine-desktop] {
+  --shine-bg-shell: #141518;
+  --shine-bg-canvas: #1b1d22;
+  --shine-bg-surface: #22252b;
+  --shine-bg-muted: #23262d;
+  --shine-bg-hover: rgba(255, 255, 255, 0.06);
+  --shine-bg-active-row: #252830;
+
+  --shine-border-hairline: rgba(255, 255, 255, 0.065);
+  --shine-border-subtle: rgba(255, 255, 255, 0.095);
+  --shine-border-composer: rgba(255, 255, 255, 0.12);
+
+  --shine-shadow-canvas: 0 0 0 1px rgba(255, 255, 255, 0.065);
+  --shine-shadow-card-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shine-shadow-composer:
+    0 2px 6px rgba(0, 0, 0, 0.28),
+    0 16px 36px -8px rgba(0, 0, 0, 0.42);
+  --shine-shadow-composer-focus:
+    0 2px 8px rgba(0, 0, 0, 0.35),
+    0 20px 44px -8px rgba(0, 0, 0, 0.52);
+  --shine-shadow-popover:
+    0 4px 12px rgba(0, 0, 0, 0.35),
+    0 20px 48px -8px rgba(0, 0, 0, 0.65);
+
+  --shine-cta-bg: #f3f4f6;
+  --shine-cta-hover: #ffffff;
+  --shine-cta-fg: #141518;
+  --shine-accent: #60a5fa;
+  --shine-accent-soft: rgba(96, 165, 250, 0.13);
+  --shine-accent-edge: rgba(96, 165, 250, 0.28);
+
+  --shine-shell-panel: var(--shine-bg-shell);
+  --shine-shell-edge: var(--shine-border-hairline);
+  --shine-shell-hover: var(--shine-bg-hover);
+  --shine-shell-current: var(--shine-bg-active-row);
+  --shine-pill-bg: rgba(255, 255, 255, 0.055);
+  --shine-pill-hover: rgba(255, 255, 255, 0.09);
+  --shine-pill-border: var(--shine-border-hairline);
+}
+
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-shine-desktop] {
+  --shine-bg-shell: #f5f6f8;
+  --shine-bg-canvas: #ffffff;
+  --shine-bg-surface: #ffffff;
+  --shine-bg-muted: #f2f3f5;
+  --shine-bg-hover: rgba(15, 23, 42, 0.048);
+  --shine-bg-active-row: #ffffff;
+
+  --shine-border-hairline: rgba(15, 23, 42, 0.065);
+  --shine-border-subtle: rgba(15, 23, 42, 0.095);
+  --shine-border-composer: rgba(15, 23, 42, 0.11);
+
+  --shine-shadow-canvas: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 4px 20px rgba(15, 23, 42, 0.03);
+  --shine-shadow-card-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.045);
+  --shine-shadow-composer:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -6px rgba(15, 23, 42, 0.06),
+    0 20px 44px -16px rgba(15, 23, 42, 0.05);
+  --shine-shadow-composer-focus:
+    0 1px 3px rgba(15, 23, 42, 0.05),
+    0 12px 32px -6px rgba(15, 23, 42, 0.09);
+  --shine-shadow-popover:
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 16px 40px -8px rgba(15, 23, 42, 0.16);
+
+  --shine-cta-bg: #17181c;
+  --shine-cta-hover: #2c2f36;
+  --shine-cta-fg: #ffffff;
+  --shine-accent: #2563eb;
+  --shine-accent-soft: rgba(37, 99, 235, 0.08);
+  --shine-accent-edge: rgba(37, 99, 235, 0.24);
+
+  --shine-shell-panel: var(--shine-bg-shell);
+  --shine-shell-edge: var(--shine-border-hairline);
+  --shine-shell-hover: var(--shine-bg-hover);
+  --shine-shell-current: var(--shine-bg-active-row);
+  --shine-pill-bg: rgba(15, 23, 42, 0.045);
+  --shine-pill-hover: rgba(15, 23, 42, 0.08);
+  --shine-pill-border: var(--shine-border-hairline);
+}
+
+/* Shell background unified into one calm outer frame; floating rounded canvas rises above it. */
+html:not([data-dev-material="on"]) [data-shine-desktop],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-shine-titlebar],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="activity-bar"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] > [data-appearance-surface="shell"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="session-list"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="session-list"] [data-appearance-surface="shell"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="shell"]:not([data-appearance-surface="canvas"] *),
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="chrome"]:not([data-appearance-surface="canvas"] *) {
+  background-color: var(--shine-bg-shell) !important;
+}
+
+/* Inside the floating canvas card, keep inner shell wrappers (e.g. workbench dock composer wrapper) transparent so no white block patches appear. */
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="canvas"] [data-appearance-surface="shell"] {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+/* Floating rounded main canvas card (only when wallpaper material is off so wallpaper stays full-bleed). */
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] [data-appearance-surface="canvas"] {
+  margin: 2px 10px 6px 4px;
+  height: calc(100% - 8px) !important;
+  border-radius: 14px;
+  background-color: var(--shine-bg-canvas) !important;
+  box-shadow: var(--shine-shadow-canvas);
+  overflow: hidden;
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="canvas"] [data-shine-session-header],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="canvas"] [data-testid="new-session-draft-header"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="canvas"] > div > div > [data-appearance-surface="chrome"] {
+  background-color: var(--shine-bg-canvas);
+}
+
+/* Seamless borderless shell chrome: separate regions by surface elevation, not heavy grid lines. */
+[data-shine-desktop] [data-shine-titlebar] {
+  height: 42px;
+  border-bottom-color: transparent !important;
+}
+
+[data-shine-desktop] [data-shine-titlebar] img[src*="shineai-mark"] {
+  width: 20px;
+  height: 20px;
+  border-radius: 5.5px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+}
+
+[data-shine-desktop] [data-tour="activity-bar"],
+[data-shine-desktop] [data-tour="session-list"] {
+  border-inline-end: 0 !important;
+}
+
+/* Hide the hard vertical allotment sash border between sidebar and floating canvas card. */
+[data-shine-desktop] .split-view-separator-border > .split-view-container > .split-view-view:not(:first-child)::before {
+  background-color: transparent !important;
+}
+
+[data-shine-desktop] [data-shine-session-header],
+[data-shine-desktop] [data-testid="new-session-draft-header"] {
+  height: 44px;
+  padding-inline: 18px;
+  border-bottom-color: var(--shine-border-hairline);
+}
+
+/* Command trigger: low-profile recessed pill (Raycast / Linear style). */
+[data-shine-desktop] [data-shine-command-entry] {
+  min-width: 0;
+  height: 29px;
+  padding-inline: 10px;
+  border-color: transparent;
+  border-radius: 8px;
+  background-color: var(--shine-bg-hover);
+  color: var(--color-text-muted);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+[data-shine-desktop] [data-shine-command-entry]:hover {
+  background-color: var(--shine-bg-surface);
+  border-color: var(--shine-border-subtle);
+  color: var(--color-text-secondary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+/* Titlebar right ghost actions: remove rigid boxed chrome. */
+[data-shine-desktop] [data-shine-titlebar] button:not([data-shine-command-entry]):not([aria-label="关闭"]):not([aria-label="Close"]) {
+  border-color: transparent;
+  border-radius: 7px;
+}
+
+/* Activity rail: elevated white/slate active pill card. */
+[data-shine-desktop] [data-tour="activity-bar"] button {
+  border-radius: 10px;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] [data-shine-workspace-active] {
+  background-color: var(--shine-bg-active-row) !important;
+  color: var(--color-text-primary) !important;
+  font-weight: 600;
+  box-shadow: var(--shine-shadow-card-sm);
+}
+
+/* Remove the legacy left blue accent bar inside active rail items so the elevated card speaks cleanly. */
+[data-shine-desktop] [data-tour="activity-bar"] [data-shine-workspace-active] > span.absolute {
+  display: none;
+}
+
+/* Sidebar top header: quiet elevated white "New Session" card & clean neutral view-tab pills (no raw GitHub blue square). */
+[data-shine-desktop] [data-appearance-surface="chrome"] button[class*="bg-accent-blue/10"] {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border-color: transparent !important;
+  background-color: var(--shine-bg-surface) !important;
+  color: var(--color-text-primary) !important;
+  font-weight: 560;
+  box-shadow: var(--shine-shadow-card-sm);
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+[data-shine-desktop] [data-appearance-surface="chrome"] button[class*="bg-accent-blue/10"]:hover {
+  transform: translateY(-0.5px);
+  background-color: var(--shine-bg-surface) !important;
+  color: var(--color-text-primary) !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+[data-shine-desktop] [data-appearance-surface="chrome"] button[class*="bg-accent-blue/15"][class*="text-accent-blue"] {
+  background-color: var(--shine-bg-active-row) !important;
+  color: var(--color-text-primary) !important;
+  box-shadow: var(--shine-shadow-card-sm);
+}
+
+[data-shine-desktop] [data-tour="session-list"] {
+  --wbs-selected: var(--shine-bg-active-row);
+}
+
+[data-shine-desktop] [data-shine-space-heading] h2,
+[data-shine-desktop] [data-shine-session-title] {
+  color: var(--color-text-primary);
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+[data-shine-desktop] [data-shine-space-heading] > span,
+[data-shine-desktop] [data-session-time] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sidebar search: soft recessed slot, elevates on focus. */
+[data-shine-desktop] [data-tour="session-list"] [data-shine-session-search] {
+  height: 31px;
+  border: 1px solid transparent !important;
+  border-radius: 8px;
+  background-color: var(--shine-bg-hover) !important;
+  font-size: 12.5px;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+[data-shine-desktop] [data-tour="session-list"] [data-shine-session-search]:focus {
+  background-color: var(--shine-bg-surface) !important;
+  border-color: var(--shine-border-subtle) !important;
+  box-shadow: 0 0 0 3px var(--shine-accent-soft);
+}
+
+[data-shine-desktop] [data-tour="session-list"] .shine-space-header:hover,
+[data-shine-desktop] [data-tour="session-list"] .shine-space-session-row [draggable]:not([data-shine-session-current]):hover {
+  background-color: var(--shine-bg-hover) !important;
+}
+
+/* Active session row: floating subtle card. */
+[data-shine-desktop] [data-tour="session-list"] [data-shine-session-current] {
+  background-color: var(--shine-bg-active-row) !important;
+  box-shadow: var(--shine-shadow-card-sm) !important;
+}
+
+[data-shine-desktop] [data-tour="session-list"] [data-shine-session-current] .text-ui {
+  color: var(--color-text-primary) !important;
+  font-weight: 560 !important;
+}
+
+/* Quiet bottom status bar: slim, integrated into outer shell, hides all-zero counters at rest like v2 demo. */
+[data-shine-desktop] [data-shine-statusbar],
+[data-shine-desktop] > [data-appearance-surface="chrome"]:not([data-shine-titlebar]) {
+  height: 22px;
+  padding-inline: 14px;
+  border-top-color: transparent !important;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  opacity: 0.65;
+  transition: opacity 150ms ease;
+}
+
+[data-shine-desktop] [data-shine-statusbar]:hover,
+[data-shine-desktop] > [data-appearance-surface="chrome"]:not([data-shine-titlebar]):hover {
+  opacity: 1;
+}
+
+/* When all running/waiting/error counters are 0 (rendered with text-text-muted), hide the verbose right-hand counter block at rest. */
+[data-shine-desktop] [data-shine-statusbar]:not(:hover) div[title] > span.text-text-muted:has(> span.text-text-muted) {
+  display: none;
+}
+
+[data-shine-desktop] [data-tour="session-list"] .shine-space-session-row .text-ui,
+[data-shine-desktop] [data-tour="session-list"] .shine-space-header > button + button > div.flex-col > span:first-child {
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] [data-tour="session-list"] .shine-space-session-row [data-session-time] {
+  color: var(--color-text-muted);
+}
+
+[data-shine-desktop] [data-shine-session-header] {
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+[data-shine-desktop] [data-shine-session-title] {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: min(30ch, 36%);
+}
+
+[data-shine-desktop] :is([data-shine-command-entry], [data-tour="activity-bar"] button, [data-tour="session-list"] button, .shine-reminder-trigger):focus-visible {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: -2px;
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] button > svg {
+  stroke-width: 1.65;
+}
+
+/* Refined local identity badge in the left rail: subtle green indicator + neutral muted label. */
+[data-shine-desktop] .shine-local-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  margin: 2px auto 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--shine-border-hairline);
+  background-color: var(--shine-pill-bg);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+[data-shine-desktop] .shine-local-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
+}
+
+.shine-reminder-dock {
+  inset-inline-end: 16px;
+  inset-block-end: 40px;
+}
+
+.shine-reminder-trigger {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+}
+
+.shine-reminder-trigger:hover,
+.shine-reminder-trigger[aria-expanded="true"] {
+  background: var(--color-bg-hover);
+}
+
+.shine-reminder-count {
+  position: absolute;
+  inset-block-start: -5px;
+  inset-inline-end: -5px;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--color-accent-red);
+  color: white;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.shine-reminder-panel {
+  width: min(420px, calc(100vw - 32px));
+  height: min(560px, calc(100dvh - 100px));
+}
+
+.shine-reminder-toast {
+  width: min(320px, calc(100vw - 32px));
+}
+
+.shine-reminder-message {
+  max-height: 35dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+/* Template text remains readable on both themes and while hovered. */
+[data-shine-team-template] > div:first-child {
+  flex-wrap: wrap;
+}
+[data-shine-team-template] [data-shine-team-title] {
+  flex: 1 0 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+}
+[data-shine-team-template] [data-shine-team-role] {
+  background: var(--color-bg-tertiary) !important;
+  color: var(--color-text-secondary) !important;
+  font-weight: 500;
+}
+[data-shine-team-template] [data-shine-team-launch] {
+  color: var(--color-accent-blue);
+  background: color-mix(in srgb, var(--color-accent-blue) 9%, var(--color-bg-primary));
+  border-color: color-mix(in srgb, var(--color-accent-blue) 28%, var(--color-border));
+}
+[data-shine-team-template] [data-shine-team-actions] {
+  opacity: 1;
+}
+[data-shine-team-template]:focus-within {
+  background: var(--color-bg-hover);
+}
+.shine-pet-trigger {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+}
+[data-shine-pet-avatar] {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  pointer-events: none;
+}
+
+/* Unified palette & quiet metadata pills: lightweight borderless surface like the v2 canvas header. */
+[data-shine-desktop] :is(
+  [data-testid="new-session-draft-mode"],
+  [data-testid="new-session-draft-provider"],
+  [data-shine-session-header] > div:first-child > span.inline-flex,
+  [data-shine-session-header] > div:first-child > div.inline-flex[style]
+) {
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 7px !important;
+  border: 1px solid transparent !important;
+  border-radius: 6px !important;
+  background-color: var(--shine-pill-bg) !important;
+  background-image: none !important;
+  --dev-inline-background: var(--shine-pill-bg) !important;
+  color: var(--color-text-secondary) !important;
+  font-weight: 500 !important;
+  line-height: 20px;
+}
+
+[data-shine-desktop] [data-shine-session-header] > div:last-of-type > button[class*="accent-indigo"] {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--shine-pill-border);
+  border-radius: 6px;
+  background-color: var(--shine-pill-bg) !important;
+  color: var(--color-text-secondary) !important;
+}
+
+[data-shine-desktop] [data-shine-session-header] > div:last-of-type > button[class*="accent-indigo"]:hover {
+  border-color: var(--shine-accent-edge);
+  background-color: var(--shine-accent-soft) !important;
+  color: var(--color-accent-blue) !important;
+}
+
+/* Derived session empty-state provider pill follows the same neutral capsule treatment. */
+[data-shine-desktop] [data-conversation-scope] span.rounded-full.text-white[style*="background-color"] {
+  border: 1px solid var(--shine-pill-border);
+  border-radius: 6px;
+  background-color: var(--shine-pill-bg) !important;
+  --dev-inline-background: var(--shine-pill-bg) !important;
+  color: var(--color-text-secondary) !important;
+  font-weight: 500;
+}
+
+/* Empty-session welcome screen: v2 sunrise emblem, 720px centered composer, 3 clickable starter cards, warm daylight glow. */
+[data-shine-desktop] [data-shine-hero-stage="true"],
+[data-shine-desktop] div[class*="radial-gradient(circle_at_top"]:not([data-hero-embedded="true"]) {
+  background-image: radial-gradient(
+    ellipse 560px 240px at 50% 8%,
+    rgba(251, 191, 36, 0.065) 0%,
+    rgba(56, 189, 248, 0.038) 46%,
+    transparent 74%
+  ) !important;
+}
+
+html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) [data-shine-desktop] [data-shine-hero-stage="true"],
+html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) [data-shine-desktop] div[class*="radial-gradient(circle_at_top"]:not([data-hero-embedded="true"]) {
+  background-image: radial-gradient(
+    ellipse 560px 240px at 50% 8%,
+    rgba(251, 191, 36, 0.055) 0%,
+    rgba(59, 130, 246, 0.045) 46%,
+    transparent 74%
+  ) !important;
+}
+
+html[data-dev-material="on"] [data-shine-desktop] [data-shine-hero-stage="true"],
+html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(circle_at_top"]:not([data-hero-embedded="true"]) {
+  background-image: none !important;
+}
+
+[data-shine-desktop] .shine-hero-emblem {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  margin-bottom: 14px;
+  box-shadow: 0 6px 18px rgba(20, 36, 50, 0.14);
+}
+
+[data-shine-desktop] [data-shine-hero-stage="true"] h1,
+[data-shine-desktop] div[class*="radial-gradient(circle_at_top"]:not([data-hero-embedded="true"]) h1 {
+  margin-top: 0 !important;
+  font-size: 29px !important;
+  font-weight: 620 !important;
+  letter-spacing: -0.03em !important;
+  line-height: 1.22 !important;
+}
+
+[data-shine-desktop] [data-shine-hero-stage="true"] h1 + p {
+  margin-top: 7px !important;
+  font-size: 13.5px !important;
+  color: var(--color-text-secondary) !important;
+}
+
+/* Golden 740px inner width (780px with 20px side gutters) matching v2 demo so all toolbar controls sit on a single crisp row. */
+[data-shine-desktop] .shine-hero-composer-wrap,
+[data-shine-desktop] div:not([data-hero-embedded="true"]) > div.mx-auto.my-auto > div:has(> [data-shine-composer]) {
+  max-width: 780px !important;
+  width: 100% !important;
+  margin-inline: auto !important;
+  padding-inline: 20px !important;
+}
+
+/* 3 starter cards below the welcome composer (exact match to v2 polish demo). */
+[data-shine-desktop] .shine-starter-grid {
+  width: 100%;
+  max-width: 780px;
+  margin: 14px auto 0;
+  padding-inline: 20px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 960px) {
+  [data-shine-desktop] .shine-starter-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+[data-shine-desktop] .shine-starter-card {
+  padding: 12px 13px;
+  border-radius: 12px;
+  background-color: var(--shine-bg-surface);
+  border: 1px solid var(--shine-border-hairline);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+[data-shine-desktop] .shine-starter-card:hover {
+  border-color: var(--shine-border-subtle);
+  box-shadow: var(--shine-shadow-card-sm);
+  transform: translateY(-1px);
+}
+
+[data-shine-desktop] .shine-starter-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] .shine-starter-card-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+
+[data-shine-desktop] [data-testid="working-directory-summary"] {
+  max-width: 780px !important;
+  margin-top: 10px;
+  padding-inline: 24px !important;
+  font-size: 11px;
+  text-align: center;
+  opacity: 0.48;
+  transition: opacity 140ms ease;
+}
+
+[data-shine-desktop] [data-testid="working-directory-summary"]:hover {
+  opacity: 0.95;
+}
+
+/* Remove redundant Enter/Shift+Enter shortcut reminder directly below the working-directory note. */
+[data-shine-desktop] [data-testid="working-directory-summary"] + p.text-center.text-caption {
+  display: none;
+}
+
+[data-shine-desktop] div:not([data-hero-embedded="true"]) > div > div > span[style*="accent-purple"] {
+  background: var(--shine-accent-soft) !important;
+  background-image: none !important;
+  --dev-inline-gradient: none !important;
+  border: 1px solid var(--shine-accent-edge);
+}
+
+[data-shine-desktop] div:not([data-hero-embedded="true"]) > div > div > span[style*="accent-purple"] > svg {
+  color: var(--shine-accent) !important;
+}
+
+[data-shine-desktop] button.rounded-full[style*="accent-purple"] {
+  padding: 0 !important;
+  border: 1px solid var(--shine-border-hairline) !important;
+  background: var(--shine-pill-bg) !important;
+  background-image: none !important;
+  --dev-inline-gradient: none !important;
+  transform: none !important;
+}
+
+[data-shine-desktop] button.rounded-full[style*="accent-purple"] > span {
+  background-color: transparent !important;
+  color: var(--color-text-secondary) !important;
+}
+
+[data-shine-desktop] button.rounded-full[style*="accent-purple"]:hover {
+  border-color: var(--shine-border-subtle) !important;
+  background: var(--shine-pill-hover) !important;
+}
+
+[data-shine-desktop] button.rounded-full[style*="accent-purple"]:hover > span {
+  background-color: transparent !important;
+  color: var(--color-text-primary) !important;
+}
+
+[data-shine-desktop] button.rounded-full[style*="accent-purple"] svg {
+  color: var(--shine-accent) !important;
+}
+
+/* Keep canvas pane tabs understated and flush with the floating canvas card. */
+[data-shine-desktop] [data-appearance-surface="canvas"] [data-tab-pane] {
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+[data-shine-desktop] [data-appearance-surface="canvas"] [data-tab-pane].bg-accent-blue\/15 {
+  background-color: var(--shine-bg-hover) !important;
+  color: var(--color-text-primary) !important;
+  font-weight: 550;
+}
+
+

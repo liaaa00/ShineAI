@@ -1,0 +1,160 @@
+/* A reply footer shares one row for actions and time, including hover/focus states. */
+[data-shine-transcript] [data-shine-reply-footer] {
+  min-height: 24px;
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+
+[data-shine-transcript] [data-shine-reply-time] {
+  row-gap: 2px;
+}
+
+/* Conversation reading styles. Keep the existing message and tool components. */
+/* The transcript, composer and todo panel inherit the reading stylesheet's gutters. */
+[data-conversation-scope] {
+  --wbr-gutter: clamp(20px, 4%, 48px);
+  --wbr-max: 900px;
+}
+
+[data-conversation-scope] [data-shine-transcript].h-full.overflow-y-auto {
+  --shine-thread-edge: color-mix(in srgb, var(--color-border) 65%, transparent);
+  --shine-thread-bubble: color-mix(in srgb, var(--color-text-primary) 6%, var(--color-bg-primary));
+  --wbr-body-lh: 1.68;
+  --wbr-para-gap: 0.8em;
+}
+
+[data-shine-transcript] [data-message-id]:has(> .wb-user-bubble) {
+  margin-top: 12px !important;
+  margin-bottom: 18px !important;
+}
+
+[data-shine-transcript] [data-message-id] > .wb-user-bubble {
+  position: relative;
+  max-width: min(80%, 640px);
+  padding: 10px 15px !important;
+  border: 0;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--shine-thread-bubble) !important;
+  color: var(--color-text-primary);
+  font-size: var(--wbr-body-size);
+  line-height: var(--wbr-body-lh);
+  overflow-wrap: anywhere;
+}
+
+/* Keep hover and keyboard actions reachable on a single horizontal row below even short prompt bubbles. */
+[data-shine-transcript] .wb-user-bubble > [data-shine-message-actions] {
+  position: absolute;
+  inset-block-start: calc(100% + 2px);
+  inset-inline-end: 2px;
+  margin-top: 0;
+  width: max-content;
+  max-width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+[data-shine-transcript] .wb-user-bubble > [data-shine-message-actions] > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+[data-shine-transcript] .markdown-renderer__body,
+[data-shine-transcript] .wb-stream-body {
+  overflow-wrap: anywhere;
+}
+
+[data-shine-transcript] .markdown-code-block:not(.markdown-renderer-scope--team-workspace *) {
+  max-width: 100%;
+  border: 1px solid var(--shine-border-hairline, var(--shine-thread-edge));
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+[data-shine-transcript] .shine-turn-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  margin-block: 5px 10px;
+  padding: 3px 6px;
+  margin-inline-start: -6px;
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-shine-transcript] button.shine-turn-status:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+[data-shine-transcript] .shine-turn-status[data-live] > svg {
+  color: var(--color-accent-blue);
+}
+
+[data-shine-transcript] [data-shine-turn-marker] button,
+[data-shine-transcript] .wb-tool-group > button:first-child,
+[data-shine-transcript] .wb-file-card > button:first-child {
+  min-height: 27px;
+  border-radius: 6px;
+}
+
+[data-shine-transcript] .wb-tool-group > button:first-child .text-caption,
+[data-shine-transcript] .wb-file-card > button:first-child,
+[data-shine-transcript] .wb-turn-summary {
+  font-size: 0.93em !important;
+  line-height: 1.55 !important;
+}
+
+[data-shine-transcript] .wb-tool-group .wb-tool-pills {
+  display: none;
+}
+
+[data-shine-transcript] .wb-tool-group > button:first-child .text-caption {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+[data-shine-transcript] .wb-tool-group[data-expanded="true"] > [data-shine-tool-steps] {
+  margin-inline-start: 7px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--shine-thread-edge);
+}
+
+[data-shine-transcript] [data-shine-tool-steps] .wb-tool-row {
+  min-height: 28px;
+  min-width: 0;
+  font-family: inherit;
+}
+
+[data-shine-transcript] [data-shine-tool-steps] .wb-tool-row[aria-expanded="true"] > .truncate {
+  color: var(--color-text-primary) !important;
+}
+
+[data-shine-transcript] [data-shine-tool-steps] .shine-tool-step-caret {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+[data-shine-transcript] [data-shine-tool-steps] .wb-tool-row .shine-tool-error {
+  color: var(--color-accent-red) !important;
+}
+
+[data-shine-transcript] [data-shine-tool-steps] [data-shine-tool-detail] {
+  margin: 3px 0 8px 20px;
+  padding: 10px 12px;
+  border: 1px solid var(--shine-thread-edge);
+  border-inline-start: 2px solid color-mix(in srgb, var(--color-accent-blue) 45%, var(--color-border));
+  background: var(--color-bg-secondary) !important;
+}
+
+[data-shine-transcript] .wb-tool-group[data-failed="true"] > button:first-child .text-caption {
+  color: var(--color-accent-red) !important;
+}
+
+[data-shine-transcript] :is([data-shine-turn-marker] button, .wb-tool-group > button, .wb-tool-row, .wb-file-card > button):focus-visible {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: 1px;
+}

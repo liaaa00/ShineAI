@@ -1,24 +1,341 @@
-/* The welcome area and the input occupy separate regions, even on a short
-   window or with large system fonts. Only the welcome area scrolls. */
+/* Workbench canvas visual alignment with the three-tier desktop shell.
+   Wallpapers (html[data-dev-material="on"]) keep transparent canvas/dock surfaces
+   so the shared window-wide media stage remains visible. */
+
+/* 1. Single-row, uncluttered workbench header & refined clock */
+.workbench-canvas [data-workbench-header="true"],
+[data-appearance-surface="canvas"] > [data-workbench-header="true"] {
+  border-bottom: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.06));
+  min-height: 46px;
+}
+
+[data-workbench-header="true"] time {
+  padding: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  color: var(--color-text-muted) !important;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+[data-workbench-header="true"] [data-toolbar-density] {
+  gap: 6px;
+}
+
+/* Soft segmented pills & ghost controls inside the workbench toolbar */
+[data-workbench-header="true"] [role="toolbar"],
+[data-workbench-header="true"] [role="radiogroup"] {
+  padding: 2px !important;
+  gap: 1px !important;
+  border-radius: 9px !important;
+  background-color: var(--shine-pill-bg, rgba(15, 23, 42, 0.045)) !important;
+  box-shadow: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  border: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.065));
+}
+
+[data-workbench-header="true"] [data-toolbar-density] button {
+  height: 26px !important;
+  padding-inline: 8px !important;
+  border-radius: 7px !important;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+[data-workbench-header="true"] [data-toolbar-density] > button,
+[data-workbench-header="true"] [data-toolbar-density] > span > button {
+  background-color: transparent !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  border: 1px solid transparent;
+}
+
+[data-workbench-header="true"] [data-toolbar-density] > button:hover,
+[data-workbench-header="true"] [data-toolbar-density] > span > button:hover {
+  background-color: var(--shine-bg-hover, rgba(15, 23, 42, 0.05)) !important;
+  border-color: var(--shine-border-hairline, rgba(15, 23, 42, 0.06));
+}
+
+[data-workbench-header="true"] [data-toolbar-density] button[aria-checked="true"],
+[data-workbench-header="true"] [data-toolbar-density] button[aria-pressed="true"] {
+  background-color: var(--shine-bg-surface, var(--color-bg-primary)) !important;
+  color: var(--color-text-primary) !important;
+  box-shadow: var(--shine-shadow-card-sm, 0 1px 2px rgba(15, 23, 42, 0.06)) !important;
+  font-weight: 600;
+}
+
+[data-workbench-header="true"] [data-toolbar-density] input[type="search"] {
+  height: 28px !important;
+  width: 124px;
+  border-radius: 8px !important;
+  background-color: var(--shine-pill-bg, rgba(15, 23, 42, 0.045)) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  border: 1px solid transparent !important;
+  transition: width 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+[data-workbench-header="true"] [data-toolbar-density] input[type="search"]:focus {
+  width: 160px;
+  background-color: var(--shine-bg-surface, var(--color-bg-primary)) !important;
+  border-color: var(--shine-accent-edge, rgba(37, 99, 235, 0.28)) !important;
+  box-shadow: 0 0 0 3px var(--shine-accent-soft, rgba(37, 99, 235, 0.08));
+}
+
+[data-workbench-header="true"] [data-toolbar-density] [role="menu"],
+[data-workbench-header="true"] [data-toolbar-density] ul.shadow-xl,
+[data-workbench-header="true"] [data-toolbar-density] form.shadow-xl {
+  border-radius: 12px !important;
+  border: 1px solid var(--shine-border-subtle, var(--color-border)) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-popover) !important;
+}
+
+/* 2. Canvas surface elevation & quiet micro-dot grid (non-wallpaper themes only) */
+html:not([data-dev-material="on"]) .workbench-canvas .react-flow {
+  --xy-background-color: #181a1f;
+  background-color: #181a1f;
+}
+
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light):not([data-dev-material="on"]) .workbench-canvas .react-flow {
+  --xy-background-color: #fafbfd;
+  background-color: #fafbfd;
+}
+
+.workbench-canvas .react-flow__background pattern circle {
+  fill: rgba(255, 255, 255, 0.11) !important;
+}
+
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .workbench-canvas .react-flow__background pattern circle {
+  fill: rgba(15, 23, 42, 0.14) !important;
+}
+
+/* 3. Refined canvas cards, group frames & sticky idea notes */
+html:not([data-dev-material="on"]) .workbench-canvas .cn-node,
+html:not([data-dev-material="on"]) .workbench-canvas .cn-peek {
+  --cn-bg: var(--shine-bg-surface, var(--color-bg-primary));
+  --cn-panel: var(--shine-bg-muted, var(--color-bg-tertiary));
+  --cn-border: var(--shine-border-subtle, var(--color-border));
+  --cn-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.24),
+    0 6px 18px -6px rgba(0, 0, 0, 0.36);
+}
+
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light):not([data-dev-material="on"]) .workbench-canvas .cn-node,
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light):not([data-dev-material="on"]) .workbench-canvas .cn-peek {
+  --cn-bg: #ffffff;
+  --cn-panel: #f4f5f7;
+  --cn-border: rgba(15, 23, 42, 0.085);
+  --cn-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.045),
+    0 6px 16px -6px rgba(15, 23, 42, 0.075);
+}
+
+.workbench-canvas .cn-node {
+  border-radius: 13px;
+  transition: transform 150ms ease, box-shadow 160ms ease, border-color 150ms ease, opacity 220ms ease;
+}
+
+.workbench-canvas .cn-node:hover {
+  border-color: var(--shine-border-composer, var(--cn-border-2));
+  transform: translateY(-1px);
+}
+
+.workbench-canvas .cn-node.is-selected {
+  border-color: var(--shine-accent, var(--color-accent-blue));
+  box-shadow: 0 0 0 3px var(--shine-accent-soft, rgba(37, 99, 235, 0.12)), var(--cn-shadow);
+}
+
+/* Idea sticky notes: upright, clean warm-amber card instead of tilted dashed wireframe */
+.workbench-canvas .cn-node.kind-idea {
+  transform: none;
+  border-style: solid;
+  border-radius: 13px;
+  border-color: rgba(245, 158, 11, 0.30);
+  background: color-mix(in srgb, #f59e0b 9%, var(--cn-bg));
+}
+
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .workbench-canvas .cn-node.kind-idea {
+  border-color: rgba(217, 119, 6, 0.24);
+  background: #fffcf0;
+}
+
+.workbench-canvas .cn-node.kind-idea:hover {
+  transform: translateY(-1px);
+  border-color: rgba(217, 119, 6, 0.42);
+}
+
+/* Group frames: softer translucent zones with calm header strip */
+.workbench-canvas .wb-group {
+  border-radius: 16px;
+  border-style: solid;
+  border-color: var(--shine-border-subtle, rgba(15, 23, 42, 0.09));
+  background: color-mix(in srgb, var(--shine-bg-shell, var(--color-bg-secondary)) 62%, transparent);
+}
+
+.workbench-canvas .wb-group-head {
+  border-radius: 15px 15px 0 0;
+  padding: 2px 10px 2px 8px;
+  background: color-mix(in srgb, var(--color-text-muted) 6%, transparent);
+  border-bottom: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.05));
+}
+
+.workbench-canvas .wb-group.is-collapsed .wb-group-head {
+  border-bottom: 0;
+}
+
+.workbench-canvas .wb-group.kind-work {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--wg-color) 36%, transparent);
+  background: color-mix(in srgb, var(--wg-color) 4.5%, transparent);
+}
+
+.workbench-canvas .wb-group.kind-work .wb-group-head {
+  background: color-mix(in srgb, var(--wg-color) 9%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--wg-color) 16%, transparent);
+}
+
+.workbench-canvas .wb-group.kind-attention:not(.is-empty) {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--color-accent-red) 38%, transparent);
+  background: color-mix(in srgb, var(--color-accent-red) 4.5%, transparent);
+}
+
+/* 4. Empty-canvas welcome & starter cards aligned with the session welcome page */
 .workbench-canvas [data-canvas-onboarding="empty"] {
-  inset: 0 0 var(--workbench-composer-space, 240px);
+  inset: 0 0 var(--workbench-composer-space, 210px);
   padding: 20px 24px;
   overflow: auto;
   align-items: safe center;
   pointer-events: none;
 }
+
+html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-onboarding="empty"] {
+  background-image: radial-gradient(
+    ellipse 540px 220px at 50% 16%,
+    rgba(251, 191, 36, 0.055) 0%,
+    rgba(56, 189, 248, 0.032) 48%,
+    transparent 74%
+  );
+}
+
 .workbench-canvas [data-canvas-onboarding="empty"] > div {
   flex-shrink: 0;
   margin: auto;
+  max-width: 660px;
   pointer-events: auto;
 }
+
+.workbench-canvas [data-canvas-onboarding="empty"] h2 {
+  font-size: 23px !important;
+  font-weight: 620 !important;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+
+.workbench-canvas [data-canvas-onboarding="empty"] h2 + p {
+  font-size: 13.5px !important;
+}
+
+.workbench-canvas [data-onboarding-starter] {
+  border-radius: 13px !important;
+  padding: 12px 13px !important;
+  background-color: var(--shine-bg-surface, var(--color-bg-primary)) !important;
+  border: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.07)) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-card-sm, 0 1px 2px rgba(15, 23, 42, 0.04));
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease !important;
+}
+
+.workbench-canvas [data-onboarding-starter]:hover {
+  transform: translateY(-1px);
+  border-color: var(--shine-accent-edge, rgba(37, 99, 235, 0.28)) !important;
+  box-shadow: var(--shine-shadow-composer, 0 6px 20px -6px rgba(15, 23, 42, 0.08));
+}
+
+.workbench-canvas [data-onboarding-starter] > span:first-child {
+  border-radius: 9px !important;
+  background-color: var(--shine-pill-bg, rgba(15, 23, 42, 0.045)) !important;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.workbench-canvas [data-onboarding-starter]:hover > span:first-child {
+  background-color: var(--shine-accent-soft, rgba(37, 99, 235, 0.09)) !important;
+  color: var(--shine-accent, var(--color-accent-blue)) !important;
+}
+
 .workbench-canvas [data-canvas-hint] {
   top: 12px;
   bottom: auto;
   max-width: min(420px, calc(100% - 40px));
-  max-height: calc(100% - var(--workbench-composer-space, 240px) - 24px);
+  max-height: calc(100% - var(--workbench-composer-space, 210px) - 24px);
   overflow: auto;
+  border-radius: 12px !important;
+  border: 1px solid var(--shine-border-subtle, var(--color-border));
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-popover) !important;
 }
+
+/* 5. Compact, elevated canvas composer dock without double-boxed chrome */
 .workbench-canvas [data-canvas-background-model-hint] {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
+}
+
+.workbench-canvas [data-canvas-background-model-hint] > div {
+  padding: 4px 6px 4px 11px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.07));
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-card-sm) !important;
+}
+
+.workbench-canvas [data-canvas-background-model-hint] button:first-of-type {
+  color: var(--shine-accent, var(--color-accent-blue)) !important;
+  font-weight: 550;
+}
+
+/* Keep wallpaper transparency intact by scoping solid dock backgrounds to non-wallpaper mode. */
+html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-dock="open"] {
+  border-radius: 20px !important;
+  background-color: var(--shine-bg-surface, var(--color-bg-primary)) !important;
+  border: 1px solid var(--shine-border-composer, rgba(15, 23, 42, 0.11));
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-composer) !important;
+  padding-bottom: 8px !important;
+}
+
+html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-dock="open"]:focus-within {
+  box-shadow: var(--shine-shadow-composer-focus) !important;
+}
+
+/* Inside the floating dock card, flatten the inner composer border/shadow so there are no nested double frames. */
+.workbench-canvas [data-canvas-dock="open"] [data-shine-composer]:not([data-composer-dragging]) {
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+  padding: 6px 12px 4px 14px !important;
+}
+
+.workbench-canvas [data-canvas-dock="open"] [data-shine-composer] textarea {
+  min-height: 40px !important;
+}
+
+.workbench-canvas [data-canvas-dock="open"] [data-testid="working-directory-summary"] {
+  margin-top: 2px !important;
+  padding-inline: 14px !important;
+  font-size: 10.5px !important;
+  line-height: 1.3 !important;
+  opacity: 0.42;
+}
+
+.workbench-canvas [data-canvas-dock="open"] [data-testid="working-directory-summary"]:hover {
+  opacity: 0.92;
+}
+
+html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-dock="collapsed"] > button {
+  background-color: var(--shine-bg-surface, var(--color-bg-primary)) !important;
+  border: 1px solid var(--shine-border-subtle, rgba(15, 23, 42, 0.09));
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-composer) !important;
 }

@@ -63,9 +63,17 @@
 }
 .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 500; }
 
-/* 状态圆点只给运行中/待处理/出错会话 */
+/* 状态圆点只给运行中/待处理/出错会话；运行态显示柔和旋转圆弧指示器 */
 .shine-space-session-row:not([data-status="running"]):not([data-status="starting"]):not([data-status="waiting_input"]):not([data-status="error"]) [draggable] > div:last-child > span.rounded-full:not(.animate-pulse) {
   display: none;
+}
+.shine-session-spinner {
+  color: var(--color-text-secondary);
+  opacity: 0.85;
+  animation-duration: 1.05s;
+}
+.shine-space-session-row [draggable][style*="background-color"] .shine-session-spinner {
+  color: var(--color-text-primary);
 }
 
 /* 时间靠右、低调 */
@@ -76,11 +84,11 @@
 
 /* ---- 第二轮：贴近 WorkBuddy 的整体观感 ---- */
 
-/* 侧栏整体白底，和主区一致 */
-[data-tour="session-list"],
-[data-tour="session-list"] [data-appearance-surface="shell"] { background-color: var(--color-bg-secondary) !important; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"],
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] [data-appearance-surface="shell"] { background-color: #f7f7f7 !important; }
+/* 侧栏跟随桌面三层色阶外壳，壁纸材质模式保持透明 */
+html:not([data-dev-material="on"]) [data-tour="session-list"],
+html:not([data-dev-material="on"]) [data-tour="session-list"] [data-appearance-surface="shell"] {
+  background-color: var(--shine-bg-shell, var(--color-bg-secondary)) !important;
+}
 
 /* 筛选栏：搜索框占满一行，分组/筛选/更多按钮收成浅色小图标 */
 [data-tour="session-list"] input[placeholder^="搜索会话"] {
@@ -125,15 +133,17 @@
 .shine-space-session-row .text-ui { color: var(--color-text-primary); }
 .shine-space-session-row [draggable][style*="background-color"] { border-radius: 8px; }
 
-/* 「当前会话修改记录」收起后变成底部细条 */
-[data-tour="session-list"] > div > div:last-child > div > div:has(> button[aria-expanded="false"]) { border-top: 1px solid var(--color-border); }
+/* 「当前会话修改记录」收起后变成极淡底部细条 */
+[data-tour="session-list"] > div > div:last-child > div > div:has(> button[aria-expanded="false"]) {
+  border-top: 1px solid var(--shine-border-hairline, var(--color-border));
+}
 
-/* ---- 取值对齐 WorkBuddy（--wb-sidebar-bg #f7f7f7，悬停/选中 --wb-todo-menu-bg-hover #ebebeb，圆角 8px） ---- */
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] { --wbs-selected: #ebebeb; }
+/* ---- 统一桌面三层色阶：悬停柔灰底、选中浮起卡片 ---- */
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] { --wbs-selected: var(--shine-bg-active-row, #ffffff); }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable]:hover,
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: #ebebeb !important; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: var(--shine-bg-hover, rgba(15, 23, 42, 0.048)) !important; }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] > .absolute.w-1 { display: none; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 600; color: #000; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: rgba(0, 0, 0, .7); }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #000; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: rgba(0, 0, 0, .3); }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 560; color: #14161a; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: #5a6270; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #14161a; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: #8d95a3; }

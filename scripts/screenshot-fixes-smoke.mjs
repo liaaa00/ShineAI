@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { once } from 'node:events';
+import { root,openIsolatedDevApp,completeOnboarding } from './electron-test-helper.mjs';
+const output=fs.mkdtempSync(path.join(root,'.test-data','screenshot-fixes-'));
+const report={checks:{},errors:[]};
+const source=fs.readFileSync(path.join(root,'out/renderer/assets/index-0LVJEr5c.js'),'utf8');
+const aliases=Object.fromEntries(['useSessionStore','useUIStore','useButlerStore'].map(n=>[n,source.match(new RegExp(`${n} as (\\w+)`))[1]]));
+let app,page;
+const server=http.createServer(async(req,res)=>{
+  let raw='';for await(const part of req)raw+=part;
+  const body=JSON.parse(raw);
+  if(!body.stream){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'界面验证'},finish_reason:'stop'}]}));return;}
+  res.writeHead(200,{'Content-Type':'text/event-stream'});
+  const timer=setInterval(()=>res.write(`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',choices:[{index:0,delta:{content:'界面运行验证 '},finish_reason:null}]})}\n\n`),100);
+  res.once('close',()=>clearInterval(timer));
+});
+try {
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  ({app,page}=await openIsolatedDevApp(output,{auth:19874,meeting:18874},{SHINEAI_TEST_LANGUAGE:'zh-CN',SHINEAI_RESIDENT:'0'}));
+  page.setDefaultTimeout(15000);page.on('pageerror',e=>report.errors.push(e.message));
+  await completeOnboarding(page);
+  const listed=await page.evaluate(()=>window.residentApi.list());
+  assert.equal(listed.ok,true,JSON.stringify(listed));
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('open-settings-tab',{detail:'resident'})));
+  const resident=page.getByTestId('resident-panel');await resident.waitFor();
+  await resident.getByText(/还没有常驻专家/).first().waitFor();
+  assert.doesNotMatch(await resident.innerText(),/No handler registered|Error invoking remote/);
+  await page.screenshot({path:path.join(output,'resident.png')});report.checks.residentDefaultAccessible=true;
+  const id=await page.evaluate(async({aliases,output,base})=>{
+    const api=window.shineAI;
+    await api.settings.update('backgroundAiAnalysisEnabled',false);
+    const p=await api.provider.create({id:'screenshot-fixture',name:'本地界面验证',adapterType:'openai-api',command:'api',enabled:true,apiBaseUrl:base,apiKey:'fixture',defaultModel:'fixture'});
+    const item=await api.session.create({name:'兼容旧协作会话',providerId:p.provider?.id||p.data?.id||p.id,model:'fixture',workingDirectory:output,supervisorMode:true,enableAgent:true,worktreeEnabled:false});
+    if(!item.success)throw Error(JSON.stringify(item));
+    const id=item.sessionId||item.id,m=await import('./assets/index-0LVJEr5c.js');
+    await m[aliases.useSessionStore].getState().fetchSessions();m[aliases.useUIStore].getState().setActiveWorkspace('project');m[aliases.useUIStore].setState({newSessionEntryActive:false});
+    await m[aliases.useSessionStore].getState().openSessionForChat(id);return id;
+  },{aliases,output,base:`http://127.0.0.1:${server.address().port}/v1`});
+  const composer=page.locator('[data-shine-composer]:visible').last();
+  const mode=composer.locator('[data-shine-session-mode-menu]');await mode.waitFor();
+  assert.doesNotMatch(await mode.innerText(),/Supervisor/);report.checks.legacyModeUsesCurrentLabel=true;
+  await composer.locator('textarea').fill('开始界面验证');await composer.locator('[data-composer-send]').click();
+  const stop=page.locator('[data-testid="stop-generating-row"] button:visible').first();await stop.waitFor();
+  await composer.screenshot({path:path.join(output,'running-composer.png')});
+  assert.doesNotMatch(await composer.locator('textarea').getAttribute('placeholder')||'',/工具轮边界/);
+  assert.equal(await stop.isEnabled(),true);await stop.click();await stop.waitFor({state:'hidden'});report.checks.runningStopWorks=true;
+  await page.evaluate(async aliases=>(await import('./assets/index-0LVJEr5c.js'))[aliases.useButlerStore].setState({status:'running',detached:false}),aliases);
+  const pet=page.locator('[data-shine-reminder-trigger]');await pet.locator('[data-shine-pet-avatar]').waitFor();
+  await pet.screenshot({path:path.join(output,'pet.png')});await pet.click();
+  await page.getByRole('dialog',{name:'小光提醒',exact:true}).waitFor();report.checks.petOpensReminder=true;
+  await pet.click();
+  await page.evaluate(async aliases=>{const m=await import('./assets/index-0LVJEr5c.js');m[aliases.useUIStore].getState().openViewFromSidebar('teams');},aliases);
+  const card=page.locator('[data-shine-team-template]').first();await card.waitFor();
+  const tip=page.getByRole('button',{name:'知道了',exact:true});if(await tip.isVisible())await tip.click();
+  await card.hover();
+  const title=card.locator('[data-shine-team-title]');
+  const before=await title.evaluate(e=>getComputedStyle(e).color);
+  assert.notEqual(before,'rgb(255, 255, 255)');
+  const role=card.locator('[data-shine-team-role]').first();
+  assert.equal(await role.evaluate(e=>getComputedStyle(e).color),await card.locator('[data-shine-team-role]').nth(1).evaluate(e=>getComputedStyle(e).color));
+  assert.equal(await card.locator('[data-shine-team-launch]').isVisible(),true);
+  await page.screenshot({path:path.join(output,'teams-light-hover.png')});
+  await page.evaluate(async aliases=>(await import('./assets/index-0LVJEr5c.js'))[aliases.useUIStore].getState().setTheme('dark'),aliases);
+  await page.waitForFunction(()=>document.documentElement.classList.contains('theme-dark'));
+  assert.notEqual(await title.evaluate(e=>getComputedStyle(e).color),before);
+  assert.equal(await title.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+  await page.screenshot({path:path.join(output,'teams-dark.png')});
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/renderer/index.html')).setSize(1000,740));
+  await page.screenshot({path:path.join(output,'teams-narrow.png')});
+  report.checks.teamReadableHoverAndThemes=true;
+  assert.deepEqual(report.errors,[]);
+} catch(e) {report.errors.push(e.stack||e.message);process.exitCode=1;if(page)await page.screenshot({path:path.join(output,'failure.png')}).catch(()=>{});}
+finally {if(app)await app.close();server.closeAllConnections();server.close();fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({output,...report},null,2));}

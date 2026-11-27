@@ -1,0 +1,278 @@
+/* The existing composer stays in the conversation flow. Its controls wrap at
+   the actual pane width, including when a sidebar is open. */
+[data-shine-composer]:not([data-composer-dragging]) {
+  border-radius: 18px !important;
+  border: 1px solid var(--shine-border-composer, color-mix(in srgb, var(--color-border) 65%, transparent)) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-composer,
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -6px rgba(15, 23, 42, 0.06),
+    0 20px 44px -16px rgba(15, 23, 42, 0.05)) !important;
+  padding: 13px 13px 10px 15px;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-dragging]) {
+  background-color: var(--shine-bg-surface, var(--color-bg-primary));
+}
+
+[data-shine-composer]:not([data-composer-dragging]):focus-within {
+  border-color: var(--shine-border-composer, rgba(15, 23, 42, 0.16)) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: var(--shine-shadow-composer-focus,
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 12px 32px -6px rgba(15, 23, 42, 0.10)) !important;
+}
+
+/* Align input row at the top so polish/image buttons sit cleanly top-right and placeholder aligns with bottom controls. */
+[data-shine-composer] > div:has(> textarea) {
+  align-items: flex-start !important;
+  gap: 6px;
+}
+
+[data-shine-composer] textarea {
+  min-width: 0;
+  min-height: 52px;
+  padding: 2px 4px 6px 3px !important;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+/* Keep top-right auxiliary icons (prompt polish / image library) low-key at rest like the v2 demo wand. */
+[data-shine-composer] > div:has(> textarea) button:not([data-composer-send]) {
+  opacity: 0.48;
+  margin-bottom: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+[data-shine-composer] > div:has(> textarea) button:not([data-composer-send]):hover {
+  opacity: 1;
+  background-color: var(--shine-bg-hover, var(--color-bg-hover)) !important;
+  color: var(--color-text-primary) !important;
+}
+
+[data-shine-composer] [data-composer-toolbar] {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 6px;
+  margin-bottom: 0;
+  padding: 6px 0 0;
+}
+
+[data-composer-toolbar] [data-composer-tools] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+
+/* Borderless ghost controls inside the elevated composer surface: clean at rest, soft pill on hover/open. */
+[data-composer-toolbar] [data-composer-tools] :is(
+  button[data-testid="workspace-picker"],
+  button[data-dir-access],
+  button[data-shine-session-mode-menu],
+  button[data-shine-model-menu],
+  button[class*="rounded-lg"][class*="text-caption"]
+):not([class*="accent-red"]) {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 2px 7px;
+  border: 1px solid transparent !important;
+  border-radius: 8px;
+  background-color: transparent !important;
+  color: var(--color-text-secondary) !important;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+/* Prevent overly long workspace folder labels from pushing the model selector onto a second line on standard widths. */
+[data-composer-toolbar] [data-composer-tools] button[data-testid="workspace-picker"] > span {
+  max-width: 128px;
+}
+
+[data-composer-toolbar] [data-composer-tools] .shine-provider-chip-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background-color: var(--shine-accent-soft, rgba(37, 99, 235, 0.1));
+  color: var(--shine-accent, var(--color-accent-blue));
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+[data-composer-toolbar] [data-composer-tools] :is(
+  button[data-testid="workspace-picker"],
+  button[data-dir-access],
+  button[data-shine-session-mode-menu],
+  button[data-shine-model-menu],
+  button[class*="rounded-lg"][class*="text-caption"]
+):not([class*="accent-red"]):not([aria-expanded="true"]):not([class*="bg-accent-blue/15"]):hover:not(:disabled) {
+  border-color: transparent !important;
+  background-color: var(--shine-bg-hover, var(--color-bg-hover)) !important;
+  color: var(--color-text-primary) !important;
+}
+
+[data-composer-toolbar] [data-composer-tools] :is(
+  button[aria-expanded="true"],
+  button:not([data-shine-session-mode-menu])[class*="bg-accent-blue/15"],
+  button:not([data-shine-session-mode-menu])[class*="text-accent-purple/80"]
+):not([class*="accent-red"]) {
+  border-color: transparent !important;
+  background-color: var(--shine-accent-soft, color-mix(in srgb, var(--color-accent-blue) 12%, transparent)) !important;
+  color: var(--shine-accent, var(--color-accent-blue)) !important;
+}
+
+/* Keep the '+' trigger visually balanced with the ghost toolbar row. */
+[data-composer-toolbar] [data-composer-tools] > div:first-child > button.w-7.h-7 {
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+[data-composer-toolbar] [data-composer-tools] > div:first-child > button.w-7.h-7:hover:not(:disabled) {
+  background-color: var(--shine-bg-hover, var(--color-bg-hover));
+  color: var(--color-text-primary);
+}
+
+/* Primary send action: crisp circular charcoal/inverted CTA matching desktop flagship design. */
+[data-composer-actions] [data-composer-send] {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px !important;
+  transition: transform 100ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+[data-composer-actions] [data-composer-send]:not(:disabled) {
+  background-color: var(--shine-cta-bg, #17181c) !important;
+  color: var(--shine-cta-fg, #ffffff) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16) !important;
+}
+
+[data-composer-actions] [data-composer-send]:not(:disabled):hover {
+  background-color: var(--shine-cta-hover, #2c2f36) !important;
+}
+
+[data-composer-actions] [data-composer-send]:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+[data-composer-toolbar] [data-composer-actions] {
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+[data-composer-actions] [data-testid="stop-generating-row"] {
+  /* Override the conversation-row gutters now that stop is inside the card. */
+  padding-inline: 0 !important;
+}
+
+[data-composer-actions] [data-testid="stop-generating-row"] button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-accent-red) 10%, transparent);
+  color: var(--color-accent-red);
+}
+
+[data-composer-actions] [data-testid="stop-generating-row"] button:hover {
+  background: color-mix(in srgb, var(--color-accent-red) 20%, transparent);
+}
+
+[data-composer-actions] [data-testid="stop-generating-row"] span {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+[data-composer-toolbar] button:focus-visible {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: 1px;
+}
+
+[data-shine-composer-popover] {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--shine-border-subtle, var(--color-border));
+  border-radius: 12px;
+  background: var(--shine-bg-surface, var(--color-bg-secondary));
+  box-shadow: var(--shine-shadow-popover, 0 2px 6px rgba(15, 23, 42, 0.06), 0 16px 40px -8px rgba(15, 23, 42, 0.16));
+}
+
+[data-shine-composer-popover="model"] {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+}
+
+[data-shine-composer-popover="model"] summary,
+[data-shine-composer-popover="model"] [data-shine-collaboration] {
+  box-sizing: border-box;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  line-height: 1.35;
+}
+
+[data-shine-composer-popover="model"] [data-shine-model-option-section][open] > summary svg {
+  transform: rotate(90deg);
+}
+
+[data-shine-composer-popover="model"] > div:has(> [data-shine-collaboration]) {
+  padding: 4px 0 0;
+}
+
+[data-shine-composer-popover] :is(summary, button):focus-visible {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: -2px;
+}
+
+[data-input-queue] {
+  max-height: min(12rem, 30vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.shine-input-summary[aria-expanded="false"] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.shine-input-summary[aria-expanded="true"] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-testid="input-flow-status"] button:focus-visible {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: -2px;
+}
+
+[data-shine-composer-popover="memory"] {
+  padding: 0;
+}
+
+.shine-memory-heading {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.shine-memory-empty {
+  padding: 14px 12px;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+

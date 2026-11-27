@@ -1,0 +1,171 @@
+/* 对话正文阅读排版。
+   字号、行高、段距、列宽都取自 WorkBuddy 自身的样式表与真实截图（1.5x DPI 下像素实测），
+   逐项对齐它的阅读节奏。
+
+   | 参数            | WorkBuddy 真实值            | ShineAI 取值
+   |-----------------|-----------------------------|-----------------------------------
+   | 正文文字列      | 752px（832px 容器 - 2×40px）| 随面板铺满，两侧各留 --wbr-gutter
+   | 正文字号        | 15px                        | 15px（--wbr-body-size: 1.0714em）
+   | 正文行高        | 1.786（≈26.8px）            | 1.786
+   | 段落间距        | 12px（padding-bottom）      | 12px
+   | 工具行字号      | 15px（与正文相同，不缩小）  | 15px
+   | 工具行行高      | 1.75                        | 1.75
+   | 消息块间距      | 16px 上下                   | 16px
+
+   列宽历史（三次反复，别再改回去）：
+   1. 最初照抄 WorkBuddy 的 832px 居中容器 → 面板宽时两侧大片空白。
+   2. 改成 --wbr-text: 1200px 填满 → 行宽 1034px、一行 69 字，读起来太累。
+   3. 回到 752px 居中 → 左右不对称（面板 1024 时左 512 / 右 136），看着别扭。
+   现在：正文跟随面板宽度，两侧只留有节制的边距（--wbr-gutter），
+   并用 --wbr-max 兜住上限，面板再宽也不会拉到 69 字一行。
+
+   字号一律用 em 表达，跟随「外观 → 字体大小」里的用户设置，不写死像素。 */
+
+:root {
+  /* 正文两侧的最小边距。面板窄时退化成它，宽时按比例居中一点，但不再是死宽居中。 */
+  --wbr-gutter: 40px;
+  /* 正文上限：面板 1024（常见）时左右各 40、正文 944 ≈ 63 字/行 ——
+     这是「贴近面板但仍有呼吸」的平衡点。面板更宽时两边形距同步增大，
+     不会无条件拉到 69 字一行，也不会缩回 752 的窄列。 */
+  --wbr-max: 1000px;
+  /* 对齐 WorkBuddy 的正文基准：15px / 1.786。
+     ShineAI 的默认字号基准是 14px（跟随「外观 → 字体大小」），
+     15 / 14 = 1.0714，所以用 em 表达才能在用户改字号时保持同样比例。 */
+  --wbr-body-size: 1.0714em;
+  --wbr-body-lh: 1.786;
+  --wbr-para-gap: 12px;
+}
+
+/* ---- 1. 列宽：正文、输入框、附属条用同一套边距，三者永远等宽对齐 ---- */
+/* 上游类名内联了 calc((100%_-_1040px)/2)，只能按特征匹配覆盖。
+   统一公式：两侧边距 = max(--wbr-gutter, (容器宽 - --wbr-max) / 2)。
+   面板 ≤ --wbr-max 时就是 --wbr-gutter 的对称留白，更宽时多出来的对半分。
+
+   两个坑：
+   1) 消息行自带 pl-3（12px），左侧公式要减 12px 才能与右边相等。
+   2) padding 里的百分比是按「元素自身宽度」算的，不是父容器 ——
+      所以这里一律用 100% 的同一容器基准，不要混用。 */
+div.h-full.overflow-y-auto[class*="pl-[max("] {
+  padding-left: calc(max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) - 12px) !important;
+  padding-right: max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) !important;
+}
+/* 输入框容器：与正文同一公式，保证两者左右边界严格对齐 */
+div.relative[class*="px-[max(0px,calc((100%_-_1040px"] {
+  padding-left: max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) !important;
+  padding-right: max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) !important;
+}
+/* 输入框内部的实体（卡片本体）不能自带横向 margin，否则又会偏 */
+div.relative[class*="px-[max(0px,calc((100%_-_1040px"] > * {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+/* ---- 2. 正文：字号 15px、行高 1.786、段距 12px ---- */
+.markdown-renderer__body.markdown-body {
+  font-size: var(--wbr-body-size);
+  line-height: var(--wbr-body-lh);
+}
+/* WorkBuddy 用 padding-bottom 造段距，而不是 margin：这样段落高度包含间距，
+   容器高度可预测，流式与最终渲染的切换才不会跳动。
+   上游有 `.markdown-body p { margin: .6em 0; line-height: 1.65 }` 且后加载，
+   必须带 !important 才能压过去（否则实测 padding 仍是 0、行高仍是 1.65）。 */
+.markdown-renderer__body.markdown-body p {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: var(--wbr-para-gap) !important;
+  font-size: inherit !important;
+  line-height: var(--wbr-body-lh) !important;
+}
+.markdown-renderer__body.markdown-body > :last-child {
+  padding-bottom: 0 !important;
+}
+.markdown-renderer__body.markdown-body li { margin: 0 0 4px; }
+.markdown-renderer__body.markdown-body ul,
+.markdown-renderer__body.markdown-body ol { padding-bottom: var(--wbr-para-gap); }
+.markdown-renderer__body.markdown-body h1,
+.markdown-renderer__body.markdown-body h2,
+.markdown-renderer__body.markdown-body h3,
+.markdown-renderer__body.markdown-body h4 {
+  margin-top: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+  line-height: 1.75;
+}
+.markdown-renderer__body.markdown-body h1 { font-size: 1.25em; padding-bottom: 16px; }
+.markdown-renderer__body.markdown-body h2 { font-size: 1.125em; padding-bottom: 16px; }
+.markdown-renderer__body.markdown-body h3 { font-size: 1em;     padding-bottom: 8px; }
+.markdown-renderer__body.markdown-body h4 { font-size: 0.875em; padding-bottom: 8px; }
+
+/* ---- 3. 过程信息：字号与正文相同，只用颜色区分 ---- */
+/* 这是 WorkBuddy 的做法：.cr-collapse__header 是 15px/1.75，和正文一样大，
+   靠 --cr-text-tertiary 的浅灰拉开层级。把字号缩小反而会让行变得拥挤。 */
+[data-message-id] > div[class*="text-text-muted/80"] {
+  font-size: var(--wbr-body-size);
+  line-height: 1.75;
+}
+html:is(.theme-light, .theme-ayu-light, .theme-solarized-light) [data-message-id] > div[class*="text-text-muted/80"] {
+  color: rgba(0, 0, 0, 0.5);
+}
+
+/* 工具行 / 文件行 / 汇总行：同样保持正文级字号，仅降低对比度 */
+.wb-tool-group > button:first-child .text-caption,
+.wb-file-card > button:first-child,
+.wb-turn-summary {
+  font-size: var(--wbr-body-size) !important;
+  line-height: 1.75 !important;
+}
+
+/* ---- 4. 消息块间距：一次只留一处，不要 padding 和 margin 叠加 ---- */
+/* 上游每条消息带 mb-1（4px），这里又加了上下各 16px，实测段间实际高度 28px，
+   看着像断开的两个段落。WorkBuddy 的真实节奏是「块与块之间 16px」，
+   所以只保留 margin（上 0 / 下 16），把 padding 全部清零，避免三者相加。 */
+[data-message-id] {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 16px !important;
+}
+/* 最后一条不再留尾巴：消息列表底部到输入框之间由输入框自己撑，不需要额外空白 */
+[data-message-id]:last-child { margin-bottom: 0 !important; }
+[data-message-id]:first-child { padding-top: 8px !important; }
+
+/* ---- 5. 流式与最终渲染保持一致，避免结束瞬间重排 ---- */
+/* 流式分支已改为「按空行切段、每段一个 <p>」（见 scripts/patch-chat-stream-layout.mjs）。
+   行高、段距、字号全部对齐第 2 节的最终渲染值，两阶段总高度一致。
+   两个容易踩的点：
+   - 最终渲染的正文外层带 `leading-relaxed`，实测计算出的行高是 1.786，
+     不能照抄 `.markdown-body p` 里写的 1.65。
+   - 流式容器的行内 font-size 是用户设定值（如 14px），而正文是 1.0714em，
+     补丁里按同一倍数换算，否则两边的 em 段距基准不同、高度会错开。 */
+.wb-stream-body {
+  word-break: break-word;
+  overflow-wrap: break-word;
+  font-size: var(--wbr-body-size);
+  line-height: var(--wbr-body-lh);
+  white-space: pre-wrap;
+}
+.wb-stream-body .wb-stream-para {
+  margin: 0;
+  padding: 0 0 var(--wbr-para-gap);
+  font-size: inherit;
+  line-height: inherit;
+}
+.wb-stream-body .wb-stream-para:last-child { padding-bottom: 0; }
+
+/* ---- 6. 输入框上方的附属条：待办 / 停止生成 必须与输入框同宽同左边界 ---- */
+/* 这三者在上游是兄弟，但只有输入框那个 div 套了居中公式，
+   待办条和停止按钮都在全宽容器里，于是面板一宽它们就比输入框长出左右各一截。
+   这里给它们套上同一套对称边距，让「停止生成」「计划待核对」「输入框」
+   三条的左右边界完全对齐 —— 视觉上是一个整体的操作区。 */
+[data-testid="stop-generating-row"],
+[data-testid="session-todo-panel"] {
+  padding-left: max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) !important;
+  padding-right: max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) !important;
+}
+/* 待办条自身带 px-4 pt-0.5 pb-0.5，与外层公式重复；只保留纵向的 2px 呼吸，
+   横向交给上面的公式，否则卡片会再内缩 16px、与输入框错开。 */
+[data-testid="session-todo-panel"] {
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}

@@ -11,6 +11,19 @@ html[data-dev-background="on"] #dev-background{display:block}
 html[data-dev-material="on"] #root{background:color-mix(in srgb,var(--color-bg-primary) var(--dev-surface-opacity),transparent)}
 html[data-dev-material="on"] body,
 html[data-dev-material="on"] [data-appearance-surface]{background:transparent!important}
+/* Keep one wallpaper across the window, with soft frosted contrast protection for chat. */
+html[data-dev-material="on"] #root [data-shine-transcript] {
+  background-color: color-mix(in srgb, var(--color-bg-primary) max(72%, var(--dev-surface-opacity, 72%)), transparent) !important;
+  backdrop-filter: var(--dev-panel-filter, blur(10px));
+  -webkit-backdrop-filter: var(--dev-panel-filter, blur(10px));
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-border) 36%, transparent);
+}
+html[data-dev-material="on"] #root [data-shine-composer] {
+  background-color: color-mix(in srgb, var(--color-bg-primary) max(86%, var(--dev-surface-opacity, 86%)), transparent) !important;
+  backdrop-filter: var(--dev-panel-filter, blur(10px));
+  -webkit-backdrop-filter: var(--dev-panel-filter, blur(10px));
+}
 /* Hide covered UI only; the one window-wide media stage remains visible. */
 html[data-dev-material="on"] [data-dev-occluded]{clip-path:var(--dev-occlusion-clip)!important}
 html[data-dev-material="on"] [data-dev-occlusion-front]{z-index:var(--dev-occlusion-z,1)!important}
