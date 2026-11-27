@@ -215,13 +215,17 @@ try {
   approvals.reset();
   report.checks.hookAskThroughChannel = true;
 
-  // 6. The allow/deny fast paths are untouched by the new branch.
-  const allowed = await hookFor({ behavior: 'allow' })({ tool_name: 'Bash', tool_input: {} });
+  // 6. The SDK allow/deny paths agree with the rule table on a read-only command.
+  const readOnlyInput = { tool_name: 'Bash', tool_input: { command: 'echo gate' } };
+  const allowed = await hookFor({ behavior: 'allow' })(readOnlyInput);
   assert.equal(allowed.hookSpecificOutput.permissionDecision, 'allow');
   assert.equal('permissionDecisionReason' in allowed.hookSpecificOutput, false);
-  const denied = await hookFor({ behavior: 'deny', message: 'blocked by fixture' })({ tool_name: 'Bash', tool_input: {} });
-  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny');
-  assert.equal(denied.hookSpecificOutput.permissionDecisionReason, 'blocked by fixture');
+  const denied = await hookFor({ behavior: 'deny', message: 'blocked by fixture' })(readOnlyInput);
+  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny', 'an SDK denial takes precedence over a read-only rule grant');
+  assert.ok(denied.hookSpecificOutput.permissionDecisionReason);
+  const emptyCommand = await hookFor({ behavior: 'allow' })({ tool_name: 'Bash', tool_input: {} });
+  assert.equal(emptyCommand.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(emptyCommand.hookSpecificOutput.permissionDecisionReason, 'approval ui not connected');
   report.checks.allowDenyPathsUnchanged = true;
 
   // 7. The channel is actually wired into the hook, not dead code.

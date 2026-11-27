@@ -1,3 +1,19 @@
+export interface PerformanceSample {tag:'longtask'|'input-delay';durationMs:number;visibility:'visible'|'hidden'}
+export interface ConversationCursor {timestamp:string;id:string}
+export interface ConversationPageOptions {mode?:'raw'|'dialogue';limit?:number;recentToolLimit?:number;beforeTimestamp?:string;beforeId?:string}
+export interface TurnToolOptions {startTimestamp?:string;startId?:string|null;endTimestamp?:string|null;endId?:string|null;afterTimestamp?:string;afterId?:string;limit?:number}
+export interface TurnToolSummary {turnId:string;startTimestamp:string;startId:string|null;endTimestamp:string|null;endId:string|null;toolUseCount:number;totalToolRows:number;loadedToolRows:number}
+/** Additions exposed by window.shineAI; message rows retain the existing conversation shape. */
+export interface Performance113Bridge<TMessage> {
+  performance:{report(sample:PerformanceSample):Promise<{recorded:boolean}>};
+  session:{getConversationPaged(sessionId:string,options?:ConversationPageOptions):Promise<{messages:TMessage[];hasMore:boolean;oldestCursor?:ConversationCursor|null;turnToolSummaries?:TurnToolSummary[];error?:string}>;getConversationTurnTools(sessionId:string,options:TurnToolOptions):Promise<{messages:TMessage[];hasMore:boolean;nextCursor:ConversationCursor|null;error?:string}>};
+}
+export interface CollaborationSettings {
+  maxDepth: number;
+  maxActive: number;
+  route: { providerId: string; model: string } | null;
+}
+
 export interface DevelopmentRuntimeInfo {
   version: string;
   release: string;
@@ -25,7 +41,7 @@ export interface AppearanceMedia {id:string;name:string;type:string;url:string;s
 export interface PetPersona {name:string;avatarType:'cat'|'dog'|'fox'|'owl'|'robot'|'custom';personality:'formal'|'casual'|'cute';petSpecies?:string;customAvatarId?:string|null}
 export interface AppearanceResult {success:boolean;error?:string;canceled?:boolean;config?:AppearanceConfig;media?:AppearanceMedia|null}
 export interface StartupConfig {version:1;enabled:boolean;frequency:'always'|'daily';theme:'system'|'light'|'dark';duration:'short'|'cinematic';music:'silent'|'preview'|'local';volume:number;audioId:string|null}
-export interface RunningInput {id:string;revision:number;text:string;state:'dispatching'|'queued'|'submitted'|'sent'|'failed'|'interrupted'|'cancelled'|'restored'|'dismissed';transport:'unknown'|'native-api'|'sdk';createdAt:string;sentAt?:string;cancelledAt?:string;resolvedAt?:string;error?:string;canCancel:boolean;cancelReason:'local_queue'|'cancelled'|'sent'|'handoff_unconfirmed'|'not_in_queue'}
+export interface RunningInput {id:string;revision:number;text:string;state:'dispatching'|'queued'|'submitted'|'sent'|'failed'|'interrupted'|'cancelled'|'restored'|'dismissed';transport:'unknown'|'native-api'|'sdk';createdAt:string;sentAt?:string;cancelledAt?:string;resolvedAt?:string;stoppedWhileQueued?:boolean;pendingDraftRestore?:boolean;error?:string;canCancel:boolean;cancelReason:'local_queue'|'cancelled'|'sent'|'handoff_unconfirmed'|'not_in_queue'}
 export interface InputFlowState {sessionId:string;revision:number;requiredRevision:number;reviewedRevision:number;requestRevision:number;version:number;inputs:RunningInput[]}
 export interface StartupResult {success:boolean;error?:string;canceled?:boolean;config?:StartupConfig;audio?:AppearanceMedia|null;previewUrl?:string;facts?:{version:string;profile:string;sandbox:string;platform:string}}
 /** window.shineAI.registry.fetchLeaderboard accepts these optional refresh preferences. */
@@ -95,7 +111,7 @@ declare global {
       inputFlow: {
         get(sessionId:string):Promise<InputFlowState>;
         cancel(sessionId:string,inputId:string):Promise<{success:boolean;removed:boolean;text?:string;inputId?:string;reason?:string;error?:string}>;
-        resolve(sessionId:string,inputId:string,action:'restore'|'dismiss'):Promise<{success:boolean;text?:string;inputId?:string;error?:string}>;
+        resolve(sessionId:string,inputId:string,action:'restore'|'dismiss'|'ack-draft'):Promise<{success:boolean;text?:string;inputId?:string;error?:string}>;
         retry(sessionId:string,inputId:string):Promise<{success:boolean;error?:string}>;
         onChanged(callback:(state:InputFlowState)=>void):()=>void;
       };
@@ -116,6 +132,10 @@ declare global {
         discardMedia(id:string):Promise<AppearanceResult>;
         save(config:AppearanceConfig):Promise<AppearanceResult>;
         onChanged(callback:(value:{config:AppearanceConfig;media:AppearanceMedia|null})=>void):()=>void;
+      };
+      collaboration: {
+        get(): Promise<CollaborationSettings>;
+        save(value: CollaborationSettings): Promise<CollaborationSettings>;
       };
       getRuntimeInfo(): Promise<DevelopmentRuntimeInfo>;
       getRequestSummary(sessionId:string):Promise<null|{stage:'adapter'|'outbound';adapter?:string;protocol?:string;model:string;configuredEffort?:string|null;permissionMode?:string|null;parameters:Record<string,string|number>|null;toolCount:number|null;recordedAt:string;httpStatus?:number;failure?:string}>;

@@ -43,6 +43,7 @@ installIpcPolicy(ipcMain, path.join(root, 'out/renderer'));
 installCloudIpcPolicy(ipcMain);
 installCloudNetworkPolicy(app);
 registerRuntimeInfo({ ipcMain, config });
+require('./extensions/performance-diagnostics.cjs').registerPerformanceDiagnostics(ipcMain,config.userData);
 registerServiceAccess(ipcMain, config);
 require('./extensions/appearance.cjs').registerAppearance({app,ipcMain,config,...require('electron')});
 // startup-screen 必须在 app ready 之前注册特权 scheme，不能走插件宿主（宿主在 ready 之后启动）。
@@ -61,6 +62,8 @@ app.on('web-contents-created', (_event, contents) => {
 });
 if (!app.requestSingleInstanceLock()) { app.quit(); } else {
   app.on('second-instance', () => { const window = require('electron').BrowserWindow.getAllWindows().find(w => w.isVisible()); window?.show(); window?.focus(); });
+  require('./extensions/retired-features.cjs').installRetiredFeaturePolicy(ipcMain);
+  require('./extensions/session-collaboration.cjs').registerCollaborationSettings(ipcMain, config.userData);
   require('./index.js');
   registerSchemes([...schemes.values()]);
   protocol.registerSchemesAsPrivileged = registerSchemes;

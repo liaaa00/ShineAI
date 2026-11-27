@@ -1859,6 +1859,7 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
       };
     }
   },
+  performance: { report: sample => electron.ipcRenderer.invoke("dev:performance:report", sample) },
   // ==================== Log API ====================
   log: {
     getRecent: (lines) => electron.ipcRenderer.invoke(IPC.LOG_GET_RECENT, lines),
@@ -2024,6 +2025,7 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     // SDK V2: 结构化消息发送
     getConversation: (sessionId) => electron.ipcRenderer.invoke(IPC.SESSION_CONVERSATION_HISTORY, sessionId),
     getConversationPaged: (sessionId, options) => electron.ipcRenderer.invoke(IPC.SESSION_CONVERSATION_HISTORY_PAGED, sessionId, options),
+    getConversationTurnTools: (sessionId, options) => electron.ipcRenderer.invoke("session:conversation-turn-tools", sessionId, options),
     // SDK V2: 结构化消息发送
     abortSession: (sessionId) => electron.ipcRenderer.invoke(IPC.SESSION_ABORT, sessionId),
     listBackgroundShells: (sessionId) => electron.ipcRenderer.invoke(IPC.SESSION_BACKGROUND_SHELLS_LIST, sessionId),
@@ -4176,6 +4178,10 @@ electron.contextBridge.exposeInMainWorld("chatSync", {
 });
 
 electron.contextBridge.exposeInMainWorld("development", {
+  collaboration: {
+    get: () => electron.ipcRenderer.invoke("dev:collaboration:get"),
+    save: value => electron.ipcRenderer.invoke("dev:collaboration:save", value)
+  },
   chatFiles: { readImage: (path, context) => electron.ipcRenderer.invoke("file-manager:read-file", { path, context, includeImageData: true, cacheChatImage: true }), prepare: (path, context) => electron.ipcRenderer.invoke("dev:chat-file:prepare", { path, context }) },
   inputFlow: {cancel:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:cancel",id,inputId),resolve:(id,inputId,action)=>electron.ipcRenderer.invoke("dev:input-flow:resolve",id,inputId,action),settle:(id)=>electron.ipcRenderer.invoke("dev:input-flow:settle",id),get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},
   getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId), getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info"),

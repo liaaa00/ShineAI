@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {root,openTestApp,completeOnboarding} from './electron-test-helper.mjs';
+import {root,openTestApp,openIsolatedDevApp,completeOnboarding} from './electron-test-helper.mjs';
 const executable=process.argv.find(a=>a.startsWith('--executable='))?.slice(13);
 const data=path.join(root,'.test-data','editor-runtime-'+Date.now());
 const file=path.join(data,'README-二开.md');
@@ -12,11 +12,14 @@ const aliases=Object.fromEntries(['useFileTabStore','useUIStore'].map(name=>[nam
 const report={date:new Date().toISOString(),executable:executable||'project Electron',checks:{},errors:[],scope:'Real Monaco renderer, local CSS, worker diagnostics and file contents with network disabled. Slow/error scenarios intercept only insertion of the loader script; the subsequent loader and editor assets are real.'};
 const backups=[];let app,page;
 try {
-  for(const scheme of ['shineai-dev','spectrai-dev','claudeops-dev']) {
-    const key='HKCU\\Software\\Classes\\'+scheme,backup=path.join(data,scheme+'.reg');
-    try{execFileSync('reg.exe',['export',key,backup,'/y'],{stdio:'ignore',windowsHide:true});backups.push({key,backup});}catch{backups.push({key});}
+  const ports = { auth: 19476, meeting: 18246 };
+  if (executable && process.platform === 'win32') {
+    for(const scheme of ['shineai-dev','spectrai-dev','claudeops-dev']) {
+      const key='HKCU\\Software\\Classes\\'+scheme,backup=path.join(data,scheme+'.reg');
+      try{execFileSync('reg.exe',['export',key,backup,'/y'],{stdio:'ignore',windowsHide:true});backups.push({key,backup});}catch{backups.push({key});}
+    }
   }
-  ({app,page}=await openTestApp(data,{auth:19476,meeting:18246},executable));
+  ({ app, page } = executable ? await openTestApp(data, ports, executable) : await openIsolatedDevApp(data, ports, { SHINEAI_TEST_LANGUAGE: 'zh-CN' }));
   assert.equal(path.resolve((await page.evaluate(()=>window.development.getRuntimeInfo())).userData),path.resolve(data));
   page.on('pageerror',error=>report.errors.push(error.message));
   const remote=[];

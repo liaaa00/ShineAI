@@ -135,6 +135,7 @@ await import('./patch-webapp-testing.mjs').then(module => module.patchWebappTest
 await import('./patch-execution-experience.mjs').then(module => module.patchExecutionFiles());
 await import('./patch-startup-screen.mjs').then(module => module.patchStartupFiles());
 await import('./patch-running-input.mjs').then(module => module.patchRunningInputFiles());
+await import('./patch-composer-layout.mjs').then(module => module.patchComposerFiles());
 // Compaction must measure the live context, not cumulative billing, and must say so while queued.
 await import('./patch-compact-queue.mjs').then(module => module.patchCompactQueueFiles());
 await import('./patch-diagram-viewer.mjs').then(module => module.patchDiagramViewerFiles());
@@ -180,3 +181,17 @@ await import('./patch-derived-session-nav.mjs').then(module => module.patchDeriv
 // The upstream "Plan 文档" entry is a fixed pill at bottom-24, which lands on top of the
 // taller composer; move it into the composer chip row so nothing floats over the input.
 await import('./patch-plan-doc-toolbar.mjs').then(module => module.patchPlanDocToolbarFiles());
+await import('./patch-desktop-shell.mjs').then(module => module.patchDesktopShellFiles());
+await import('./patch-feature-retirement.mjs').then(module => module.patchFeatureRetirement());
+await import('./patch-session-collaboration.mjs').then(module => module.patchCollaborationFiles());
+await import('./patch-desktop-polish.mjs').then(module => module.patchDesktopPolishFiles());
+await import('./patch-composer-popovers.mjs').then(module => module.patchComposerPopoverFiles());
+await import('./patch-team-status.mjs').then(module => module.patchTeamStatusFile());
+await import('./patch-team-reliability.mjs').then(module => module.patchTeamReliabilityFiles());
+await import('./patch-performance113.mjs').then(module => module.patchPerformanceImportFiles());
+await import('./patch-screenshot-fixes.mjs').then(module => module.patchScreenshotFixesFile());
+await import('./patch-pet-drag.mjs').then(module => module.patchPetDragFiles());
+await import('./patch-browser-transfers.mjs').then(module => module.patchBrowserTransferFiles());
+await import('./patch-conversation-spacing.mjs').then(module => module.patchConversationSpacingFiles());
+await import('./patch-mcp-discovery.mjs').then(module => module.patchMcpDiscoveryFiles());
+await import('./patch-session-agent-menu.mjs').then(module => module.patchSessionAgentMenuFiles());

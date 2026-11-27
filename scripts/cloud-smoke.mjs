@@ -3,7 +3,7 @@ import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import assert from 'node:assert/strict';
-import { root, openTestApp, completeOnboarding } from './electron-test-helper.mjs';
+import { root, openIsolatedDevApp, completeOnboarding } from './electron-test-helper.mjs';
 const ports = { auth:19314, meeting:18084 };
 const report = { date: new Date().toISOString(), checks:{}, errors:[] };
 const server = http.createServer((_request,response) => { response.setHeader('Access-Control-Allow-Origin','*'); response.end('CUSTOM_PROVIDER_REACHABLE'); });
@@ -18,7 +18,7 @@ function portClosed(port) {
   });
 }
 try {
-  ({app,page}=await openTestApp(path.join(root,'.test-data','cloud-'+Date.now()),ports));
+  ({app,page}=await openIsolatedDevApp(path.join(root,'.test-data','cloud-'+Date.now()),ports));
   page.on('pageerror',error=>report.errors.push(error.message));
   await completeOnboarding(page);
   await page.locator('[data-local-identity]').waitFor();

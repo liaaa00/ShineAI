@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { root, openTestApp, waitForStartupHandoff } from './electron-test-helper.mjs';
+import { root, openIsolatedDevApp, waitForStartupHandoff } from './electron-test-helper.mjs';
 const dataDir = path.join(root, '.test-data', 'local-runtime-' + Date.now());
 const report = { date: new Date().toISOString(), checks: {}, errors: [] };
 let app, page;
 try {
-  ({ app, page } = await openTestApp(dataDir));
+  ({ app, page } = await openIsolatedDevApp(dataDir));
   page.on('pageerror', error => report.errors.push(error.message));
   const bindings = await page.evaluate(() => window.shineAI.shortcut.getKeybindings());
   const defaults = await page.evaluate(() => window.shineAI.shortcut.getDefaults());
@@ -45,7 +45,7 @@ try {
   assert.ok(Math.max(...latencies) < 1500, 'Tool checks blocked unrelated IPC for over 1.5 seconds');
   report.checks.environmentChecksKeepOtherIpcResponsive = true;
   await app.close(); app = null;
-  ({ app, page } = await openTestApp(dataDir));
+  ({ app, page } = await openIsolatedDevApp(dataDir));
   const restored = await page.evaluate(() => window.shineAI.shortcut.getKeybindings());
   assert.equal(restored.data.screenshotFull, saved.data.screenshotFull);
   assert.equal(restored.data.screenshotWindow, saved.data.screenshotWindow);

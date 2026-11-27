@@ -1356,7 +1356,7 @@ function placeCanvas(collected, layout, copy, viewportAspect = 16 / 9, edges = [
   const workList = [...work?.groups ?? []].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
   const workMeta = new Map(workList.map((g) => [workGroupCanvasId(g.id), { id: workGroupCanvasId(g.id), kind: "work", title: g.name, color: g.color }]));
   const workRank = new Map(workList.map((g, i) => [workGroupCanvasId(g.id), i]));
-  const saved = new Map(layout.groups.filter((g) => g.id !== CANVAS_GROUP_FAVORITES && (g.kind !== "work" || workMeta.has(g.id))).map((g) => [g.id, g]));
+  const saved = new Map(layout.groups.filter((g) => g.id !== CANVAS_GROUP_WORKFLOWS && g.kind !== "workflows" && g.id !== CANVAS_GROUP_FAVORITES && (g.kind !== "work" || workMeta.has(g.id))).map((g) => [g.id, g]));
   const fixedAll = [...saved.values()].filter(isFixedGroup);
   const fixedIds = new Set(fixedAll.map((g) => g.id));
   const workOf = (n) => {
@@ -1374,7 +1374,7 @@ function placeCanvas(collected, layout, copy, viewportAspect = 16 / 9, edges = [
   };
   const members = /* @__PURE__ */ new Map();
   const autoMeta = /* @__PURE__ */ new Map();
-  const nodes = collected.nodes.map((n) => ({ ...n }));
+  const nodes = collected.nodes.filter(n => n.subKind !== "workflow" && n.subKind !== "workflowHistory").map((n) => ({ ...n }));
   const naturals = nodes.map(natural);
   const bases = nodes.map((n, i) => naturals[i].id === CANVAS_GROUP_ATTENTION ? naturals[i] : workOf(n) ?? naturals[i]);
   const known = /* @__PURE__ */ new Set([...saved.keys(), ...workMeta.keys(), ...naturals.map((x) => x.id), CANVAS_GROUP_OTHER, CANVAS_GROUP_SCHEDULED, ...AREA_GROUPS]);
@@ -1403,10 +1403,9 @@ function placeCanvas(collected, layout, copy, viewportAspect = 16 / 9, edges = [
   });
   const attentionEmpty = !members.has(CANVAS_GROUP_ATTENTION);
   if (!fixedIds.has(CANVAS_GROUP_ATTENTION)) autoMeta.set(CANVAS_GROUP_ATTENTION, { id: CANVAS_GROUP_ATTENTION, kind: "attention", title: copy.groupAttention });
-  const workflowsEmpty = !members.has(CANVAS_GROUP_WORKFLOWS);
-  if (!fixedIds.has(CANVAS_GROUP_WORKFLOWS)) autoMeta.set(CANVAS_GROUP_WORKFLOWS, { id: CANVAS_GROUP_WORKFLOWS, kind: "workflows", title: copy.groupWorkflows });
+  /* shine-retired-canvas-workflow */
   for (const [id, meta] of workMeta) if (!fixedIds.has(id)) autoMeta.set(id, meta);
-  const emptyStrip = (id) => id === CANVAS_GROUP_ATTENTION && attentionEmpty || id === CANVAS_GROUP_WORKFLOWS && workflowsEmpty || workMeta.has(id) && !fixedIds.has(id) && !members.has(id);
+  const emptyStrip = (id) => id === CANVAS_GROUP_ATTENTION && attentionEmpty || workMeta.has(id) && !fixedIds.has(id) && !members.has(id);
   for (const [gid, list] of members) {
     const count = /* @__PURE__ */ new Map();
     for (const n of list) {
@@ -2002,7 +2001,7 @@ const useCanvasDockStore = create((set, get) => ({
   clearPrefill: () => set({ prefill: null })
 }));
 const DOCK_RUN_MODES = ["direct", "untilDone", "schedule", "later"];
-const DOCK_WHO_KINDS = ["session", "expert", "team", "workflow"];
+const DOCK_WHO_KINDS = ["session", "expert", "team"];
 const DEFAULT_DOCK_WHO = { kind: "session", expertId: "", teamId: "", workflowId: "" };
 const UNLOCKED = { locked: false, requiredPlan: "anonymous" };
 function dockExecModeOf(run, who) {
@@ -9046,10 +9045,12 @@ function CanvasBoard({ model, layout, ticks, replayAt: replayAt2, layoutLoaded, 
   reactExports.useEffect(() => bindWorkbenchLayout(stageRef.current, composerRef.current), []);
   return /* @__PURE__ */ jsxRuntimeExports.jsx(CanvasActionsContext.Provider, { value: actions, children: /* @__PURE__ */ jsxRuntimeExports.jsxs(CanvasNowContext.Provider, { value: now, children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "canvas", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { className: "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-5 pb-2 pt-4", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "text-lg font-semibold tracking-wide text-text-primary", children: t2("title") }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(HeaderClock, { now }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { "data-workbench-header": "true", className: "flex shrink-0 flex-nowrap items-center gap-3 px-4 py-2.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex shrink-0 items-center gap-2.5", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "text-[15px] font-semibold tracking-tight text-text-primary", children: t2("title") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(HeaderClock, { now })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex min-w-0 flex-1 items-center justify-end", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
           CanvasToolbar,
           {
             filter,
@@ -9072,7 +9073,7 @@ function CanvasBoard({ model, layout, ticks, replayAt: replayAt2, layoutLoaded, 
             onLocate: locate2,
             onPin
           }
-        )
+        ) })
       ] }),
       timelineOpen && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shrink-0 px-5 pb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(CanvasTimeline, { ticks, now, nextRunMs, replayMs, onReplay: setReplayMs, titleOf, onTickMenu, onTickOpen }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { ref: stageRef, className: "relative min-h-0 flex-1", onPointerDownCapture: (e) => {
@@ -9781,21 +9782,6 @@ function useCanvasModel(viewportAspect) {
   reactExports.useEffect(() => {
     void useTeamStore.getState().loadTeamInstances();
   }, [now]);
-  const activeExecutions = useWorkflowStore((s) => s.activeExecutions);
-  const recentExecutions = useWorkflowStore((s) => s.recentExecutions);
-  const executions = reactExports.useMemo(() => {
-    const ids = new Set(activeExecutions.map((e) => e.id));
-    return [...activeExecutions, ...recentExecutions.filter((e) => !ids.has(e.id))];
-  }, [activeExecutions, recentExecutions]);
-  const workflowDefs = useWorkflowStore((s) => s.workflows);
-  reactExports.useEffect(() => {
-    void useWorkflowStore.getState().fetchActiveExecutions();
-    void useWorkflowStore.getState().fetchRecentExecutions(20);
-  }, [now]);
-  const hasRunningWorkflow = executions.some((e) => e.status === "running");
-  reactExports.useEffect(() => {
-    if (hasRunningWorkflow && !useWorkflowStore.getState().workflows.length) void useWorkflowStore.getState().fetchWorkflows();
-  }, [hasRunningWorkflow]);
   const proposals = useWorkbenchProposals(goals, sessions);
   const projects = useProjectIndex(sessions, workspaces);
   const byDirectionOn = useDirectionView((s) => s.byDirection);
@@ -9843,11 +9829,6 @@ function useCanvasModel(viewportAspect) {
     project: grouping.ofPath(t2.workingDirectory),
     members: (t2.members ?? []).map((m) => ({ name: m.displayName || m.roleName, status: m.status, sessionId: m.childSessionId ?? null }))
   })), [teamInstances, grouping]);
-  const workflowInputs = reactExports.useMemo(() => executions.map((e) => {
-    const def = workflowDefs.find((w) => w.id === e.workflowId);
-    const steps = def?.steps.length ? def.steps.map((s) => ({ name: s.name, status: e.stepStatuses[s.id] ?? "pending" })) : Object.entries(e.stepStatuses).map(([id, status]) => ({ name: id, status }));
-    return { id: e.id, name: def?.name ?? e.workflowName ?? copy.workflowFallback, status: e.status, startedAt: e.startedAt, completedAt: e.completedAt ?? null, steps };
-  }), [executions, workflowDefs, copy]);
   const prefetched = reactExports.useRef(/* @__PURE__ */ new Set());
   reactExports.useEffect(() => {
     const store = useSessionStore.getState();
@@ -9867,7 +9848,6 @@ function useCanvasModel(viewportAspect) {
     goals,
     schedules,
     teams: teamInputs,
-    workflows: workflowInputs,
     proposals: proposals.items,
     layout: viewLayout,
     copy,
@@ -9875,7 +9855,7 @@ function useCanvasModel(viewportAspect) {
     viewportAspect,
     watches: watchGraph,
     workGroups
-  }), [now, sessionInputs, goals, schedules, teamInputs, workflowInputs, proposals.items, viewLayout, copy, grouping, viewportAspect, watchGraph, workGroups]);
+  }), [now, sessionInputs, goals, schedules, teamInputs, proposals.items, viewLayout, copy, grouping, viewportAspect, watchGraph, workGroups]);
   const ticks = reactExports.useMemo(() => buildTimelineTicks(model.nodes, dayBounds(now)), [model.nodes, now]);
   const replayAt$1 = reactExports.useCallback((atMs) => replayAt(ticks, atMs), [ticks]);
   const groupKeyOfSession = reactExports.useCallback((id) => grouping.bySession.get(id)?.key ?? null, [grouping]);
