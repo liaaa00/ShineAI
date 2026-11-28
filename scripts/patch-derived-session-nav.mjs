@@ -100,7 +100,7 @@ const SIDE_BUTTON =
   '            }\n' +
   '          ),\n';
 function patchSideChatButton(s) {
-  if (s.includes(SIDE_BUTTON)) return s;
+  if (s.includes(SIDE_BUTTON) || s.includes('data-shine-new-side-chat')) return s;
   if (s.includes(SIDE_BUTTON_OLD)) return s.replace(SIDE_BUTTON_OLD, SIDE_BUTTON);
   if (s.split(NEW_SESSION_BUTTON).length !== 2) throw new Error('Derived session anchor changed: new session button');
   return s.replace(NEW_SESSION_BUTTON, NEW_SESSION_BUTTON + SIDE_BUTTON);

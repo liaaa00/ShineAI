@@ -1,3 +1,5 @@
+import { createSplitPaneUI, pickSecondaryCandidates, extractLatestAssistantSummary, formatSideChatHandoffText, toggleSplitPaneState, invokeContextSideChat } from "./dev-split-pane.mjs";
+import { createBrandIcons } from "./dev-brand-icons.mjs";
 import { createSessionAgentMenu } from "./dev-session-agent-menu.mjs";
 import { createPetDragRef } from "./dev-pet-drag.mjs";
 import { createConversationPaging, createTurnToolsControl, EMPTY_PAGING_META } from "./dev-conversation-paging.mjs";
@@ -16,7 +18,7 @@ import { createPetPersonaUI } from "./dev-pet-persona.mjs";
 import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } from "./dev-butler-overview.mjs";
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
-import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";
+import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
@@ -24,7 +26,7 @@ import { createInputFlowUI } from "./dev-running-input.mjs";
 import { mountStartupPanel } from "./dev-startup.js";
 import { activityCounts, operationInfo } from "./dev-execution-model.mjs";
 import { createEditorRuntime } from "./dev-editor-runtime.js";
-import { openChatFile } from "./dev-file-links.js";
+import { openChatFile, showChatFileCandidatePicker } from "./dev-file-links.js";
 import { mountAppearancePanel, appearanceTerminalTheme, bindTerminalAppearance } from "./dev-appearance.js";
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./index-DKmSc9lP.js","./message-circle-question-BIsODvjB.js","./crosshair-a6pbCt7b.js","./bell-dot-B1Fi_jDO.js","./index-BLRI4LJh.css"])))=>i.map(i=>d[i]);
 const scriptRel = function detectScriptRel() {
@@ -398,6 +400,18 @@ reactJsxRuntime_production_min.jsxs = q$4;
   jsxRuntime.exports = reactJsxRuntime_production_min;
 }
 var jsxRuntimeExports = jsxRuntime.exports;
+let __shineBrandIconsCache = null;
+function getShineBrandIcons() { return __shineBrandIconsCache || (__shineBrandIconsCache = createBrandIcons(jsxRuntimeExports)); }
+let __shineSplitPaneUICache = null;
+function getShineSplitPaneUI() { return __shineSplitPaneUICache || (__shineSplitPaneUICache = createSplitPaneUI({ React: reactExports, jsxRuntime: jsxRuntimeExports, icons: { ...getShineBrandIcons(), FlipHorizontal, ArrowLeftRight, CloseIcon: X$1 } })); }
+function ShineWorkbenchIcon(p) { return getShineBrandIcons().WorkbenchNavIcon(p); }
+function ShineSessionsIcon(p) { return getShineBrandIcons().SessionsNavIcon(p); }
+function ShineTerminalIcon(p) { return getShineBrandIcons().TerminalNavIcon(p); }
+function ShineMoreIcon(p) { return getShineBrandIcons().MoreNavIcon(p); }
+function ShineSettingsIcon(p) { return getShineBrandIcons().SettingsNavIcon(p); }
+function ShineXiaoguangIcon(p) { return getShineBrandIcons().XiaoguangEntryIcon(p); }
+function ShineDecisionHubIcon(p) { return getShineBrandIcons().DecisionHubEntryIcon(p); }
+function ShineSplitSideChatIcon(p) { return getShineBrandIcons().SplitSideChatIcon(p); }
 var client = {};
 var reactDom = { exports: {} };
 var reactDom_production_min = {};
@@ -22219,7 +22233,7 @@ const sidebar$2 = {
   expandList: "Expand session list",
   collapseList: "Collapse session list",
   empty: "No sessions yet",
-  emptyHint: 'Click "New Session" below to start',
+  emptyHint: 'Click "+ New Session" above to start',
   blockedFirst: "Pin sessions awaiting you to the top",
   blockedFirstOn: "On: sessions awaiting you are pinned to the top. Click to turn off",
   blockedFirstOff: "Turn on to sort sessions awaiting you to the top of each group",
@@ -31671,7 +31685,7 @@ const general$3 = {
   settings: {
     autoLaunch: {
       title: "Launch at Startup",
-      description: "ShineAI starts automatically after system login; remote control is always available.",
+      description: "Start ShineAI automatically after system login (active in installed builds; disabled in development workspace).",
       label: "Launch at Startup"
     },
     notificationEnabled: {
@@ -31691,7 +31705,7 @@ const general$3 = {
     },
     quickReplyEnabled: {
       title: "AI reply suggestions",
-      description: "After each reply, AI suggests a few things you could ask next above the input box; click to send, and they hide once you send your own message (desktop and mobile). Costs one extra background model call per turn. Off by default",
+      description: "After each reply, AI suggests a few things you could ask next above the input box; click to send, and they hide once you send your own message. Costs one extra background model call per turn. Off by default",
       label: "Reply suggestions"
     },
     askUserQuestionEnabled: {
@@ -40716,8 +40730,8 @@ const assistant = {
   operationDeckTitle: "P1 受控操作入口",
   fillPrompt: "填入提示",
   pendingItem: "pending：{{item}}",
-  standaloneChat: "小光独立聊天",
-  fullCapabilitiesTitle: "全能力：会话操作 + 软件操作面 + MCP/技能{{model}}",
+  standaloneChat: "小光助手",
+  fullCapabilitiesTitle: "就绪：会话操作 + 软件操作面 + MCP/技能{{model}}",
   modelSuffix: "（{{model}}）",
   noProviderTitle: "未选助手模型，退回旧动作表（只能做少量固定操作）。点右侧模型选择器修复",
   sessionManagerUnavailableTitle: "会话管理器不可用，退回旧动作表",
@@ -40733,8 +40747,8 @@ const assistant = {
   loadingThread: "加载助手线程…",
   loadOlder: "加载更早记录",
   loadingOlder: "加载更早记录…",
-  orderMeDirectly: "你可以直接吩咐我",
-  orderMeDesc: "点下面的能力，或直接打字。小光会在软件里替你操作，改配置、删除这类会先问你。",
+  orderMeDirectly: "直接描述你要执行的操作",
+  orderMeDesc: "点选下方常用入口，或直接输入需求。常规查询会自动完成，修改配置或删除前会先向你确认。",
   pendingActionsCount: "还有 {{count}} 个动作待确认",
   needYourChoice: "小光需要你选一下",
   questionsCount: "个问题",
@@ -42212,11 +42226,11 @@ const workspace$6 = {
   gotoTitle: "跳转到 {{title}}",
   items: {
     analytics: {
-      title: "分析",
+      title: "数据看板",
       subtitle: "统计 / 时间线 / 仪表盘"
     },
     project: {
-      title: "项目",
+      title: "会话",
       subtitle: "会话 + 文件 + Git"
     },
     projectBoard: {
@@ -42228,8 +42242,8 @@ const workspace$6 = {
       subtitle: "设计库 / Pencil"
     },
     teams: {
-      title: "Teams",
-      subtitle: "团队协作"
+      title: "AI 团队",
+      subtitle: "多智能体协作"
     },
     experts: {
       title: "专家",
@@ -42240,8 +42254,8 @@ const workspace$6 = {
       subtitle: "编排 / 自动化"
     },
     scheduler: {
-      title: "调度",
-      subtitle: "定时目标"
+      title: "定时任务",
+      subtitle: "定时执行与计划"
     },
     settings: {
       title: "设置",
@@ -43347,7 +43361,7 @@ const bubble = {
   processed: "已处理 {{duration}}",
   copyFailed: "复制失败",
   systemNote: "系统说明",
-  thinking: "思考中",
+  thinking: "深度思考",
   copySelection: "复制选中文本",
   copyMessageContent: "复制消息内容",
   rollbackHere: "回滚到此处",
@@ -43367,7 +43381,7 @@ const bubble = {
   createTaskFromSuggestion: "从这条建议生成任务",
   deriveNewSession: "从这里派生新会话",
   thoughtFor: "思考了 {{duration}}",
-  thinkingProcess: "思考过程",
+  thinkingProcess: "深度思考",
   translation: "译文",
   translateReply: "翻译回复",
   hideTranslation: "隐藏译文",
@@ -46050,7 +46064,7 @@ const sidebar = {
   expandList: "展开会话列表",
   collapseList: "折叠会话列表",
   empty: "暂无会话",
-  emptyHint: '点击下方"新建会话"开始',
+  emptyHint: "点击上方「+ 新建会话」开始",
   blockedFirst: "待你处理会话置顶",
   blockedFirstOn: "已开启：待你处理会话置顶，点击关闭",
   blockedFirstOff: "开启后把待你处理的会话排到各分组最前",
@@ -54202,7 +54216,7 @@ const auth = {
   }
 };
 const butlerAssistant = {
-  welcome: "主人，我是小光全局助手。这里是独立聊天线程，不会写入普通 Session。你直接说目标即可；低风险动作我会自动执行，高风险操作才会请你确认。",
+  welcome: "你好，我是小光全局助手。这里是独立对话线程，不会改动你的常规会话。直接描述要执行的操作即可；常规查询会自动完成，涉及修改配置或删除时会先请你确认。",
   completedAction: "已完成动作",
   executionResult: "执行结果",
   action: "动作",
@@ -55400,7 +55414,7 @@ const general$1 = {
   settings: {
     autoLaunch: {
       title: "开机自启",
-      description: "系统登录后自动启动 ShineAI，远程控制随时可用",
+      description: "系统登录后自动启动 ShineAI（仅正式安装版生效，开发工作区不会写入系统启动项）",
       label: "开机自启"
     },
     notificationEnabled: {
@@ -55420,7 +55434,7 @@ const general$1 = {
     },
     quickReplyEnabled: {
       title: "AI 推荐回复",
-      description: "每轮回复结束后，AI 在输入框上方推荐几条接下来可以问它的话，点一下直接发送；自己发消息即自动收起（桌面端与手机端同步生效）。每轮会多一次后台模型调用，默认关闭",
+      description: "每轮回复结束后，AI 在输入框上方推荐几条接下来可以问它的话，点一下直接发送；自己发消息即自动收起。每轮会多一次后台模型调用，默认关闭",
       label: "推荐回复"
     },
     askUserQuestionEnabled: {
@@ -82230,7 +82244,7 @@ const WORKSPACE_ITEM_MAP = {
     id: "workbench",
     label: instance.t("shell:workbench.label"),
     shortLabel: instance.t("shell:workbench.short"),
-    icon: LayoutDashboard,
+    icon: ShineWorkbenchIcon,
     previewTitle: instance.t("shell:workbench.description"),
     previewItems: [
       { icon: MessageCircle, text: instance.t("shell:workbench.inputPlaceholder") },
@@ -82260,7 +82274,7 @@ const WORKSPACE_ITEM_MAP = {
     id: "project",
     label: wm("project.label"),
     shortLabel: wm("project.short"),
-    icon: MessagesSquare,
+    icon: ShineSessionsIcon,
     previewTitle: wm("project.preview"),
     previewItems: [
       { icon: MessageCircle, text: wm("project.sessionList") },
@@ -82450,7 +82464,7 @@ const WORKSPACE_ITEM_MAP = {
     id: "settings",
     label: wm("settings.label"),
     shortLabel: wm("settings.short"),
-    icon: Settings,
+    icon: ShineSettingsIcon,
     previewTitle: wm("settings.preview"),
     previewItems: [
       { icon: Settings, text: wm("settings.system") },
@@ -82467,7 +82481,7 @@ const SETTINGS_MENU_ITEM = WORKSPACE_ITEM_MAP.settings;
 const TERMINAL_ENTRY = {
   label: wm("terminal.label"),
   shortLabel: wm("terminal.short"),
-  icon: SquareTerminal
+  icon: ShineTerminalIcon
 };
 const BROWSER_ENTRY = {
   label: wm("browser.label"),
@@ -82551,7 +82565,7 @@ function WorkspaceButton({
       ].join(" "),
       children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "relative inline-flex shrink-0", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Icon2, { className: "h-[18px] w-[18px] shrink-0" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(Icon2, { className: "h-[18px] w-[18px] shrink-0", active }),
           locked2 && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "span",
             {
@@ -83005,7 +83019,7 @@ function ActivityBar({ onOpenSettings }) {
                 moreOpen ? "bg-bg-hover/60 text-text-primary" : overflowActive ? "text-text-primary hover:bg-bg-hover/60" : "text-text-muted hover:bg-bg-hover/60 hover:text-text-primary"
               ].join(" "),
               children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(Ellipsis, { className: "h-[18px] w-[18px]" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(ShineMoreIcon, { className: "h-[18px] w-[18px]", active: moreOpen || overflowActive }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-micro font-medium leading-none", children: t2("common:actions.more") }),
                 overflowActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute left-0 top-1 bottom-1 w-[2px] rounded-r-full bg-accent-blue" }),
                 overflowOrgUnread > 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute right-1 top-1 h-2 w-2 rounded-full bg-accent-red", "aria-label": instance.t("org:inbox.titleUnread", { count: overflowOrgUnread }) }) : overflowHasWorkflowPulse && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent-green animate-pulse" })
@@ -83142,6 +83156,7 @@ function ActivityBar({ onOpenSettings }) {
 function SplitTip() {
   const { t: t2 } = useTranslation("layoutTypes");
   const kind2 = useUIStore((s2) => s2.splitTipKind);
+  const activeWorkspace = useUIStore((s2) => s2.activeWorkspace);
   const dismiss = useUIStore((s2) => s2.dismissSplitTip);
   const setMode = useUIStore((s2) => s2.setSidebarViewOpenMode);
   const [anchor, setAnchor] = reactExports.useState(null);
@@ -83158,8 +83173,8 @@ function SplitTip() {
       cancelAnimationFrame(frame2);
       window.removeEventListener("resize", measure);
     };
-  }, [kind2]);
-  if (!kind2) return null;
+  }, [kind2, activeWorkspace]);
+  if (!kind2 || activeWorkspace !== "project" || !anchor) return null;
   const style2 = anchor ? { top: anchor.bottom + 10, left: Math.min(anchor.left, window.innerWidth - 340) } : { right: 24, bottom: 24 };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
@@ -83676,9 +83691,10 @@ function TitleBarGlobalEntries() {
         "aria-label": t2("xiaoguang.title"),
         "aria-pressed": butlerActive,
         onClick: () => openWorkspaceSurface("butler"),
-        className: `${btn2} ${butlerActive ? "bg-bg-hover text-text-primary" : "text-text-muted hover:bg-bg-hover hover:text-text-primary"}`,
+        "data-shine-title-entry": "xiaoguang",
+        className: `${btn2} shine-title-entry ${butlerActive ? "is-active bg-bg-hover text-text-primary" : "text-text-muted hover:bg-bg-hover hover:text-text-primary"}`,
         children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Bot, { size: 13 }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ShineXiaoguangIcon, { size: 14, active: butlerActive }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("xiaoguang.label") })
         ]
       }
@@ -83696,9 +83712,10 @@ function TitleBarGlobalEntries() {
           if (s2.panelOpen) s2.closePanel();
           else s2.openPanel();
         },
-        className: `${btn2} ${panelOpen ? "bg-bg-hover text-text-primary" : "text-text-muted hover:bg-bg-hover hover:text-text-primary"}`,
+        "data-shine-title-entry": "hub",
+        className: `${btn2} shine-title-entry ${panelOpen ? "is-active bg-bg-hover text-text-primary" : "text-text-muted hover:bg-bg-hover hover:text-text-primary"}`,
         children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Stamp, { size: 13 }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ShineDecisionHubIcon, { size: 14, active: panelOpen || total2 > 0 }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("hub.title") }),
           total2 > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "span",
@@ -85072,14 +85089,13 @@ function buildFileManagerContextFromSession(session2) {
   return {
     sessionId: session2.id,
     accessMode: getSessionDirectoryAccessMode(session2),
-    workingDirectory: session2.config?.workingDirectory,
+    workingDirectory: session2.config?.workingDirectory ?? session2.workingDirectory,
     workspaceId: session2.config?.workspaceId,
     additionalDirectories: session2.config?.additionalDirectories
   };
 }
-function getCurrentFileManagerContext() {
-  const state2 = useSessionStore.getState();
-  const session2 = state2.selectedSessionId ? state2.sessions.find((s2) => s2.id === state2.selectedSessionId) : void 0;
+function getCurrentFileManagerContext(explicitSessionId) {
+  const session2 = getActiveSessionForFileLink(explicitSessionId);
   return buildFileManagerContextFromSession(session2);
 }
 function normalizeFileTreePath(raw) {
@@ -85447,6 +85463,7 @@ const useFileManagerStore = create$5((set2, get2) => ({
    * 单窗格模式下若当前显示的不是文件窗格，自动切换过去
    */
   openFileInTab: async (filePath, options2) => {
+    if (filePath && !/^(?:[A-Za-z]:[/\\]|\\\\)/.test(filePath)) { const ctx = getCurrentFileManagerContext(); const prep = await window.development?.chatFiles?.prepare?.(resolvePathWithSession(filePath, ctx?.sessionId), { ...ctx, rawPath: filePath, sessionHints: collectSessionPathHints(ctx?.sessionId) }).catch(() => null); if (prep?.success && prep.path) filePath = /^[A-Za-z]:[/\\]/.test(prep.path) ? prep.path.replaceAll("/", "\\") : prep.path; }
     if (options2?.revealInExplorer) {
       void get2().revealInExplorer(filePath).catch(() => {
       });
@@ -85463,6 +85480,7 @@ const useFileManagerStore = create$5((set2, get2) => ({
     useUIStore2.getState().openViewBesideMain("files");
   },
   openFileAtLine: async (path2, line2, col = 1, options2) => {
+    if (path2 && !/^(?:[A-Za-z]:[/\\]|\\\\)/.test(path2)) { const ctx = getCurrentFileManagerContext(); const prep = await window.development?.chatFiles?.prepare?.(resolvePathWithSession(path2, ctx?.sessionId), { ...ctx, rawPath: path2, sessionHints: collectSessionPathHints(ctx?.sessionId) }).catch(() => null); if (prep?.success && prep.path) path2 = /^[A-Za-z]:[/\\]/.test(prep.path) ? prep.path.replaceAll("/", "\\") : prep.path; }
     if (options2?.revealInExplorer) {
       void get2().revealInExplorer(path2).catch(() => {
       });
@@ -85705,7 +85723,7 @@ function QuickOpenDialog() {
       onClick: (e3) => {
         if (e3.target === e3.currentTarget) toggleQuickOpen();
       },
-      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-bg-secondary rounded-lg shadow-2xl w-full max-w-xl border border-border max-h-[50vh] flex flex-col animate-slide-in", children: [
+      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-quick-open": "true", className: "bg-bg-secondary rounded-lg shadow-2xl w-full max-w-xl border border-border max-h-[50vh] flex flex-col animate-slide-in", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 px-4 py-3 border-b border-border", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "w-4 h-4 text-text-muted flex-shrink-0" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -89738,7 +89756,7 @@ function DashboardView() {
   ] }) });
 }
 function AnalyticsWorkspace() {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-appearance-surface": "shell", className: "h-full min-h-0 min-w-0 overflow-hidden bg-bg-primary", children: /* @__PURE__ */ jsxRuntimeExports.jsx(DashboardView, {}) });
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-floating-canvas": "true", "data-appearance-surface": "shell", className: "h-full min-h-0 min-w-0 overflow-hidden bg-bg-primary", children: /* @__PURE__ */ jsxRuntimeExports.jsx(DashboardView, {}) });
 }
 const __vite_glob_0_0$1 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
   __proto__: null,
@@ -101063,7 +101081,7 @@ function handleMarkdownLinkClick(options2) {
 }
 const BARE_FILE_EXT_RE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|astro|json|jsonc|md|mdx|yaml|yml|toml|py|go|rs|java|kt|kts|swift|php|rb|cs|c|cc|cpp|cxx|h|hpp|m|mm|pl|sh|bash|zsh|ps1|bat|cmd|sql|ini|conf|cfg|properties|gradle|dart|lua|r|graphql|gql|proto|prisma|env|txt|log|xml|csv|tsv|css|scss|less|html?|svg|lock|pdf|docx?|xlsx?|pptx?|wps|et|dps|epub|ofd|msg|eml|zip|rar|7z|tar|gz|patch|diff)$/i;
 const BARE_DOTFILE_RE = /^\.[\w.-]+$/i;
-const BARE_FILE_CHARS_RE = /^[\w.\-@\u4e00-\u9fff ()[\]]+$/;
+const BARE_FILE_CHARS_RE = /^[\w.~@\-\u4e00-\u9fff ()[\]]+$/;
 const INLINE_PATH_INVALID_RE = /[+、,;*?"<>|&\r\n]/;
 function isBareFileNameCandidate(value) {
   const t2 = (value || "").trim();
@@ -101087,7 +101105,7 @@ function isLikelyLocalFilePath(value) {
   return true;
 }
 const ABS_TEXT_FILE_RE = /(?<![A-Za-z/\\])((?:[A-Za-z]:[/\\]|\\\\[^\\/<>"|?\s]+\\|\/(?!\/))[^\s<>"|?*#，。；：！？、）】》』」]+(?:[ \t]+[^\s<>"|?*#，。；：！？、）】》』」]+)*\.[A-Za-z0-9]{1,12})(?::(\d+)(?::(\d+))?|#L(\d+)(?:-L(\d+))?)?/g;
-const REL_TEXT_FILE_RE = /(?<![/\\\w])((?:src|packages|lib|docs|tests?|components|utils|api|pages|styles|hooks|stores|types|scripts|renderer|main|shared)\/[\w.\-/@\\]+)(?::(\d+)(?::(\d+))?|#L(\d+)(?:-L(\d+))?)?(?![\w/\\])/g;
+const REL_TEXT_FILE_RE = /(?<![/\\\w])((?:(?:\.\.?|(?:src|packages|lib|docs|tests?|components|utils|api|pages|styles|hooks|stores|types|scripts|renderer|main|shared|resources|public|assets|app|config|output|server|client|views|artifacts|reports|\.github))[\\/])[\w.~@\-\u4e00-\u9fff/\\]*[\w~\-\u4e00-\u9fff])(?::(\d+)(?::(\d+))?|#L(\d+)(?:-L(\d+))?)?(?![\w/\\])/g;
 function isLocalImageFilePath(filePath) {
   const value = (filePath || "").trim();
   if (!value || !IMAGE_EXT_RE$1.test(stripQueryHash$1(value))) return false;
@@ -152534,8 +152552,9 @@ const defaultEditorOpener = async (filePath, line2, col, options2) => {
 };
 let editorOpener = defaultEditorOpener;
 async function openProduct(input2) {
-  const path2 = input2.path?.trim();
+  let path2 = input2.path?.trim();
   if (!path2) return { ok: false, error: "path is empty" };
+  if (!/^(?:[A-Za-z]:[/\\]|\\\\)/.test(path2)) { const ctx = getCurrentFileManagerContext(); const prep = await window.development?.chatFiles?.prepare?.(resolvePathWithSession(path2, ctx?.sessionId), { ...ctx, rawPath: path2, sessionHints: collectSessionPathHints(ctx?.sessionId) }).catch(() => null); if (prep?.success && prep.path) path2 = prep.path; }
   const action2 = input2.action ?? getDefaultOpenAction(input2);
   const available = getAvailableOpenActions(input2);
   if (!available.includes(action2)) {
@@ -152657,9 +152676,10 @@ async function loadIndex(base) {
   const api2 = window?.shineAI?.fileManager;
   if (!api2?.listProjectFiles || !base) return null;
   const key2 = normalizePathKey(base);
+  const now2 = Date.now();
   const cached = INDEX_CACHE.get(key2);
-  if (cached) return cached;
-  const pending2 = api2.listProjectFiles(base, MAX_INDEX_FILES).then((result2) => {
+  if (cached && now2 - cached.at < 3e3) return cached.pending;
+  const pending2 = api2.listProjectFiles(base, MAX_INDEX_FILES, getCurrentFileManagerContext()).then((result2) => {
     const files2 = result2?.files ?? [];
     if (result2?.error || files2.length === 0) return null;
     return buildPathIndex(
@@ -152670,7 +152690,7 @@ async function loadIndex(base) {
       }))
     );
   }).catch(() => null);
-  INDEX_CACHE.set(key2, pending2);
+  INDEX_CACHE.set(key2, { at: now2, pending: pending2 });
   const index2 = await pending2;
   if (!index2) INDEX_CACHE.delete(key2);
   return index2;
@@ -152772,11 +152792,20 @@ function closeUnbalancedInlineTicks(segment) {
   if (lastTick >= 0 && !segment.slice(lastTick + 1).trim()) return segment;
   return `${segment}\``;
 }
+function encodeSpacedMarkdownFileLinks(text2) {
+  return text2.replace(/(`+)((?:(?!\1).)*?)\1|(\[[^\]\r\n]+\]\()([^)<>\r\n]*[ ][^)<>\r\n]*)(\))/g, (full, ticks2, _code, open2, target2, close2) => {
+    if (ticks2) return full;
+    const trimmed = (target2 || "").trim();
+    if (!trimmed || /\s+["'][^"']*["']$/.test(trimmed) || /^https?:\/\//i.test(trimmed)) return full;
+    if (!(/[\/\\]|&#92;|^[A-Za-z]:|\.[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)?$/i.test(trimmed))) return full;
+    return open2 + trimmed.replace(/ /g, "%20") + close2;
+  });
+}
 function sanitizeChatMarkdown(content2) {
   if (!content2) return content2;
   return neutralizeFences(content2).split(FENCED_BLOCK_RE).map((part) => {
     if (part.startsWith("```")) return part;
-    return closeUnbalancedInlineTicks(escapeUnsafeHtmlTags(escapeWindowsPathEscapes(part)));
+    return closeUnbalancedInlineTicks(escapeUnsafeHtmlTags(encodeSpacedMarkdownFileLinks(escapeWindowsPathEscapes(part))));
   }).join("");
 }
 const DECISION_ID_PATTERN = /^[A-Z]\d+\b/;
@@ -152870,16 +152899,63 @@ const rendererBodyClassNames = {
   compact: "markdown-body markdown-compact leading-relaxed",
   "team-workspace": "markdown-body markdown-compact leading-relaxed text-text-primary"
 };
-function getSessionBase() {
+let activeClickSessionId = null;
+let activeRawLinkHref = null;
+let activeClickAnchorRect = null;
+function setClickContextFromEvent(event2, rawHref = null) {
+  const el = event2?.currentTarget ?? event2?.target;
+  const sid = el?.closest?.("[data-session-id]")?.getAttribute?.("data-session-id") || null;
+  activeClickSessionId = sid || null;
+  activeRawLinkHref = rawHref;
+  activeClickAnchorRect = el?.getBoundingClientRect ? el.getBoundingClientRect() : null;
+}
+function getActiveSessionForFileLink(explicitSessionId) {
   const st2 = useSessionStore.getState();
-  const session2 = st2.selectedSessionId ? st2.sessions.find((s2) => s2.id === st2.selectedSessionId) : void 0;
+  const sid = explicitSessionId || activeClickSessionId || st2.selectedSessionId;
+  return sid ? st2.sessions.find((s2) => s2.id === sid) : void 0;
+}
+function collectSessionPathHints(sessionId) {
+  if (!sessionId) return [];
+  const msgs = useSessionStore.getState().conversations?.[sessionId];
+  if (!Array.isArray(msgs) || msgs.length === 0) return [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const addHint = (p) => {
+    if (typeof p !== "string") return;
+    const v = p.trim();
+    if (!v || seen.has(v)) return;
+    seen.add(v);
+    out.push(v);
+  };
+  for (let i2 = msgs.length - 1; i2 >= 0 && out.length < 64; i2--) {
+    const m2 = msgs[i2];
+    if (!m2) continue;
+    if (m2.fileChange?.filePath) addHint(m2.fileChange.filePath);
+    const ti = m2.toolInput;
+    if (ti && typeof ti === "object") {
+      for (const k2 of ["file_path", "path", "target_file", "filePath", "notebook_path"]) {
+        if (typeof ti[k2] === "string") addHint(ti[k2]);
+      }
+    }
+  }
+  return out;
+}
+function isExplicitAbsoluteLinkInput(raw) {
+  const s2 = String(raw || "").trim().replace(/^<|>$/g, "");
+  if (!s2) return false;
+  if (/^(?:file:\/\/|~[/\\]|\\\\|\/?[A-Za-z]:[/\\])/i.test(s2)) return true;
+  if (/^\/[A-Za-z]\//.test(s2)) return true;
+  return false;
+}
+function getSessionBase(explicitSessionId) {
+  const session2 = getActiveSessionForFileLink(explicitSessionId);
   const cfg = session2?.config;
-  const base = cfg?.worktreePath ?? cfg?.workingDirectory ?? cfg?.worktreeSourceRepo;
+  const base = cfg?.worktreePath ?? session2?.worktreePath ?? cfg?.workingDirectory ?? session2?.workingDirectory ?? cfg?.worktreeSourceRepo;
   return base?.trim() ? base : null;
 }
-function resolvePathWithSession(filePath) {
+function resolvePathWithSession(filePath, explicitSessionId) {
   if (/^[A-Za-z]:[/\\]|^\//.test(filePath) || filePath.startsWith("\\\\")) return filePath;
-  const base = getSessionBase();
+  const base = getSessionBase(explicitSessionId);
   if (!base) return filePath;
   const sep = base.includes("\\") ? "\\" : "/";
   const norm = filePath.replace(/[\\/]/g, sep);
@@ -152894,12 +152970,13 @@ function resolvePathWithSession(filePath) {
     return [...bp, ...rp.slice(i2)].join(sep);
   }
   const clean = norm.startsWith("." + sep) ? norm.slice(2) : norm;
-  return `${base.replace(/[/\\]$/, "")}${sep}${clean}`;
+  return base.replace(/[/\\]$/, "") + sep + clean;
 }
-async function resolveChatFilePath(filePath) {
-  // Absolute paths identify an exact item; never substitute a same-named file.
-  if (/^[A-Za-z]:[/\\]/.test(filePath) || filePath.startsWith("/") || filePath.startsWith("\\\\")) {
-    const base = getSessionBase();
+async function resolveChatFilePath(filePath, rawInput, explicitSessionId) {
+  const effectiveRaw = typeof rawInput === "string" && rawInput.trim() ? rawInput : filePath;
+  const base = getSessionBase(explicitSessionId);
+  // Explicit absolute paths identify an exact item; never substitute a same-named file.
+  if (isExplicitAbsoluteLinkInput(effectiveRaw) && (/^[A-Za-z]:[/\\]/.test(filePath) || filePath.startsWith("/") || filePath.startsWith("\\\\"))) {
     const key = normalizePathKey(filePath), baseKey = normalizePathKey(base);
     if (baseKey && (key === baseKey || key.startsWith(baseKey + "/"))) {
       const index = await loadIndex(base), relative = toRelativeOfBase(filePath, base);
@@ -152907,8 +152984,14 @@ async function resolveChatFilePath(filePath) {
     }
     return { path: filePath, kind: "file" };
   }
-  const hint2 = resolvePathWithSession(filePath);
-  return resolveLocalPathHint(hint2, getSessionBase());
+  let candidateInput = effectiveRaw;
+  if (/^(?:\.\.\.|…)[/\\]/.test(candidateInput)) {
+    candidateInput = candidateInput.replace(/^(?:\.\.\.|…)[/\\]+/, "");
+  } else if (candidateInput.startsWith("/") && !isExplicitAbsoluteLinkInput(candidateInput)) {
+    candidateInput = candidateInput.replace(/^\/+/, "");
+  }
+  const hint2 = resolvePathWithSession(candidateInput, explicitSessionId);
+  return resolveLocalPathHint(hint2, base);
 }
 async function focusExplorerAt(targetPath) {
   const { useFileManagerStore: useFileManagerStore2 } = await __vitePreload(async () => {
@@ -152923,11 +153006,20 @@ function chatFileOpenAction(path2) {
   return void 0;
 }
 async function openChatLocation(filePath, line, col, directory = false, reveal = false) {
-  const context = getCurrentFileManagerContext();
+  const clickSid = activeClickSessionId;
+  const rawHref = activeRawLinkHref;
+  const anchorRect = activeClickAnchorRect;
+  activeClickSessionId = null;
+  activeRawLinkHref = null;
+  activeClickAnchorRect = null;
+  const context = getCurrentFileManagerContext(clickSid);
+  const rawPath = rawHref || filePath;
+  const sessionHints = collectSessionPathHints(context?.sessionId || clickSid);
   return openChatFile({
     path: filePath, line, col, reveal,
-    resolve: async path => { const target = await resolveChatFilePath(path); return directory ? { ...target, kind: "directory" } : target; },
-    prepare: path => window.development.chatFiles.prepare(path, context),
+    resolve: async path => { const target = await resolveChatFilePath(path, rawPath, clickSid); return directory ? { ...target, kind: "directory" } : target; },
+    prepare: (path, extra) => window.development.chatFiles.prepare(path, { ...context, rawPath: extra?.pickedCandidate ? path : rawPath, sessionHints, ...(extra?.pickedCandidate ? { pickedCandidate: true } : {}) }),
+    pickCandidate: (candidates, rawLabel) => showChatFileCandidatePicker(candidates, { rawLabel: rawPath || rawLabel, anchorRect }),
     files: useFileManagerStore.getState(),
     revealDirectory: path => window.shineAI.fileManager.showInFolder(path, context),
     notify: (message, kind) => useUIStore.getState().showToast(message, kind)
@@ -152936,7 +153028,7 @@ async function openChatLocation(filePath, line, col, directory = false, reveal =
 const fileLinkModifier = event => !!event && (event.ctrlKey || event.metaKey);
 const fileLinkModifierLabel = () => /Mac/i.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
 const FilePathLink = ({ display, filePath, line: line2, col }) => {
-  const handleClick = reactExports.useCallback(event => openChatLocation(filePath, line2, col, false, fileLinkModifier(event)), [filePath, line2, col]);
+  const handleClick = reactExports.useCallback(event => { setClickContextFromEvent(event, filePath); return openChatLocation(filePath, line2, col, false, fileLinkModifier(event)); }, [filePath, line2, col]);
   const resolved = resolvePathWithSession(filePath);
   return jsxRuntimeExports.jsx("button", {
     type: "button",
@@ -153072,10 +153164,11 @@ const createMarkdownComponents = (variant, decisionTable) => ({
         event2.stopPropagation();
       }
       const reveal = fileLinkModifier(event2);
-      const openLocal = (path, line, col) => { void openChatLocation(path, line, col, /[/\\]$/.test(href || ""), reveal); };
+      const paneSid = event2?.currentTarget?.closest?.("[data-session-id]")?.getAttribute?.("data-session-id") || void 0;
+      const openLocal = (path, line, col) => { setClickContextFromEvent(event2, href); void openChatLocation(path, line, col, /[/\\]$/.test(href || ""), reveal); };
       const decision = handleMarkdownLinkClick({
         href,
-        cwd: getSessionBase(),
+        cwd: getSessionBase(paneSid),
         modifier: reveal,
         openers: { openFileInTab: openLocal, openHtmlPreview: openLocal, openPath: openLocal, openExternal: openExternalLink }
       });
@@ -154551,8 +154644,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     if (!isStreaming) return null;
     const elapsedLabel = thinkingElapsed >= 60 ? `${Math.floor(thinkingElapsed / 60)}m ${thinkingElapsed % 60}s` : `${thinkingElapsed}s`;
     return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-start mb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-caption text-text-muted/70", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-1.5 h-1.5 rounded-full bg-accent-purple/80 animate-pulse" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("bubble.thinking") }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),
       thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
         "· ",
         elapsedLabel
@@ -155034,23 +155126,24 @@ const ThinkingBlock = ({ text: text2, fontSize, durationMs }) => {
     if (totalSec < 60) return `${totalSec}s`;
     return `${Math.floor(totalSec / 60)}m ${totalSec % 60}s`;
   })() : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "my-1", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-thinking-block my-1", "data-expanded": expanded ? "true" : "false", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "button",
       {
         type: "button",
         onClick: () => setExpanded(!expanded),
-        className: "group inline-flex items-center gap-1 text-caption text-text-muted hover:text-text-secondary transition-colors",
+        title: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : void 0,
+        className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors",
         children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/60 opacity-70 group-hover:opacity-100", children: expanded ? "▼" : "▶" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : t2("bubble.thinkingProcess") })
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("bubble.thinkingProcess") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })
         ]
       }
     ),
     expanded && /* @__PURE__ */ jsxRuntimeExports.jsx(
       "div",
       {
-        className: "mt-0.5 pl-3.5 text-caption text-text-muted/60 whitespace-pre-wrap",
+        className: "wb-thinking-body mt-1 pl-3 text-caption text-text-muted/75 whitespace-pre-wrap",
         style: {
           lineHeight: 1.55,
           wordBreak: "break-word",
@@ -155149,7 +155242,8 @@ function escapeSelectorValue(value) {
 function tickClassName() {
   return "h-px w-2 bg-text-muted dark:bg-text-muted group-hover:h-[2px] group-hover:w-3.5 group-hover:bg-text-muted";
 }
-function MessageNavRail({
+function MessageNavRail() { return null; }
+function _DisabledMessageNavRail({
   items,
   scrollContainerRef,
   maxItems = 15,
@@ -206051,7 +206145,8 @@ const FileChangeCard = ({ message: message2 }) => {
   const workingDirectory = useSessionStore((s2) => {
     const sid = message2.sessionId;
     if (!sid) return "";
-    return s2.sessions.find((x2) => x2.id === sid)?.config?.workingDirectory ?? "";
+    const sess2 = s2.sessions.find((x2) => x2.id === sid);
+    return sess2?.worktreePath ?? sess2?.config?.worktreePath ?? sess2?.config?.workingDirectory ?? sess2?.workingDirectory ?? "";
   });
   const relativePath = reactExports.useMemo(
     () => toDisplayRelativePath(filePath, workingDirectory),
@@ -206160,12 +206255,12 @@ const FileChangeCard = ({ message: message2 }) => {
             "span",
             {
               className: "text-text-primary font-medium truncate underline decoration-dotted underline-offset-2 hover:text-accent-blue",
-              title: isHtml ? t2("fileChange.clickToPreviewHtml") : t2("fileChange.clickToOpen"),
+              title: (filePath ? filePath + "\n" : "") + (isHtml ? t2("fileChange.clickToPreviewHtml") : t2("fileChange.clickToOpen")),
               onClick: (e3) => {
                 e3.stopPropagation();
                 void runOpen(isHtml ? "preview" : defaultAction);
               },
-              children: fileName
+              children: formatCompactFileChangePath(filePath, workingDirectory) || fileName
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-muted truncate flex-1 text-caption", children: dirPath }),
@@ -206285,15 +206380,10 @@ const FileChangeCard = ({ message: message2 }) => {
               ]
             }
           ),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-1.5 flex-shrink-0", children: [
-            fc2.additions > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-0.5 text-accent-green", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { size: 10 }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: fc2.additions })
-            ] }),
-            fc2.deletions > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-0.5 text-accent-red", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Minus, { size: 10 }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: fc2.deletions })
-            ] })
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-file-stats flex items-center gap-1.5 flex-shrink-0", children: [
+            (fc2.additions > 0 || fc2.deletions > 0) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-accent-green", children: "+" + (fc2.additions || 0) }),
+            (fc2.additions > 0 || fc2.deletions > 0) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-accent-red", children: "-" + (fc2.deletions || 0) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-file-caret wb-tool-caret flex-shrink-0 text-text-muted", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })
           ] })
         ]
       }
@@ -206366,7 +206456,7 @@ const TurnProductSummaryBar = ({
   const { t: t2 } = useTranslation("conversationSessionToolbar");
   const [expanded, setExpanded] = reactExports.useState(true);
   const { products, totalFiles, totalAdditions, totalDeletions, status: status2 } = summary2;
-  if (totalFiles < 1) return null;
+  if (totalFiles < 1 || status2 === "streaming") return null;
   const visible = expanded ? products.slice(0, CHIP_LIMIT) : [];
   const overflow = expanded ? Math.max(0, products.length - CHIP_LIMIT) : 0;
   const streaming2 = status2 === "streaming";
@@ -253220,7 +253310,7 @@ function buildTurnCollapseData(groups2, turnDurationMetaByMessageId, isStreaming
     const endTs = isLastTurn && inProgressLastTurn ? nowMs : summaryTs;
     if (!Number.isFinite(endTs)) continue;
     const durationSeconds = Math.max(0, Math.floor((endTs - userTs) / 1e3));
-    const durationPrefix = inProgressLastTurn ? (instance.language.startsWith("zh") ? "进行中" : "In progress") : (instance.language.startsWith("zh") ? "用时" : "Elapsed");
+    const durationPrefix = inProgressLastTurn ? (instance.language.startsWith("zh") ? "已处理" : "Processed") : (instance.language.startsWith("zh") ? "用时" : "Elapsed");
     const durationLabel = `${durationPrefix} ${formatCollapseDuration(durationSeconds)}`;
     const summaryKey = getGroupKey(turnGroups[summaryLocalIdx]);
     const headerData = {
@@ -254148,18 +254238,54 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId, pagingMeta]);
   const waitingPlaceholder = (() => {
     if (!isStreaming) return null;
+    const zh2 = instance.language.startsWith("zh");
+    const elapsedText = (zh2 ? "已处理 " : "Processed ") + (thinkingSeconds < 60 ? thinkingSeconds + "s" : Math.floor(thinkingSeconds / 60) + "m" + thinkingSeconds % 60 + "s");
+    const waitingBase = zh2 ? "等待模型响应" : "Waiting for model";
+    const liveTipsZh = [
+      "在设置里可按需切换模型与推理强度，复杂任务更稳",
+      "执行过程中可直接发送新消息，会自动排队等待处理",
+      "点右上角「副栏」可并排对照另一个会话，不打断当前任务",
+      "按 Ctrl+K 可快速搜索命令、会话、Skill 与 MCP 设置",
+      "展开任意步骤可查看命令输出与文件改动详情"
+    ];
+    const liveTipsEn = [
+      "You can queue follow-up messages while the assistant is running",
+      "Open Split Pane to compare another session side by side",
+      "Press Ctrl+K to jump across commands, sessions, skills, and settings",
+      "Expand any step to inspect tool outputs and file diffs"
+    ];
+    let waitingFirstReply = true;
     for (let i = displayMessageGroups.length - 1; i >= 0; i--) {
       const g2 = displayMessageGroups[i];
-      if (g2.type !== "message") return null;
-      if (g2.message.role !== "user") return null;
+      if (g2.type !== "message") { waitingFirstReply = false; break; }
+      if (g2.message.role !== "user") { waitingFirstReply = false; }
       break;
     }
-    const zh2 = instance.language.startsWith("zh");
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", children: [
-      jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted", children: (zh2 ? "已处理 " : "Processed ") + (thinkingSeconds < 60 ? thinkingSeconds + "s" : Math.floor(thinkingSeconds / 60) + "m " + thinkingSeconds % 60 + "s") }),
-      jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted/70 wb-waiting-subline", children: zh2 ? "等待模型响应" : "Waiting for the model" })
-    ] }, "waiting-model-placeholder");
+    const tipIndex = Math.floor(thinkingSeconds / 8);
+    if (waitingFirstReply) {
+      const hints = zh2 ? WAITING_HINTS_ZH : WAITING_HINTS_EN;
+      const hint = hints[Math.floor(thinkingSeconds / 4) % hints.length];
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-waiting-elapsed", children: elapsedText }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-subline wb-live-tip-row", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: waitingBase + " · " + hint })
+        ] })
+      ] }, "waiting-model-placeholder");
+    }
+    const tips = zh2 ? liveTipsZh : liveTipsEn;
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip", "data-testid": "live-process-tip", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: tips[tipIndex % tips.length] })
+    ] }, "live-process-tip");
   })();
+  const liveProcessWindow = reactExports.useMemo(
+    () => settings3.collapseProcessMessages ? computeLiveProcessWindow(displayMessageGroups, {
+      isLive: Boolean(isStreaming || sessionLive || statusLive),
+      expandedTurns
+    }) : null,
+    [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, statusLive, expandedTurns]
+  );
   const turnStartGroupIndex = reactExports.useMemo(
     () => turnCollapseData?.turnStartGroupIndex ?? buildTurnStartGroupIndex(displayMessageGroups),
     [displayMessageGroups, turnCollapseData?.turnStartGroupIndex]
@@ -255675,6 +255801,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       className: `flex ${showInlineCanvas ? "flex-row" : "flex-col"} flex-1 min-h-0 bg-bg-primary overflow-hidden`,
       style: { fontSize: `${fontSize}px` },
       "data-conversation-scope": true,
+      "data-session-id": sessionId || "",
       children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `flex flex-col flex-1 min-w-0 min-h-0 relative${showInlineCanvas ? " min-w-[320px]" : ""}`, children: [
           !hideTopBars && /* @__PURE__ */ jsxRuntimeExports.jsx(GoalBar, { sessionId }),
@@ -255712,7 +255839,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                     ] }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("messages.loadEarlier") })
                   ] }),
-                  !conversationLoadingOlder && conversationHasMore === false && messages2.length > 0 && visibleMessageWindow.start === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "py-2 text-center text-xs text-text-muted/70", children: t2("emptyState.startOfConversation") }),
+                  !conversationLoadingOlder && conversationHasMore === false && messages2.length > 0 && visibleMessageWindow.start === 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-conversation-origin": "true", className: "py-3 text-center text-xs text-text-muted/70 flex items-center justify-center gap-3", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-origin-badge", children: t2("emptyState.startOfConversation") }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true })] }),
                   missionTeamInstanceId && /* @__PURE__ */ jsxRuntimeExports.jsx(MissionTeamCockpitBar, { sessionId, teamInstanceId: missionTeamInstanceId }),
                   isExpertPrivateChatSession2 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-3 flex items-center gap-2 rounded-lg border border-accent-blue/25 bg-accent-blue/10 px-3 py-2 text-xs", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(MessageCircle, { className: "h-3.5 w-3.5 shrink-0 text-accent-blue" }),
@@ -255876,6 +256003,12 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                                              if(showCollapseHeader && collapseHeader?.expanded) elements.push(jsxRuntimeExports.jsx(TurnToolsControl,{sessionId,turnId:collapseHeader.turnId.startsWith("orphan-") ? "__orphan__" : collapseHeader.turnId},"tools-control-"+collapseHeader.turnId));
 if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
                       if (turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;
+                      if (liveProcessWindow?.anchorKey === gKey) {
+                        const zhFold = instance.language.startsWith("zh");
+                        const foldLabel = liveProcessWindow.expanded ? (zhFold ? `收起前 ${liveProcessWindow.foldedCount} 步` : `Collapse ${liveProcessWindow.foldedCount} earlier steps`) : (zhFold ? `已完成前 ${liveProcessWindow.foldedCount} 步` : `Completed ${liveProcessWindow.foldedCount} earlier steps`);
+                        elements.push(/* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `wb-live-window-fold ${processRowIndent}`, "data-testid": "wb-live-window-fold", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-expanded": liveProcessWindow.expanded ? "true" : "false", onClick: () => handleToggleTurnCollapse(liveProcessWindow.turnId), className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: foldLabel }), /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: liveProcessWindow.expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })] }) }, `live-window-fold-${liveProcessWindow.turnId}`));
+                      }
+                      if (liveProcessWindow?.hiddenKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;
                       if (group2.type === "tool_group") {
                         elements.push(
                           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: processRowIndent, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -255919,7 +256052,7 @@ if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
                       if (msg.role === "assistant" && !(msg.content || "").trim() && (hideOpenAiThinking || !(msg.thinkingText || "").trim()) && !msg.isThinking && !msg.isDelta && !(msg.attachments && msg.attachments.length > 0)) {
                         return elements;
                       }
-                      if (msg.role === "assistant" && isThinkingOnlyAssistantMessage(msg)) {
+                      if (msg.role === "assistant" && hideOpenAiThinking && isThinkingOnlyAssistantMessage(msg)) {
                         return elements;
                       }
                       if (msg.role === "assistant" && msg.isThinking) {
@@ -256764,12 +256897,13 @@ return elements;
                     allowInputWhileSending: canAbortCurrentTurn,
                     stopAction: canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {
                       "data-testid": "stop-generating-row",
-                      children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+                      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                         type: "button",
                         "aria-label": t2("composer.stopGenerating"),
-                        title: t2("composer.stopGenerating"),
+                        title: t2("composer.stopThinking") || t2("composer.stopGenerating"),
+                        "data-stop-tip": t2("composer.stopGenerating"),
                         onClick: abortSession,
-                        children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "aria-hidden": true })
+                        children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-stop-square", "aria-hidden": true })]
                       })
                     }),
                     pendingInsert,
@@ -278751,7 +278885,6 @@ function NoviceHeroScreen({
       "data-hero-embedded": embedded ? "true" : void 0,
       children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: embedded ? "flex w-full flex-col" : "mx-auto my-auto flex w-full flex-col py-8", children: [
         !embedded ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mx-auto flex w-full max-w-[760px] flex-col px-6", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("img", { src: "./assets/shineai-mark.svg", width: 44, height: 44, alt: "ShineAI", className: "shine-hero-emblem mx-auto" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "mt-5 text-center text-[32px] font-bold leading-tight tracking-[-0.4px] text-text-primary", children: t2("novice:hero.title") }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-2 text-center text-sm text-text-secondary", children: t2("novice:hero.subtitle") })
         ] }) : null,
@@ -279543,8 +279676,11 @@ const TerminalTabs = ({ showNewSessionEntry = false }) => {
 TerminalTabs.displayName = "TerminalTabs";
 const SessionSplitView = () => {
   const { t: t2 } = useTranslation("terminal");
+  const zh = instance.language?.startsWith("zh") !== false;
+  const sessionsAll = useSessionStore((s2) => s2.sessions);
   const selectedSessionId = useSessionStore((s2) => s2.selectedSessionId);
   const selectSession = useSessionStore((s2) => s2.selectSession);
+  const createSession = useSessionStore((s2) => s2.createSession);
   const secondarySessionId = useUIStore((s2) => s2.secondarySessionId);
   const setSecondarySessionId = useUIStore((s2) => s2.setSecondarySessionId);
   const setSessionDisplayMode = useUIStore((s2) => s2.setSessionDisplayMode);
@@ -279552,19 +279688,16 @@ const SessionSplitView = () => {
   const setSplitSecondaryOnLeft = useUIStore((s2) => s2.setSplitSecondaryOnLeft);
   const focusedSplitPane = useUIStore((s2) => s2.focusedSplitPane);
   const setFocusedSplitPane = useUIStore((s2) => s2.setFocusedSplitPane);
-  const secondarySession = useSessionStore(
-    useShallow((s2) => {
-      if (!secondarySessionId) return null;
-      const found = s2.sessions.find((x2) => x2.id === secondarySessionId);
-      if (!found) return null;
-      return {
-        id: found.id,
-        status: found.status,
-        // 硬分家：原型会话不进普通会话副栏（与主栏 TerminalTabs 的过滤一致）
-        isPrototype: isPrototypeSession$1(found)
-      };
-    })
-  );
+  const requestComposerInsert = useUIStore((s2) => s2.requestComposerInsert);
+  const showToast = useUIStore((s2) => s2.showToast);
+  const primarySession = reactExports.useMemo(() => sessionsAll.find((x2) => x2.id === selectedSessionId) ?? null, [sessionsAll, selectedSessionId]);
+  const secondarySession = reactExports.useMemo(() => {
+    if (!secondarySessionId) return null;
+    const found = sessionsAll.find((x2) => x2.id === secondarySessionId);
+    if (!found) return null;
+    return { ...found, isPrototype: isPrototypeSession$1(found) };
+  }, [sessionsAll, secondarySessionId]);
+  const secondaryMessages = useSessionStore((s2) => secondarySessionId ? s2.conversations[secondarySessionId] : void 0);
   const secondaryExists = secondarySession != null;
   const secondaryStatus = secondarySession?.status;
   const secondaryIsPrototype = secondarySession?.isPrototype === true;
@@ -279583,6 +279716,8 @@ const SessionSplitView = () => {
       selectSession(pick.id);
     }
   }, [selectedSessionId, secondarySessionId, selectSession]);
+  const candidates = reactExports.useMemo(() => pickSecondaryCandidates(sessionsAll, selectedSessionId, { secondarySessionId, isPrototype: isPrototypeSession$1, limit: 8 }), [sessionsAll, selectedSessionId, secondarySessionId]);
+  const latestSecondarySummary = reactExports.useMemo(() => extractLatestAssistantSummary(secondaryMessages), [secondaryMessages]);
   const closeSecondary = () => {
     setSecondarySessionId(null);
     setSessionDisplayMode("single");
@@ -279593,55 +279728,91 @@ const SessionSplitView = () => {
     selectSession(secondarySessionId);
     setSecondarySessionId(prevPrimary && prevPrimary !== secondarySessionId ? prevPrimary : null);
   };
-  const secondaryBorderClass = splitSecondaryOnLeft ? "border-r border-border" : "border-l border-border";
-  const focusRing = (pane2) => focusedSplitPane === pane2 ? "ring-1 ring-inset ring-accent-blue/40" : "";
-  const primaryPane = /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { minSize: 280, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+  const handleSelectSecondary = (id2) => {
+    if (!id2) return;
+    if (selectedSessionId === id2) {
+      setFocusedSplitPane("primary");
+      return;
+    }
+    setSecondarySessionId(id2);
+    setFocusedSplitPane("secondary");
+  };
+  const handleCreateContextSideChat = async () => {
+    if (invokeContextSideChat()) return;
+    await handleCreateBlankSideChat();
+  };
+  const handleCreateBlankSideChat = async () => {
+    const primaryId = useSessionStore.getState().selectedSessionId;
+    const src = primarySession;
+    const cfg = src?.config || {};
+    const now2 = new Date();
+    const stamp = String(now2.getHours()).padStart(2, "0") + ":" + String(now2.getMinutes()).padStart(2, "0");
+    try {
+      const created = await createSession({
+        name: (zh ? "对照对话 " : "Parallel chat ") + stamp,
+        workingDirectory: cfg.workingDirectory || "",
+        workspaceId: cfg.workspaceId,
+        providerId: src?.providerId || cfg.providerId,
+        builtinModelId: cfg.builtinModelId || void 0,
+        model: cfg.model || src?.model || void 0,
+        autoAccept: cfg.autoAccept,
+        permissionMode: cfg.permissionMode,
+        worktreeEnabled: false,
+        directoryAccessMode: cfg.directoryAccessMode,
+        additionalDirectories: cfg.additionalDirectories
+      });
+      if (!created) return;
+      const ssNow = useSessionStore.getState();
+      if (primaryId && ssNow.selectedSessionId !== primaryId) ssNow.selectSession(primaryId);
+      setSecondarySessionId(created);
+      setSessionDisplayMode("split-2");
+      setFocusedSplitPane("secondary");
+    } catch (err) {
+      console.error("[副栏] 新建空白对照会话失败:", err);
+      showToast?.(zh ? "新建副栏对话失败" : "Failed to create side chat", "error");
+    }
+  };
+  const handleSendToPrimary = () => {
+    if (!selectedSessionId || !latestSecondarySummary) return false;
+    const text2 = formatSideChatHandoffText({ sourceName: secondarySession?.name || secondarySession?.config?.name || "", summary: latestSecondarySummary, zh });
+    if (!text2) return false;
+    requestComposerInsert(selectedSessionId, text2);
+    setFocusedSplitPane("primary");
+    showToast?.(zh ? "已将副栏最新结论插入主栏输入框" : "Inserted side-chat conclusion into primary composer", "info");
+    return true;
+  };
+  const { SplitEmptyWorkspace, SecondaryHeaderToolbar } = getShineSplitPaneUI();
+  const secondaryBorderClass = splitSecondaryOnLeft ? "shine-split-secondary is-left" : "shine-split-secondary is-right";
+  const paneFocusClass = (pane2) => focusedSplitPane === pane2 ? "is-focused" : "is-unfocused";
+  const primaryPane = /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { minSize: 300, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
     "div",
     {
-      className: `h-full min-h-0 ${focusRing("primary")}`,
+      "data-shine-split-pane": "primary",
+      className: `shine-split-pane h-full min-h-0 ${paneFocusClass("primary")}`,
       onMouseDown: () => setFocusedSplitPane("primary"),
       children: /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalTabs, {})
     }
   ) }, "primary");
-  const btnClass = "flex-shrink-0 rounded p-0.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary";
-  const secondaryHeaderExtra = /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-shrink-0 text-tiny text-text-muted", children: t2("split.secondary") }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "button",
-      {
-        type: "button",
-        onClick: () => setSplitSecondaryOnLeft(!splitSecondaryOnLeft),
-        className: btnClass,
-        title: t2("split.swapPosition"), "aria-label": t2("split.swapPosition"),
-        children: /* @__PURE__ */ jsxRuntimeExports.jsx(FlipHorizontal, { size: 13 })
-      }
-    ),
-    secondarySessionId && /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "button",
-      {
-        type: "button",
-        onClick: swapWithPrimary,
-        className: btnClass,
-        title: t2("split.swapWithPrimary"), "aria-label": t2("split.swapWithPrimary"),
-        disabled: !selectedSessionId || selectedSessionId === secondarySessionId,
-        children: /* @__PURE__ */ jsxRuntimeExports.jsx(ArrowLeftRight, { size: 13 })
-      }
-    ),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "button",
-      {
-        type: "button",
-        onClick: closeSecondary,
-        className: "flex-shrink-0 rounded p-0.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-accent-red",
-        title: t2("split.closeSecondary"), "aria-label": t2("split.closeSecondary"),
-        children: /* @__PURE__ */ jsxRuntimeExports.jsx(X$1, { size: 13 })
-      }
-    )
-  ] });
-  const secondaryPane2 = /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { minSize: 240, preferredSize: "45%", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+  const secondaryHeaderExtra = /* @__PURE__ */ jsxRuntimeExports.jsx(SecondaryHeaderToolbar, {
+    zh,
+    secondarySession: secondarySession && !secondaryIsPrototype ? secondarySession : null,
+    primarySessionId: selectedSessionId,
+    candidates,
+    canSendToPrimary: Boolean(latestSecondarySummary),
+    onSendToPrimary: handleSendToPrimary,
+    onSelectSession: handleSelectSecondary,
+    onCreateContextSideChat: handleCreateContextSideChat,
+    canCreateContextSideChat: Boolean(primarySession),
+    onSwapPosition: () => setSplitSecondaryOnLeft(!splitSecondaryOnLeft),
+    onSwapWithPrimary: swapWithPrimary,
+    onCloseSecondary: closeSecondary,
+    labels: { swapPosition: t2("split.swapPosition"), swapWithPrimary: t2("split.swapWithPrimary"), closeSecondary: t2("split.closeSecondary") }
+  });
+  const secondaryPane2 = /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { minSize: 280, preferredSize: "44%", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
     "div",
     {
-      className: `flex h-full min-h-0 flex-col ${secondaryBorderClass} ${focusRing("secondary")}`,
+      "data-shine-split-pane": "secondary",
+      className: `shine-split-pane flex h-full min-h-0 flex-col ${secondaryBorderClass} ${paneFocusClass("secondary")}`,
       onMouseDown: () => setFocusedSplitPane("secondary"),
       children: secondarySessionId && secondarySession && !secondaryIsPrototype ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 flex-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
         TerminalPanel,
@@ -279651,12 +279822,23 @@ const SessionSplitView = () => {
           headerExtra: secondaryHeaderExtra
         }
       ) }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-appearance-surface": "chrome", className: "flex h-10 flex-shrink-0 items-center justify-end border-b border-border bg-bg-secondary px-3", children: secondaryHeaderExtra }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex min-h-0 flex-1 items-center justify-center px-4 text-center text-xs text-text-muted", children: t2("split.secondaryHint") })
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", className: "shine-split-empty-header flex h-11 flex-shrink-0 items-center justify-between px-4", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-split-header-label", children: t2("split.secondary") }),
+          secondaryHeaderExtra
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(SplitEmptyWorkspace, {
+          zh,
+          primarySession,
+          candidates,
+          onSelectSession: handleSelectSecondary,
+          onCreateContextSideChat: handleCreateContextSideChat,
+          onCreateBlankSideChat: handleCreateBlankSideChat,
+          canCreateContextSideChat: Boolean(primarySession)
+        })
       ] })
     }
   ) }, "secondary");
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 w-full", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(ResponsiveAllotment, { className: "h-full w-full", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-split-view": "true", className: "shine-split-view h-full min-h-0 w-full", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(ResponsiveAllotment, { className: "h-full w-full", children: [
     splitSecondaryOnLeft ? secondaryPane2 : primaryPane,
     splitSecondaryOnLeft ? primaryPane : secondaryPane2
   ] }) });
@@ -321947,7 +322129,7 @@ function TeamsSurface({ onExitTeams, activeInstanceId, teamInstances }) {
   const activeInstance = instances?.find((item) => item.id === instanceId) ?? null;
   const runningCount = activeInstance?.members.filter((member) => member.status === "running").length ?? 0;
   const memberCount = activeInstance?.members.length ?? 0;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-floating-canvas": "true", "data-shine-teams-surface": "true", "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
     (onExitTeams || !activeInstance) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 border-b border-accent-indigo/20 bg-accent-indigo/10 px-3 py-1.5 shrink-0", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(Users, { className: "h-3.5 w-3.5 text-accent-indigo" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-medium text-accent-indigo", children: WORKSPACE_LABELS.teams }),
@@ -339283,7 +339465,7 @@ function TaskApprovalCard({ payload, totalCount, onSwitchNext, resolveTaskApprov
   );
 }
 function RetiredFeatureNotice() {
-  return jsxRuntimeExports.jsx("div", { "data-shine-retired-surface": true, role: "status", className: "px-4 py-3 text-center text-sm text-text-secondary", children: instance.language.startsWith("zh") ? "工作流和设计功能已下线，历史记录仍可查看。" : "Workflow and Design have been retired. History remains available." });
+  return jsxRuntimeExports.jsx("div", { "data-shine-floating-canvas": "true", "data-shine-retired-surface": true, role: "status", className: "px-4 py-3 text-center text-sm text-text-secondary", children: instance.language.startsWith("zh") ? "工作流和设计功能已下线，历史记录仍可查看。" : "Workflow and Design have been retired. History remains available." });
 }
 function WorkflowSurface() {
   return jsxRuntimeExports.jsx(RetiredFeatureNotice, {});
@@ -341051,7 +341233,7 @@ function KnowledgeToastHost() {
   ) });
 }
 function KnowledgeWorkspace() {
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "relative flex h-full min-h-0 flex-col bg-bg-primary", "data-testid": "knowledge-workspace", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-floating-canvas": "true", "data-appearance-surface": "shell", className: "relative flex h-full min-h-0 flex-col bg-bg-primary", "data-testid": "knowledge-workspace", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(Ve$1, { children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { preferredSize: 280, minSize: 220, maxSize: 420, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden border-r border-border/60", children: /* @__PURE__ */ jsxRuntimeExports.jsx(KnowledgeSidebarView, {}) }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { preferredSize: 280, minSize: 220, maxSize: 420, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden border-r border-border/60", children: /* @__PURE__ */ jsxRuntimeExports.jsx(KnowledgeDocList, {}) }) }),
@@ -351407,7 +351589,7 @@ function SchedulerPanel() {
 }
 function SchedulerWorkspace() {
   const { t: t2 } = useTranslation("workflowWorkflowStepWorkspace");
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-floating-canvas": "true", "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 border-b border-border bg-bg-secondary/60 px-6 py-3", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(Clock3, { className: "h-4 w-4 text-accent-blue" }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
@@ -354660,7 +354842,7 @@ function ExpertsLayout() {
     setDetailOpen(false);
     setView(next2);
   };
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg-primary", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-floating-canvas": "true", "data-appearance-surface": "shell", className: "flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg-primary", children: [
     !detailOpen && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shrink-0 px-5 pt-4", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-1 rounded-lg bg-bg-hover p-1", children: VIEW_TABS.map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
       "button",
       {
@@ -360166,7 +360348,7 @@ function GoalsPage({ headerEnd, detailTop } = {}) {
     ];
   };
   const loading2 = listLoading || filter2 === "closed" && archivedLoading;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col overflow-hidden bg-bg-primary", "data-goals-page": true, "data-view": effectiveMode, children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-floating-canvas": "true", "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col overflow-hidden bg-bg-primary", "data-goals-page": true, "data-view": effectiveMode, children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("header", { className: "flex flex-wrap items-center gap-3 px-4 pb-2 pt-3", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { className: "text-base font-semibold text-text-primary", children: t2("page.title") }),
@@ -370598,7 +370780,7 @@ function ButlerAssistantModelPicker({ compact = true }) {
   const selected2 = allProviders.find((provider2) => provider2.id === assistantProviderId);
   const selectedOption = providers.find((provider2) => provider2.id === assistantProviderId);
   const models = reactExports.useMemo(() => listModels(selected2, selectedOption?.model), [selected2, selectedOption]);
-  const selectClass = compact ? "max-w-[128px]" : "max-w-[180px]";
+  const selectClass = compact ? "max-w-[112px]" : "max-w-[132px]";
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 items-center gap-1", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       Select,
@@ -372958,7 +373140,7 @@ function ButlerAssistantChatWindow({ variant = "compact" }) {
   const compact = variant === "compact";
   const shouldShowOperationDeck = messages2.length <= 1 && visibleActions.length === 0;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `flex min-h-0 flex-col ${compact ? "h-[520px]" : "h-full"}`, children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2 border-b border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-3 py-2", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-butler-chat-header": "true", className: "flex items-center justify-between gap-2 border-b border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-3 py-2", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 items-center gap-2", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 14, className: "text-[var(--v2-accent)]" }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
@@ -373998,8 +374180,8 @@ function ButlerPanel() {
     });
   };
   const isSectionOpen = (key2) => !collapsedSections.has(key2);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex h-full min-h-0 flex-col overflow-hidden", children: [
-    goalsOn ? /* @__PURE__ */ jsxRuntimeExports.jsx(DrivenGoalsEntry, {}) : /* @__PURE__ */ jsxRuntimeExports.jsx(ButlerPanelTabs, {}),
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-floating-canvas": "true", "data-shine-butler-panel": "true", className: "flex h-full min-h-0 flex-col overflow-hidden", children: [
+    goalsOn ? (!assistantEnabled ? /* @__PURE__ */ jsxRuntimeExports.jsx(DrivenGoalsEntry, {}) : null) : /* @__PURE__ */ jsxRuntimeExports.jsx(ButlerPanelTabs, {}),
     panelTab === "goals" && !goalsOn ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 flex-1 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(GoalsPanel, {}) }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-h-0 flex-1 flex-col overflow-hidden", children: [
       !chatFocused && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between p-3 border-b border-border shrink-0", children: [
@@ -374054,18 +374236,26 @@ function ButlerPanel() {
           )
         ] })
       ] }),
-      assistantEnabled && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1.5", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        "button",
-        {
+      assistantEnabled && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-butler-statusbar": "true", className: "flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-1.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
           onClick: isRunning ? stop2 : start2,
-          className: `flex shrink-0 items-center gap-1 text-xs px-2 py-1 rounded-md transition-colors
-              ${isRunning ? "bg-accent-red/10 text-accent-red hover:bg-accent-red/20" : "bg-accent-green/10 text-accent-green hover:bg-accent-green/20"}`,
+          className: `inline-flex shrink-0 items-center gap-1.5 text-xs px-2.5 h-6 rounded-md font-medium transition-colors ${isRunning ? "bg-accent-red/10 text-accent-red hover:bg-accent-red/15" : "bg-accent-green/10 text-accent-green hover:bg-accent-green/15"}`,
           children: [
-            isRunning ? /* @__PURE__ */ jsxRuntimeExports.jsx(PowerOff, { size: 12 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Power, { size: 12 }),
+            isRunning ? /* @__PURE__ */ jsxRuntimeExports.jsx(PowerOff, { size: 11.5 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Power, { size: 11.5 }),
             isRunning ? t2("common:actions.stop") : t2("panel.start")
           ]
-        }
-      ) }),
+        }),
+        goalsOn && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          onClick: openDrivenGoals,
+          className: "inline-flex min-w-0 items-center gap-1 rounded-md px-2 h-6 text-xs text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Target, { size: 12, className: "shrink-0", "aria-hidden": true }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: instance.t("goals:page.filterDriven") })
+          ]
+        })
+      ] }),
       assistantEnabled && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 flex-1 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ButlerAssistantPanel, {}) }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `flex-1 overflow-y-auto p-3 space-y-3 ${assistantEnabled ? "hidden" : ""}`, children: !isRunning ? (
         /* 未启动状态 */
@@ -377486,6 +377676,7 @@ function PaneContainer({
   const sessions2 = useSessionStore((s2) => s2.sessions);
   const sidebarCollapsed = useUIStore(selectWorkspaceSidebarCollapsed);
   const sidebarControlsSide = sidebarCollapsed ? sidebarEdge : void 0;
+  const __shineSplitActive = useUIStore((s2) => s2.sessionDisplayMode === "split-2");
   const hasSessionsTab = items.some((item) => item.kind === "sessions");
   const hideHeaderStrip = sidebarControlsSide === void 0 && isFocusedPane === true && pane2.active === "sessions" && pane2.tabs.length === 1 && isSessionHomeHeroActive({
     newSessionEntryActive,
@@ -377613,9 +377804,10 @@ function PaneContainer({
               "data-shine-new-side-chat": "1",
               "aria-label": "新建侧边聊天",
               title: "新建侧边聊天：在当前会话旁边新开一个独立对话，主会话留在左栏（Ctrl+Shift+S）",
-              onClick: () => { const open = window.__shineNewSideChat; if (open) open(); },
-              className: "flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary",
-              children: /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 13 })
+              "data-shine-split-active": useUIStore.getState().sessionDisplayMode === "split-2" ? "true" : void 0,
+              onClick: () => { const ui2 = useUIStore.getState(); const ss2 = useSessionStore.getState(); const open = window.__shineNewSideChat; toggleSplitPaneState({ uiState: ui2, sessionState: ss2, openSideChat: open }); },
+              className: `shine-split-toggle-btn ${useUIStore.getState().sessionDisplayMode === "split-2" ? "is-active" : ""}`,
+              children: /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [/* @__PURE__ */ jsxRuntimeExports.jsx(ShineSplitSideChatIcon, { size: 13.5, active: useUIStore.getState().sessionDisplayMode === "split-2" }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-split-toggle-label", children: instance.language?.startsWith("zh") ? "副栏" : "Split" })] })
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1" }),
@@ -410263,7 +410455,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose, variant]);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "reading", className: isPage ? "flex h-full min-h-0 bg-bg-primary" : "fixed inset-0 z-50 flex min-h-0 bg-bg-primary", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-settings-page": isPage ? "true" : void 0, "data-appearance-surface": "reading", className: isPage ? "flex h-full min-h-0 bg-bg-primary" : "fixed inset-0 z-50 flex min-h-0 bg-bg-primary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("nav", { className: "w-[220px] shrink-0 min-h-0 border-r border-border flex flex-col bg-bg-secondary/40", children: [
       !isPage && isMac && /* @__PURE__ */ jsxRuntimeExports.jsx(
         "div",
@@ -410341,7 +410533,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
       const currentCat = getCategoryForNav(activeNav, navCategories);
       const showSubTabs = currentCat && currentCat.subTabs.length > 1;
       const contentWidth = getCategoryContentWidth(currentCat?.id);
-      return /* @__PURE__ */ jsxRuntimeExports.jsxs("main", { className: `flex-1 min-h-0 min-w-0 overflow-auto ${isFlexPage ? "flex flex-col" : ""}`, children: [
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("main", { "data-shine-floating-canvas": isPage ? "true" : void 0, className: `flex-1 min-h-0 min-w-0 overflow-auto ${isFlexPage ? "flex flex-col" : ""}`, children: [
         isMac && /* @__PURE__ */ jsxRuntimeExports.jsx(
           "div",
           {
@@ -412825,7 +413017,7 @@ function WorkspaceFrame({
   actions: actions2,
   children: children2
 }) {
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-floating-canvas": "true", "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `flex items-center gap-3 border-b border-border/70 px-4 py-2.5 shrink-0 ${accent}`, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "truncate text-sm font-semibold text-text-primary", children: title2 }),
@@ -415754,7 +415946,7 @@ function GlobalCommandPalette() {
       onClick: (e3) => {
         if (e3.target === e3.currentTarget) setOpen(false);
       },
-      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-bg-secondary rounded-lg shadow-2xl w-full max-w-2xl border border-border max-h-[60vh] flex flex-col animate-slide-in", children: [
+      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-command-palette": "true", className: "bg-bg-secondary rounded-lg shadow-2xl w-full max-w-2xl border border-border max-h-[60vh] flex flex-col animate-slide-in", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 px-4 py-3 border-b border-border", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx(Command, { className: "w-4 h-4 text-accent-blue flex-shrink-0" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(

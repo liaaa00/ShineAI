@@ -1,5 +1,6 @@
 /* The desktop chrome recedes into a three-tier surface hierarchy (shell -> floating canvas -> elevated cards).
    Wallpapers (html[data-dev-material="on"]) retain transparent surfaces so the shared media stage shines through. */
+:root,
 [data-shine-desktop] {
   --shine-bg-shell: #141518;
   --shine-bg-canvas: #1b1d22;
@@ -38,46 +39,57 @@
   --shine-pill-bg: rgba(255, 255, 255, 0.055);
   --shine-pill-hover: rgba(255, 255, 255, 0.09);
   --shine-pill-border: var(--shine-border-hairline);
+
+  /* Locked design-system geometry tokens (3 control tiers + 2 container tiers). */
+  --shine-radius-xs: 6px;
+  --shine-radius-sm: 8px;
+  --shine-radius-md: 10px;
+  --shine-radius-lg: 14px;
+  --shine-radius-xl: 18px;
+  --shine-control-xs: 24px;
+  --shine-control-sm: 30px;
+  --shine-control-md: 36px;
 }
 
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light),
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-shine-desktop] {
-  --shine-bg-shell: #f5f6f8;
+  /* Pure WorkBuddy neutral light tokens: warm-free #F7F7F7 chrome, crisp #FFFFFF reading surface, #EBEBEB active pills. */
+  --shine-bg-shell: #f7f7f7;
   --shine-bg-canvas: #ffffff;
   --shine-bg-surface: #ffffff;
-  --shine-bg-muted: #f2f3f5;
-  --shine-bg-hover: rgba(15, 23, 42, 0.048);
-  --shine-bg-active-row: #ffffff;
+  --shine-bg-muted: #f2f2f2;
+  --shine-bg-hover: rgba(0, 0, 0, 0.045);
+  --shine-bg-active-row: #ebebeb;
 
-  --shine-border-hairline: rgba(15, 23, 42, 0.065);
-  --shine-border-subtle: rgba(15, 23, 42, 0.095);
-  --shine-border-composer: rgba(15, 23, 42, 0.11);
+  --shine-border-hairline: rgba(0, 0, 0, 0.06);
+  --shine-border-subtle: #e6e6e6;
+  --shine-border-composer: #e2e2e2;
 
-  --shine-shadow-canvas: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 4px 20px rgba(15, 23, 42, 0.03);
-  --shine-shadow-card-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.045);
+  --shine-shadow-canvas: 0 0 0 1px rgba(0, 0, 0, 0.055);
+  --shine-shadow-card-sm: none;
   --shine-shadow-composer:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 8px 24px -6px rgba(15, 23, 42, 0.06),
-    0 20px 44px -16px rgba(15, 23, 42, 0.05);
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 6px 20px -8px rgba(0, 0, 0, 0.06);
   --shine-shadow-composer-focus:
-    0 1px 3px rgba(15, 23, 42, 0.05),
-    0 12px 32px -6px rgba(15, 23, 42, 0.09);
+    0 1px 3px rgba(0, 0, 0, 0.04),
+    0 8px 24px -8px rgba(0, 0, 0, 0.09);
   --shine-shadow-popover:
-    0 2px 6px rgba(15, 23, 42, 0.06),
-    0 16px 40px -8px rgba(15, 23, 42, 0.16);
+    0 2px 6px rgba(0, 0, 0, 0.05),
+    0 12px 32px -8px rgba(0, 0, 0, 0.14);
 
-  --shine-cta-bg: #17181c;
-  --shine-cta-hover: #2c2f36;
+  --shine-cta-bg: #111111;
+  --shine-cta-hover: #2b2b2b;
   --shine-cta-fg: #ffffff;
-  --shine-accent: #2563eb;
-  --shine-accent-soft: rgba(37, 99, 235, 0.08);
-  --shine-accent-edge: rgba(37, 99, 235, 0.24);
+  --shine-accent: #171717;
+  --shine-accent-soft: rgba(0, 0, 0, 0.06);
+  --shine-accent-edge: rgba(0, 0, 0, 0.12);
 
   --shine-shell-panel: var(--shine-bg-shell);
   --shine-shell-edge: var(--shine-border-hairline);
   --shine-shell-hover: var(--shine-bg-hover);
   --shine-shell-current: var(--shine-bg-active-row);
-  --shine-pill-bg: rgba(15, 23, 42, 0.045);
-  --shine-pill-hover: rgba(15, 23, 42, 0.08);
+  --shine-pill-bg: rgba(0, 0, 0, 0.045);
+  --shine-pill-hover: rgba(0, 0, 0, 0.08);
   --shine-pill-border: var(--shine-border-hairline);
 }
 
@@ -85,29 +97,39 @@
 html:not([data-dev-material="on"]) [data-shine-desktop],
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-shine-titlebar],
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="activity-bar"],
-html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] > [data-appearance-surface="shell"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] > [data-appearance-surface="shell"]:not([data-shine-floating-canvas="true"]),
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-shine-settings-page="true"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-shine-settings-page="true"] > nav,
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="session-list"],
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="session-list"] [data-appearance-surface="shell"],
-html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="shell"]:not([data-appearance-surface="canvas"] *),
-html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="chrome"]:not([data-appearance-surface="canvas"] *) {
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="shell"]:not([data-shine-floating-canvas="true"]):not([data-shine-floating-canvas="true"] *):not([data-appearance-surface="canvas"] *),
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="chrome"]:not([data-shine-floating-canvas="true"] *):not([data-appearance-surface="canvas"] *) {
   background-color: var(--shine-bg-shell) !important;
 }
 
-/* Inside the floating canvas card, keep inner shell wrappers (e.g. workbench dock composer wrapper) transparent so no white block patches appear. */
-html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="canvas"] [data-appearance-surface="shell"] {
+/* Inside the floating canvas card, keep inner shell wrappers (e.g. workbench dock composer wrapper, butler inner shell) transparent so no white block patches appear. */
+html:not([data-dev-material="on"]) [data-shine-desktop] :is([data-appearance-surface="canvas"], [data-shine-floating-canvas="true"]) [data-appearance-surface="shell"] {
   background-color: transparent !important;
   border-color: transparent !important;
 }
 
-/* Floating rounded main canvas card (only when wallpaper material is off so wallpaper stays full-bleed). */
-html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] [data-appearance-surface="canvas"] {
+/* Floating rounded main canvas card across primary & secondary workspaces (disabled in wallpaper mode so media shines through). */
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] [data-appearance-surface="canvas"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] > [data-shine-floating-canvas="true"],
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-shine-settings-page="true"] > main[data-shine-floating-canvas="true"] {
   margin: 2px 10px 6px 4px;
   height: calc(100% - 8px) !important;
-  border-radius: 14px;
+  border-radius: var(--shine-radius-lg, 14px);
   background-color: var(--shine-bg-canvas) !important;
   box-shadow: var(--shine-shadow-canvas);
   overflow: hidden;
   transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+/* Settings page main area keeps vertical scrolling inside the rounded floating canvas. */
+html:not([data-dev-material="on"]) [data-shine-desktop] [data-shine-settings-page="true"] > main[data-shine-floating-canvas="true"] {
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface="canvas"] [data-shine-session-header],
@@ -193,20 +215,19 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 [data-shine-desktop] [data-appearance-surface="chrome"] button[class*="bg-accent-blue/10"] {
   height: 30px;
   padding: 0 11px;
-  border-radius: 9px;
-  border-color: transparent !important;
+  border-radius: 8px;
+  border: 1px solid var(--shine-border-subtle) !important;
   background-color: var(--shine-bg-surface) !important;
   color: var(--color-text-primary) !important;
-  font-weight: 560;
+  font-weight: 550;
   box-shadow: var(--shine-shadow-card-sm);
-  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 [data-shine-desktop] [data-appearance-surface="chrome"] button[class*="bg-accent-blue/10"]:hover {
-  transform: translateY(-0.5px);
-  background-color: var(--shine-bg-surface) !important;
+  background-color: var(--shine-bg-muted) !important;
+  border-color: var(--shine-border-composer) !important;
   color: var(--color-text-primary) !important;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.06);
 }
 
 [data-shine-desktop] [data-appearance-surface="chrome"] button[class*="bg-accent-blue/15"][class*="text-accent-blue"] {
@@ -478,25 +499,15 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   font-weight: 500;
 }
 
-/* Empty-session welcome screen: v2 sunrise emblem, 720px centered composer, 3 clickable starter cards, warm daylight glow. */
+/* Empty-session welcome screen: calm WorkBuddy pure canvas without emblem clutter or radial gradients. */
 [data-shine-desktop] [data-shine-hero-stage="true"],
 [data-shine-desktop] div[class*="radial-gradient(circle_at_top"]:not([data-hero-embedded="true"]) {
-  background-image: radial-gradient(
-    ellipse 560px 240px at 50% 8%,
-    rgba(251, 191, 36, 0.065) 0%,
-    rgba(56, 189, 248, 0.038) 46%,
-    transparent 74%
-  ) !important;
+  background-image: none !important;
 }
 
 html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) [data-shine-desktop] [data-shine-hero-stage="true"],
 html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) [data-shine-desktop] div[class*="radial-gradient(circle_at_top"]:not([data-hero-embedded="true"]) {
-  background-image: radial-gradient(
-    ellipse 560px 240px at 50% 8%,
-    rgba(251, 191, 36, 0.055) 0%,
-    rgba(59, 130, 246, 0.045) 46%,
-    transparent 74%
-  ) !important;
+  background-image: none !important;
 }
 
 html[data-dev-material="on"] [data-shine-desktop] [data-shine-hero-stage="true"],
@@ -505,11 +516,7 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 }
 
 [data-shine-desktop] .shine-hero-emblem {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  margin-bottom: 14px;
-  box-shadow: 0 6px 18px rgba(20, 36, 50, 0.14);
+  display: none !important;
 }
 
 [data-shine-desktop] [data-shine-hero-stage="true"] h1,
@@ -644,7 +651,7 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 
 /* Keep canvas pane tabs understated and flush with the floating canvas card. */
 [data-shine-desktop] [data-appearance-surface="canvas"] [data-tab-pane] {
-  border-radius: 7px;
+  border-radius: var(--shine-radius-sm, 8px);
   font-size: 12px;
 }
 
@@ -653,5 +660,585 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
   color: var(--color-text-primary) !important;
   font-weight: 550;
 }
+
+/* --- Secondary workspaces: Settings nav rail, AI Teams header, Knowledge & Scheduler dividers --- */
+[data-shine-desktop] [data-shine-settings-page="true"] > nav {
+  border-inline-end: 0 !important;
+  padding-inline: 8px;
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] > nav > button:first-child {
+  margin: 6px 4px 4px;
+  padding: 7px 10px;
+  height: var(--shine-control-sm, 30px);
+  border-bottom: 0 !important;
+  border-radius: var(--shine-radius-sm, 8px);
+  font-size: 13px;
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] > nav > button:first-child:hover {
+  background-color: var(--shine-bg-hover);
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] > nav > div.overflow-y-auto > button {
+  width: calc(100% - 8px);
+  margin-inline: 4px;
+  padding: 7px 11px;
+  min-height: 32px;
+  border-radius: var(--shine-radius-sm, 8px);
+  font-size: 13px;
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] > nav > div.overflow-y-auto > button.bg-accent-blue\/10 {
+  background-color: var(--shine-bg-active-row) !important;
+  color: var(--color-text-primary) !important;
+  font-weight: 600 !important;
+  box-shadow: var(--shine-shadow-card-sm);
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] > nav > div:last-child {
+  border-top-color: var(--shine-border-hairline) !important;
+  padding-inline: 12px;
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] > main > div.border-b {
+  border-bottom-color: var(--shine-border-hairline) !important;
+}
+
+/* Neutralize legacy indigo banner in AI Teams surface and embedded TeamsLayout header so it matches the calm monochrome header system. */
+[data-shine-desktop] [data-shine-teams-surface="true"] > div:first-child[class*="accent-indigo"],
+[data-shine-desktop] div[class*="bg-accent-indigo/10"][class*="border-accent-indigo"] {
+  background-color: transparent !important;
+  border-color: var(--shine-border-hairline) !important;
+}
+
+[data-shine-desktop] [data-shine-teams-surface="true"] > div:first-child[class*="accent-indigo"] :is(svg, span.text-accent-indigo),
+[data-shine-desktop] div[class*="bg-accent-indigo/10"] :is(svg.text-accent-indigo, span.text-accent-indigo) {
+  color: var(--color-text-primary) !important;
+  font-weight: 600;
+}
+
+/* Soften inner pane rules across Knowledge, Scheduler, Goals & Experts inside floating canvases. */
+[data-shine-desktop] [data-shine-floating-canvas="true"] :is(.border-r, .border-b, .border-t) {
+  border-color: var(--shine-border-hairline);
+}
+
+/* --- Command Palette (Ctrl+K) & Quick Open (Ctrl+P): Raycast / Linear inset rounded rows & slim scrollbar --- */
+div:has(> [data-shine-command-palette="true"]),
+div:has(> [data-shine-quick-open="true"]) {
+  background-color: rgba(15, 23, 42, 0.28) !important;
+  backdrop-filter: blur(6px);
+}
+
+:is([data-shine-command-palette="true"], [data-shine-quick-open="true"]) {
+  border-radius: var(--shine-radius-lg, 14px) !important;
+  border: 1px solid var(--shine-border-subtle) !important;
+  background-color: var(--shine-bg-surface) !important;
+  box-shadow: var(--shine-shadow-popover) !important;
+  overflow: hidden;
+}
+
+:is([data-shine-command-palette="true"], [data-shine-quick-open="true"]) > div:first-child {
+  border-bottom-color: var(--shine-border-hairline) !important;
+  padding: 12px 16px;
+}
+
+:is([data-shine-command-palette="true"], [data-shine-quick-open="true"]) > div:last-child {
+  border-top-color: var(--shine-border-hairline) !important;
+}
+
+:is([data-shine-command-palette="true"], [data-shine-quick-open="true"]) > div.overflow-y-auto {
+  padding: 6px 0;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+:is([data-shine-command-palette="true"], [data-shine-quick-open="true"]) button[data-cmd-index],
+[data-shine-quick-open="true"] > div.overflow-y-auto > button {
+  width: calc(100% - 12px) !important;
+  margin: 1px 6px;
+  padding: 7px 10px !important;
+  min-height: 34px;
+  border-radius: var(--shine-radius-sm, 8px);
+}
+
+:is([data-shine-command-palette="true"], [data-shine-quick-open="true"]) button.bg-accent-blue\/15 {
+  background-color: var(--shine-bg-hover) !important;
+  box-shadow: inset 0 0 0 1px var(--shine-border-hairline);
+}
+
+/* --- Xiaoguang (Butler) panel & chat header: clean single-row chrome without cramped borders --- */
+[data-shine-desktop] [data-shine-butler-statusbar="true"],
+[data-shine-desktop] [data-shine-butler-chat-header="true"] {
+  background-color: transparent !important;
+  border-bottom-color: var(--shine-border-hairline) !important;
+}
+
+[data-shine-desktop] [data-shine-butler-chat-header="true"] button,
+[data-shine-desktop] [data-shine-butler-chat-header="true"] [role="combobox"] {
+  border-radius: var(--shine-radius-sm, 8px);
+}
+
+/* --- Custom Brand Iconography & Activity Rail / Title Bar Polish --- */
+[data-shine-desktop] [data-tour="activity-bar"] button {
+  color: #5b6472;
+}
+
+.dark [data-shine-desktop] [data-tour="activity-bar"] button {
+  color: #8f98a7;
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] button:hover {
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] .shine-brand-icon {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease;
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] button:hover .shine-brand-icon {
+  transform: translateY(-0.5px);
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] [data-shine-workspace-active] .shine-brand-icon {
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] [data-shine-titlebar] .shine-title-entry {
+  height: 26px;
+  padding-inline: 9px;
+  gap: 5px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4f5968;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.dark [data-shine-desktop] [data-shine-titlebar] .shine-title-entry {
+  color: #9ba3b0;
+}
+
+[data-shine-desktop] [data-shine-titlebar] .shine-title-entry:hover {
+  background-color: var(--shine-bg-hover);
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] [data-shine-titlebar] .shine-title-entry.is-active {
+  background-color: var(--shine-bg-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shine-shadow-card-sm);
+}
+
+[data-shine-desktop] [data-shine-titlebar] .shine-title-icon-xiaoguang {
+  color: #d97706;
+}
+
+.dark [data-shine-desktop] [data-shine-titlebar] .shine-title-icon-xiaoguang {
+  color: #f59e0b;
+}
+
+[data-shine-desktop] [data-shine-titlebar] .shine-title-icon-hub {
+  color: #475569;
+}
+
+.dark [data-shine-desktop] [data-shine-titlebar] .shine-title-icon-hub {
+  color: #94a3b8;
+}
+
+[data-shine-desktop] [data-shine-titlebar] .shine-title-entry.is-active .shine-title-icon-hub,
+[data-shine-desktop] [data-shine-titlebar] .shine-title-icon-hub.is-active {
+  color: var(--shine-accent);
+}
+
+/* --- Enhanced Split Pane ("副栏") Toggle, Divider, Empty Picker & Handoff Toolbar --- */
+[data-shine-desktop] .shine-split-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 520;
+  color: var(--color-text-muted);
+  background: transparent;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+[data-shine-desktop] .shine-split-toggle-btn:hover {
+  background-color: var(--shine-bg-hover);
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] .shine-split-toggle-btn.is-active {
+  background-color: var(--shine-accent-soft);
+  color: var(--shine-accent);
+  box-shadow: inset 0 0 0 1px var(--shine-accent-edge);
+}
+
+[data-shine-desktop] .shine-split-view .shine-split-pane {
+  position: relative;
+  transition: opacity 140ms ease;
+}
+
+/* Remove inner rounded-lg + shadow-sm inside split panes so dual panes share the floating outer canvas seamlessly. */
+[data-shine-desktop] .shine-split-view .shine-split-pane > div > [data-appearance-surface="shell"] {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Keep the secondary pane header uncluttered so session title and split actions never crush each other. */
+[data-shine-desktop] [data-shine-split-pane="secondary"] [data-shine-session-header] {
+  padding-inline: 12px;
+  gap: 6px;
+}
+
+[data-shine-desktop] [data-shine-split-pane="secondary"] [data-shine-session-title] {
+  max-width: min(18ch, 34%);
+  font-size: 13px;
+}
+
+[data-shine-desktop] [data-shine-split-pane="secondary"] [data-shine-session-header] > div:first-child > span:not([data-shine-session-title]):not(:first-child),
+[data-shine-desktop] [data-shine-split-pane="secondary"] [data-shine-session-header] > div:first-child > div:not(:first-child) {
+  display: none;
+}
+
+[data-shine-desktop] .shine-split-secondary.is-right {
+  border-inline-start: 1px solid var(--shine-border-hairline);
+}
+
+[data-shine-desktop] .shine-split-secondary.is-left {
+  border-inline-end: 1px solid var(--shine-border-hairline);
+}
+
+[data-shine-desktop] .shine-split-pane.is-focused::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--shine-accent);
+  opacity: 0.45;
+  pointer-events: none;
+  z-index: 6;
+}
+
+[data-shine-desktop] .shine-split-empty-header {
+  border-bottom: 1px solid var(--shine-border-hairline);
+  background-color: transparent !important;
+}
+
+[data-shine-desktop] .shine-split-header-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  letter-spacing: -0.01em;
+}
+
+[data-shine-desktop] .shine-split-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+[data-shine-desktop] .shine-split-context-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 520;
+  color: var(--shine-accent);
+  background: var(--shine-accent-soft);
+  white-space: nowrap;
+}
+
+[data-shine-desktop] .shine-split-handoff-btn,
+[data-shine-desktop] .shine-split-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 520;
+  color: var(--color-text-secondary);
+  background: var(--shine-pill-bg);
+  transition: background-color 130ms ease, color 130ms ease, opacity 130ms ease;
+  white-space: nowrap;
+}
+
+[data-shine-desktop] .shine-split-handoff-btn:hover:not(:disabled),
+[data-shine-desktop] .shine-split-switch-btn:hover {
+  background: var(--shine-pill-hover);
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] .shine-split-handoff-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+[data-shine-desktop] .shine-split-handoff-btn.is-sent {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.dark [data-shine-desktop] .shine-split-handoff-btn.is-sent {
+  color: #34d399;
+}
+
+[data-shine-desktop] .shine-split-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--color-text-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+[data-shine-desktop] .shine-split-icon-btn:hover:not(:disabled) {
+  background: var(--shine-bg-hover);
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] .shine-split-icon-btn.is-danger:hover {
+  color: var(--color-accent-red);
+}
+
+[data-shine-desktop] .shine-split-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+[data-shine-desktop] .shine-split-switcher-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 60;
+  width: 236px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--shine-border-subtle);
+  background: var(--shine-bg-surface);
+  box-shadow: var(--shine-shadow-popover);
+}
+
+[data-shine-desktop] .shine-split-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 110ms ease;
+}
+
+[data-shine-desktop] .shine-split-menu-item:hover {
+  background: var(--shine-bg-hover);
+}
+
+[data-shine-desktop] .shine-split-menu-item.is-accent {
+  color: var(--shine-accent);
+  font-weight: 560;
+}
+
+[data-shine-desktop] .shine-split-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--shine-border-hairline);
+}
+
+[data-shine-desktop] .shine-split-menu-empty {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+[data-shine-desktop] .shine-split-empty {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  max-width: 400px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px 20px;
+}
+
+[data-shine-desktop] .shine-split-empty-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+[data-shine-desktop] .shine-split-empty-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--shine-accent-soft);
+  color: var(--shine-accent);
+}
+
+[data-shine-desktop] .shine-split-empty-title {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] .shine-split-empty-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--color-text-muted);
+}
+
+[data-shine-desktop] .shine-split-empty-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-shine-desktop] .shine-split-action-primary,
+[data-shine-desktop] .shine-split-action-secondary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 11px;
+  text-align: left;
+  transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease, transform 120ms ease;
+}
+
+[data-shine-desktop] .shine-split-action-primary {
+  border: 1px solid var(--shine-accent-edge);
+  background: var(--shine-accent-soft);
+}
+
+[data-shine-desktop] .shine-split-action-primary:hover:not(:disabled) {
+  transform: translateY(-0.5px);
+  box-shadow: var(--shine-shadow-card-sm);
+}
+
+[data-shine-desktop] .shine-split-action-secondary {
+  border: 1px solid var(--shine-border-hairline);
+  background: var(--shine-bg-surface);
+}
+
+[data-shine-desktop] .shine-split-action-secondary:hover:not(:disabled) {
+  background: var(--shine-bg-hover);
+  border-color: var(--shine-border-subtle);
+}
+
+[data-shine-desktop] .shine-split-action-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] .shine-split-action-sub {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+
+[data-shine-desktop] .shine-split-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+[data-shine-desktop] .shine-split-picker-heading {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--color-text-muted);
+  padding-inline: 2px;
+}
+
+[data-shine-desktop] .shine-split-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+[data-shine-desktop] .shine-split-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color 110ms ease;
+}
+
+[data-shine-desktop] .shine-split-picker-item:hover {
+  background: var(--shine-bg-hover);
+}
+
+[data-shine-desktop] .shine-split-picker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--color-text-muted);
+  opacity: 0.45;
+}
+
+[data-shine-desktop] .shine-split-picker-dot.is-running {
+  background: #10b981;
+  opacity: 1;
+}
+
+[data-shine-desktop] .shine-split-picker-dot.is-waiting {
+  background: var(--shine-accent);
+  opacity: 1;
+}
+
+[data-shine-desktop] .shine-split-picker-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-shine-desktop] .shine-split-picker-meta {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+
 
 

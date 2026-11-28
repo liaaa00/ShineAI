@@ -138,12 +138,13 @@ html:not([data-dev-material="on"]) [data-tour="session-list"] [data-appearance-s
   border-top: 1px solid var(--shine-border-hairline, var(--color-border));
 }
 
-/* ---- 统一桌面三层色阶：悬停柔灰底、选中浮起卡片 ---- */
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] { --wbs-selected: var(--shine-bg-active-row, #ffffff); }
+/* ---- WorkBuddy 中性极简侧栏：纯 #F7F7F7 灰底、#EBEBEB 柔和选中态、克制黑字 ---- */
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] { --wbs-selected: var(--shine-bg-active-row, #ebebeb); }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable]:hover,
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: var(--shine-bg-hover, rgba(15, 23, 42, 0.048)) !important; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: var(--shine-bg-hover, rgba(0, 0, 0, 0.045)) !important; }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] > .absolute.w-1 { display: none; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 560; color: #14161a; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: #5a6270; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #14161a; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: #8d95a3; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] { box-shadow: none !important; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 560; color: #111111; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: #525252; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #111111; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: #8c8c8c; }
