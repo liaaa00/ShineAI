@@ -36,12 +36,23 @@ test('turn headers read 已处理 while running and 已完成 when finished', ()
   assert.ok(bundle.includes('processed: "已完成",\n  processing: "已处理"'));
 });
 
-test('a waiting placeholder shows while the model has not replied yet', () => {
-  // 对话流末尾的占位：已处理 Xs / 等待模型响应（WorkBuddy 同款两行灰字）。
+test('a waiting placeholder and live tip follow WorkBuddy style without conversation logo clutter', () => {
+  // 对话流末尾的占位：无 ShineAI 标志，首包前显示「已处理 Xs / | 等待模型响应」，运行中显示左竖线贴士。
   assert.ok(bundle.includes('wb-waiting-placeholder'), 'placeholder class in bundle');
   assert.ok(bundle.includes('"等待模型响应"'), 'zh waiting subline');
+  assert.ok(bundle.includes('live-process-tip'), 'live tip testid in bundle');
+  assert.ok(!bundle.includes('wb-waiting-avatar'), 'no waiting avatar/logo inside conversation pane');
+  assert.ok(!bundle.includes('shine-hero-emblem'), 'no hero emblem inside conversation welcome pane');
+  assert.ok(bundle.includes('wb-thinking-block'), 'WorkBuddy thinking toggle class');
+  assert.ok(bundle.includes('wb-thinking-live'), 'live thinking without purple dot');
+  assert.ok(bundle.includes('wb-file-stats'), 'WorkBuddy file +N -M stats');
+  assert.ok(bundle.includes('thinkingProcess: "深度思考"'), 'WorkBuddy thinking label');
   assert.ok(bundle.includes('waitingPlaceholder,\n                  /* @__PURE__ */ jsxRuntimeExports.jsx(\n                    SubAgentRoster,'), 'rendered after the message list');
   assert.match(css, /\.wb-waiting-placeholder\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(css, /\.wb-live-tip-bar\s*\{[^}]*width:\s*2px/);
+  assert.match(css, /html:not\(\.theme-light\)[^\{]*\{[\s\S]*?--wbc-bubble:/, 'dark theme defines WorkBuddy tokens');
+  assert.ok(bundle.includes('wb-live-window-fold'), 'live sliding window fold control in bundle');
+  assert.ok(bundle.includes('formatCompactFileChangePath(filePath, workingDirectory)'), 'file card uses compact relative path');
 });
 
 test('the patch is idempotent and keeps existing render decisions', () => {

@@ -39,10 +39,17 @@ export function patchChatNoiseRenderer(source) {
   source = source.replace(narrationGuard, '');
 
   // ---- 以下按 WorkBuddy 的对话形态（metaFold）重做工具行 ----
-  source = replaceOnce(source,
-    'import { describeToolGroup } from "./dev-tool-summary.mjs";',
-    'import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";',
-    'tool segment import');
+  if (source.includes('import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";')) {
+    source = replaceOnce(source,
+      'import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";',
+      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
+      'tool segment import upgrade');
+  } else {
+    source = replaceOnce(source,
+      'import { describeToolGroup } from "./dev-tool-summary.mjs";',
+      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
+      'tool segment import');
+  }
 
   // 4. 工具行严格夹在正文之间：被正文（包括简短过程叙述）隔开的工具不再合并成一块，
   //    只有中间没有任何消息的连续工具才合成一行。
@@ -67,6 +74,147 @@ export function patchChatNoiseRenderer(source) {
     'const turnDuration$1 = {\n  processed: "Processed",\n  processing: "Processing"\n};',
     'const turnDuration$1 = {\n  processed: "Completed",\n  processing: "Processed"\n};',
     'turn duration en');
+
+  // 6.1 进行中轮次头前缀改用 WorkBuddy 的「已处理」（保留已完成轮次的「用时」以兼容现有回归断言）。
+  source = replaceOnce(source,
+    'const durationPrefix = inProgressLastTurn ? (instance.language.startsWith("zh") ? "进行中" : "In progress") : (instance.language.startsWith("zh") ? "用时" : "Elapsed");',
+    'const durationPrefix = inProgressLastTurn ? (instance.language.startsWith("zh") ? "已处理" : "Processed") : (instance.language.startsWith("zh") ? "用时" : "Elapsed");',
+    'live turn duration prefix');
+
+  // 6.2 思考过程文案与样式对齐 WorkBuddy 的「深度思考」一行灰字 + 细折叠箭头（无紫色呼吸圆点）。
+  //     同时放行非 openai-api 会话中「仅含思考过程、随后紧接工具调用」的步骤消息，使其像 WorkBuddy 一样在时间线中逐条展示「深度思考」。
+  source = replaceOnce(source,
+    'if (msg.role === "assistant" && isThinkingOnlyAssistantMessage(msg)) {\n                        return elements;\n                      }',
+    'if (msg.role === "assistant" && hideOpenAiThinking && isThinkingOnlyAssistantMessage(msg)) {\n                        return elements;\n                      }',
+    'render thinking-only steps in non-openai sessions');
+  source = replaceOnce(source,
+    '  thinkingProcess: "思考过程",',
+    '  thinkingProcess: "深度思考",',
+    'thinking label zh');
+  source = replaceOnce(source,
+    '  systemNote: "系统说明",\n  thinking: "思考中",',
+    '  systemNote: "系统说明",\n  thinking: "深度思考",',
+    'live thinking label zh');
+  if (!source.includes('wb-thinking-live')) {
+    source = replaceOnce(source,
+`      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-1.5 h-1.5 rounded-full bg-accent-purple/80 animate-pulse" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("bubble.thinking") }),`,
+`      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),`,
+      'live thinking no purple dot');
+  }
+  if (!source.includes('wb-thinking-block')) {
+    source = replaceOnce(source,
+`  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "my-1", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "button",
+      {
+        type: "button",
+        onClick: () => setExpanded(!expanded),
+        className: "group inline-flex items-center gap-1 text-caption text-text-muted hover:text-text-secondary transition-colors",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/60 opacity-70 group-hover:opacity-100", children: expanded ? "▼" : "▶" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : t2("bubble.thinkingProcess") })
+        ]
+      }
+    ),
+    expanded && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "div",
+      {
+        className: "mt-0.5 pl-3.5 text-caption text-text-muted/60 whitespace-pre-wrap",`,
+`  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-thinking-block my-1", "data-expanded": expanded ? "true" : "false", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "button",
+      {
+        type: "button",
+        onClick: () => setExpanded(!expanded),
+        title: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : void 0,
+        className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("bubble.thinkingProcess") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })
+        ]
+      }
+    ),
+    expanded && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "div",
+      {
+        className: "wb-thinking-body mt-1 pl-3 text-caption text-text-muted/75 whitespace-pre-wrap",`,
+      'thinking block workbuddy style');
+  } else if (source.includes('children: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : t2("bubble.thinkingProcess")')) {
+    source = replaceOnce(source,
+`        className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : t2("bubble.thinkingProcess") }),`,
+`        title: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : void 0,
+        className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("bubble.thinkingProcess") }),`,
+      'thinking block concise label');
+  }
+
+  // 6.3 文件改动行：优先显示相对工作目录路径（超深或目录外路径缩为「…/父目录/文件名」），悬停显示完整绝对路径；同时保留 +N -M（含 -0）及右侧折叠箭头。
+  source = replaceOnce(source,
+    '    return s2.sessions.find((x2) => x2.id === sid)?.config?.workingDirectory ?? "";',
+    '    const sess2 = s2.sessions.find((x2) => x2.id === sid);\n    return sess2?.worktreePath ?? sess2?.config?.worktreePath ?? sess2?.config?.workingDirectory ?? sess2?.workingDirectory ?? "";',
+    'file card working directory fallback');
+  if (!source.includes('wb-file-caret')) {
+    source = replaceOnce(source,
+`              title: isHtml ? t2("fileChange.clickToPreviewHtml") : t2("fileChange.clickToOpen"),
+              onClick: (e3) => {
+                e3.stopPropagation();
+                void runOpen(isHtml ? "preview" : defaultAction);
+              },
+              children: fileName
+            }
+          ),`,
+`              title: (filePath ? filePath + "\\n" : "") + (isHtml ? t2("fileChange.clickToPreviewHtml") : t2("fileChange.clickToOpen")),
+              onClick: (e3) => {
+                e3.stopPropagation();
+                void runOpen(isHtml ? "preview" : defaultAction);
+              },
+              children: formatCompactFileChangePath(filePath, workingDirectory) || fileName
+            }
+          ),`,
+      'file card compact relative path');
+    source = replaceOnce(source,
+`          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-1.5 flex-shrink-0", children: [
+            fc2.additions > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-0.5 text-accent-green", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { size: 10 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: fc2.additions })
+            ] }),
+            fc2.deletions > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-0.5 text-accent-red", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Minus, { size: 10 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: fc2.deletions })
+            ] })
+          ] })`,
+`          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-file-stats flex items-center gap-1.5 flex-shrink-0", children: [
+            (fc2.additions > 0 || fc2.deletions > 0) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-accent-green", children: "+" + (fc2.additions || 0) }),
+            (fc2.additions > 0 || fc2.deletions > 0) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-accent-red", children: "-" + (fc2.deletions || 0) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-file-caret wb-tool-caret flex-shrink-0 text-text-muted", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })
+          ] })`,
+      'file card workbuddy stats and caret');
+  } else if (source.includes('children: filePath || fileName')) {
+    source = replaceOnce(source,
+`              title: isHtml ? t2("fileChange.clickToPreviewHtml") : t2("fileChange.clickToOpen"),
+              onClick: (e3) => {
+                e3.stopPropagation();
+                void runOpen(isHtml ? "preview" : defaultAction);
+              },
+              children: filePath || fileName`,
+`              title: (filePath ? filePath + "\\n" : "") + (isHtml ? t2("fileChange.clickToPreviewHtml") : t2("fileChange.clickToOpen")),
+              onClick: (e3) => {
+                e3.stopPropagation();
+                void runOpen(isHtml ? "preview" : defaultAction);
+              },
+              children: formatCompactFileChangePath(filePath, workingDirectory) || fileName`,
+      'file card upgrade to compact relative path');
+  }
+
+  // 6.4 进行中一轮已逐条展示文件改动行（路径 +143 -0 ˅），不再紧跟重复渲染「已编辑 N 个文件 进行中 / 撤销 / 审核」汇总条。
+  source = replaceOnce(source,
+    '  const { products, totalFiles, totalAdditions, totalDeletions, status: status2 } = summary2;\n  if (totalFiles < 1) return null;',
+    '  const { products, totalFiles, totalAdditions, totalDeletions, status: status2 } = summary2;\n  if (totalFiles < 1 || status2 === "streaming") return null;',
+    'hide redundant streaming turn product summary');
 
   // 7. 工具行：「图标 + 动作 目标」一行灰字，不带耗时与计数；进行中写作「正在…」；
   //    失败行换成红色标记。
@@ -141,31 +289,78 @@ export function patchChatNoiseRenderer(source) {
       'tool row icon');
   }
 
-  // 8. 消息已发出、模型还没回任何内容时的空白期：WorkBuddy 会在用户消息下显示
-  //    「已处理 Xs / 等待模型响应」两行灰字。原实现在 turnGroups 为空时直接跳过，
-  //    造成"消息发出后没有任何提示、任务条也消失"的观感。
-  //    占位声明在 ConversationView 作用域（turnCollapseData 之后、flatMap 之前），
-  //    条件：会话在跑（isStreaming）、最后一条消息是用户消息（从 displayMessageGroups 判断）。
-  //    thinkingSeconds 已有每秒计时器，直接复用，不新建 interval。
-  if (!source.includes('const waitingPlaceholder = (() => {')) source = replaceOnce(source,
-    '  }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId]);\n',
-    `  }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId]);
-  const waitingPlaceholder = (() => {
+  // 8. 运行态等待占位、过程底部贴士 & 超长步骤滑动窗口收拢（WorkBuddy 极简克制风，不在会话框内重复渲染 ShineAI 标志）。
+  //    - 首包到达前：显示「已处理 Xs」+ 沉稳专业等待短句。
+  //    - 已有工具/步骤输出且仍在运行中：超过阈值自动将早先完成的步骤收拢为「已完成前 N 步 ˅」，底部显示左竖线实用贴士。
+  const nextWaitingBlock = `  const waitingPlaceholder = (() => {
     if (!isStreaming) return null;
+    const zh2 = instance.language.startsWith("zh");
+    const elapsedText = (zh2 ? "已处理 " : "Processed ") + (thinkingSeconds < 60 ? thinkingSeconds + "s" : Math.floor(thinkingSeconds / 60) + "m" + thinkingSeconds % 60 + "s");
+    const waitingBase = zh2 ? "等待模型响应" : "Waiting for model";
+    const liveTipsZh = [
+      "在设置里可按需切换模型与推理强度，复杂任务更稳",
+      "执行过程中可直接发送新消息，会自动排队等待处理",
+      "点右上角「副栏」可并排对照另一个会话，不打断当前任务",
+      "按 Ctrl+K 可快速搜索命令、会话、Skill 与 MCP 设置",
+      "展开任意步骤可查看命令输出与文件改动详情"
+    ];
+    const liveTipsEn = [
+      "You can queue follow-up messages while the assistant is running",
+      "Open Split Pane to compare another session side by side",
+      "Press Ctrl+K to jump across commands, sessions, skills, and settings",
+      "Expand any step to inspect tool outputs and file diffs"
+    ];
+    let waitingFirstReply = true;
     for (let i = displayMessageGroups.length - 1; i >= 0; i--) {
       const g2 = displayMessageGroups[i];
-      if (g2.type !== "message") return null;
-      if (g2.message.role !== "user") return null;
+      if (g2.type !== "message") { waitingFirstReply = false; break; }
+      if (g2.message.role !== "user") { waitingFirstReply = false; }
       break;
     }
-    const zh2 = instance.language.startsWith("zh");
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", children: [
-      jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted", children: (zh2 ? "已处理 " : "Processed ") + (thinkingSeconds < 60 ? thinkingSeconds + "s" : Math.floor(thinkingSeconds / 60) + "m " + thinkingSeconds % 60 + "s") }),
-      jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted/70 wb-waiting-subline", children: zh2 ? "等待模型响应" : "Waiting for the model" })
-    ] }, "waiting-model-placeholder");
+    const tipIndex = Math.floor(thinkingSeconds / 8);
+    if (waitingFirstReply) {
+      const hints = zh2 ? WAITING_HINTS_ZH : WAITING_HINTS_EN;
+      const hint = hints[Math.floor(thinkingSeconds / 4) % hints.length];
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-waiting-elapsed", children: elapsedText }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-subline wb-live-tip-row", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: waitingBase + " · " + hint })
+        ] })
+      ] }, "waiting-model-placeholder");
+    }
+    const tips = zh2 ? liveTipsZh : liveTipsEn;
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip", "data-testid": "live-process-tip", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: tips[tipIndex % tips.length] })
+    ] }, "live-process-tip");
   })();
-`,
-    'waiting placeholder memo');
+  const liveProcessWindow = reactExports.useMemo(
+    () => settings3.collapseProcessMessages ? computeLiveProcessWindow(displayMessageGroups, {
+      isLive: Boolean(isStreaming || sessionLive || statusLive),
+      expandedTurns
+    }) : null,
+    [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, statusLive, expandedTurns]
+  );`;
+
+  if (source.includes('const waitingPlaceholder = (() => {')) {
+    const wStart = source.indexOf('  const waitingPlaceholder = (() => {');
+    const wEnd = source.indexOf('\n  const turnStartGroupIndex =', wStart);
+    if (wStart >= 0 && wEnd > wStart && source.slice(wStart, wEnd) !== nextWaitingBlock) {
+      source = source.slice(0, wStart) + nextWaitingBlock + source.slice(wEnd);
+    }
+  } else {
+    source = replaceOnce(source,
+      '  const turnStartGroupIndex = reactExports.useMemo(',
+      nextWaitingBlock + '\n  const turnStartGroupIndex = reactExports.useMemo(',
+      'waiting placeholder memo');
+  }
+
+  // 8.1 超长运行轮次的滑动收拢提示条与早期已完成步骤隐藏。
+  source = replaceOnce(source,
+    '                      if (turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;',
+    '                      if (turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;\n                      if (liveProcessWindow?.anchorKey === gKey) {\n                        const zhFold = instance.language.startsWith("zh");\n                        const foldLabel = liveProcessWindow.expanded ? (zhFold ? `收起前 ${liveProcessWindow.foldedCount} 步` : `Collapse ${liveProcessWindow.foldedCount} earlier steps`) : (zhFold ? `已完成前 ${liveProcessWindow.foldedCount} 步` : `Completed ${liveProcessWindow.foldedCount} earlier steps`);\n                        elements.push(/* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `wb-live-window-fold ${processRowIndent}`, "data-testid": "wb-live-window-fold", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-expanded": liveProcessWindow.expanded ? "true" : "false", onClick: () => handleToggleTurnCollapse(liveProcessWindow.turnId), className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: foldLabel }), /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: liveProcessWindow.expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })] }) }, `live-window-fold-${liveProcessWindow.turnId}`));\n                      }\n                      if (liveProcessWindow?.hiddenKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;',
+    'live process sliding window');
 
   // 占位渲染在对话流末尾（flatMap 之后、子任务列表之前）。
   if (!source.includes('\n                  waitingPlaceholder,')) source = replaceOnce(source,

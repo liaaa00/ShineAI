@@ -1,12 +1,11 @@
-/* 对话区 · 仿 WorkBuddy。取值来自 WorkBuddy 本地前端资源（tokens / src / contexts css）：
-   用户气泡 #f2f2f2、圆角 16px 16px 0、内边距 8px 12px；正文 14px/20px；
-   过程行（工具/思考）次要灰 rgba(0,0,0,.5)、无边框无底色；卡片 1px #e6e6e6、圆角 8px；悬停 #ebebeb。
-   只在浅色主题生效，深色主题保持原样。 */
+/* 对话区 · WorkBuddy 极简过程流与色彩令牌（浅色与深色双主题一致生效）。
+   排版字号/行高统一引用 dev-chat-reading.css 的 --wbr-* 变量，不再重复硬编码像素互顶。 */
+
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) {
   --wbc-bubble: #f2f2f2;
-  --wbc-text: #000000;
-  --wbc-text-2: rgba(0, 0, 0, .7);
-  --wbc-text-3: rgba(0, 0, 0, .5);
+  --wbc-text: #111111;
+  --wbc-text-2: rgba(0, 0, 0, 0.72);
+  --wbc-text-3: rgba(0, 0, 0, 0.50);
   --wbc-border: #e6e6e6;
   --wbc-border-2: #ebebeb;
   --wbc-hover: #ebebeb;
@@ -14,35 +13,64 @@
   --wbc-card-2: #fafafa;
 }
 
-/* ---- 用户消息：右侧浅灰气泡，右下角直角 ---- */
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-user-bubble {
-  background: var(--wbc-bubble) !important;
-  color: var(--wbc-text);
-  border-radius: 16px 16px 0 16px;
-  padding: 8px 12px !important;
-  font-size: 14px;
-  line-height: 20px;
+html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) {
+  --wbc-bubble: #27292e;
+  --wbc-text: #f0f2f5;
+  --wbc-text-2: rgba(240, 242, 245, 0.78);
+  --wbc-text-3: rgba(240, 242, 245, 0.52);
+  --wbc-border: rgba(255, 255, 255, 0.10);
+  --wbc-border-2: rgba(255, 255, 255, 0.07);
+  --wbc-hover: rgba(255, 255, 255, 0.06);
+  --wbc-card: #1d1f24;
+  --wbc-card-2: #22252b;
 }
 
-/* ---- 工具组「已运行 N 个操作」：一行灰字，悬停变深 ---- */
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-group > button:first-child {
+/* ---- 工具组：一行灰字，悬停变深；展开后无卡片边框与分割线 ---- */
+.wb-tool-group {
+  margin: 2px 0 !important;
+}
+
+.wb-tool-group > button:first-child {
   padding: 2px 0 !important;
-  gap: 6px;
+  gap: 6px !important;
 }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-group > button:first-child .text-caption,
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-group > button:first-child .text-tiny {
-  color: var(--wbc-text-3) !important;
+
+.wb-tool-group > button:first-child .text-caption,
+.wb-tool-group > button:first-child .text-tiny {
+  color: var(--wbc-text-3, var(--color-text-muted)) !important;
   font-family: inherit !important;
-  font-size: 14px;
-  line-height: 1.75;
+  font-size: var(--wbr-process-size, 13.5px) !important;
+  line-height: var(--wbr-process-lh, 1.65) !important;
 }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-group > button:first-child:hover .text-caption,
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-group > button:first-child:hover .text-tiny {
-  color: var(--wbc-text) !important;
+
+.wb-tool-group > button:first-child:hover .text-caption,
+.wb-tool-group > button:first-child:hover .text-tiny {
+  color: var(--wbc-text, var(--color-text-primary)) !important;
 }
-/* 展开后：不套卡片外壳。WorkBuddy 的展开态就是「标题行 + 若干灰字行」，
-   没有边框、没有底色、没有分割线；之前套一层白底描边卡片，视觉上像是嵌了个控件，
-   和周围正文的流淌感断裂。这里只把上游拼进来的 border/bg/rounded 全部压掉。 */
+
+.wb-tool-group .wb-tool-icon {
+  opacity: 0.75;
+}
+
+/* 失败行：图标与文字转红，附「N 个失败」红色标记 */
+.wb-tool-group[data-failed="true"] > button:first-child .text-caption {
+  color: var(--color-accent-red, #d55a62) !important;
+}
+
+.wb-tool-group[data-failed="true"] .wb-tool-icon {
+  color: var(--color-accent-red, #d55a62) !important;
+  opacity: 1;
+}
+
+.wb-tool-failed {
+  font-size: 12px !important;
+  color: var(--color-accent-red, #d55a62) !important;
+}
+
+.wb-tool-group .wb-tool-pills {
+  display: none !important;
+}
+
 .wb-tool-group[data-expanded="true"] {
   background: transparent !important;
   border: 0 !important;
@@ -50,112 +78,139 @@
   padding: 0 !important;
   overflow: visible !important;
 }
-/* 展开内容与标题之间不留分割线，靠行距区分层级 */
+
 .wb-tool-group[data-expanded="true"] > div {
   border-top: 0 !important;
   margin-top: 2px;
 }
-/* 展开后的子行：与收起态摘要同一层次的一行灰字。
-   上游是 text-xs font-mono + 彩色底 + 左侧 ▼，在 WorkBuddy 里这些都不要：
-   字号跟正文一致、字体跟界面一致、整行同色，只靠图标示意工具类型。 */
+
 .wb-tool-group[data-expanded="true"] .wb-tool-row {
   padding: 2px 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
   gap: 6px !important;
 }
+
 .wb-tool-group[data-expanded="true"] .wb-tool-row > span:first-child {
-  display: none !important; /* 上游的 ▼/▶ 折叠箭头，展开态下没有意义 */
+  display: none !important;
 }
-/* 展开后子行的动作词/参数/文件名统一成次要灰，不带彩色与下划线。
-   注意：只压文字颜色，图标用 SVG 的 stroke，需要单独设色（见下条）。 */
+
 .wb-tool-group[data-expanded="true"] .wb-tool-row span {
   color: var(--wbc-text-3, var(--color-text-muted)) !important;
   font-weight: 400 !important;
   text-decoration: none !important;
 }
+
 .wb-tool-group[data-expanded="true"] .wb-tool-row svg,
 .wb-tool-row .wb-tool-row-icon {
   color: var(--wbc-text-3, var(--color-text-muted)) !important;
-  opacity: .8;
+  opacity: 0.8;
 }
-/* 动作词恢复正常字重与正文同色（上游给了 font-semibold + 彩色），
-   文件名/参数保持次要灰。WorkBuddy 的展开行整行同色，不做层级强调。 */
+
 .wb-tool-row .wb-tool-row-label {
   color: var(--wbc-text-2, var(--color-text-secondary)) !important;
   font-weight: 400 !important;
 }
-/* 展开后子行右侧的状态标签（RUN / LIVE / ERROR）也压成灰字，只有真错误保留红色 */
+
 .wb-tool-group[data-expanded="true"] .wb-tool-row span[class*="text-accent-purple"],
 .wb-tool-group[data-expanded="true"] .wb-tool-row span[class*="text-text-muted"] {
   color: var(--wbc-text-3, var(--color-text-muted)) !important;
 }
 
-/* 收起态隐藏「工具名(次数)」chip：WorkBuddy 收起时只留「已运行 N 个操作 · 用时」，
-   展开后再显示具体工具，避免同一行挤满 Grep(1) 执行命令(1) 读取文件(4) 这类标签。 */
-.wb-tool-group[data-expanded="false"] .wb-tool-pills { display: none !important; }
-
-/* ---- 单个工具行：去掉彩色底和边框，变成扁平一行 ---- */
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-row {
+/* ---- 单个工具行与工具详情（浅/深色统一） ---- */
+.wb-tool-row {
   background: transparent !important;
   border-color: transparent !important;
-  color: var(--wbc-text-2) !important;
+  color: var(--wbc-text-2, var(--color-text-secondary)) !important;
   font-family: inherit !important;
-  font-size: 14px;
+  font-size: var(--wbr-process-size, 13.5px);
+  line-height: var(--wbr-process-lh, 1.65);
   border-radius: 6px;
   padding: 4px 6px !important;
 }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-row:hover { background: var(--wbc-hover) !important; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-row > span:nth-child(3) { color: var(--wbc-text) !important; font-weight: 500; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-row > span:nth-child(4),
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-row > span:nth-child(4) span { color: var(--wbc-text-3) !important; text-decoration: none; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-row > span.text-tiny:first-child { color: var(--wbc-text-3); }
-/* 工具详情：浅灰底块 */
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-tool-row + div {
-  background: var(--wbc-card-2) !important;
-  border-color: var(--wbc-border) !important;
+
+.wb-tool-row:hover {
+  background: var(--wbc-hover, var(--color-bg-hover)) !important;
+}
+
+.wb-tool-row > span:nth-child(3) {
+  color: var(--wbc-text, var(--color-text-primary)) !important;
+  font-weight: 500;
+}
+
+.wb-tool-row > span:nth-child(4),
+.wb-tool-row > span:nth-child(4) span {
+  color: var(--wbc-text-3, var(--color-text-muted)) !important;
+  text-decoration: none;
+}
+
+.wb-tool-row > span.text-tiny:first-child {
+  color: var(--wbc-text-3, var(--color-text-muted));
+}
+
+.wb-tool-row + div {
+  background: var(--wbc-card-2, var(--color-bg-secondary)) !important;
+  border-color: var(--wbc-border, var(--color-border)) !important;
   border-radius: 8px !important;
 }
 
-/* 文件改动卡与「已编辑 N 个文件」汇总：卡片样式已去除，统一为下方的一行灰字。 */
-
-/* ==== WorkBuddy 形态：工具 / 文件 / 汇总都是一行灰字（浅色与深色主题都生效） ==== */
-.wb-tool-group { margin: 2px 0 !important; }
-.wb-tool-group > button:first-child { padding: 2px 0 !important; gap: 6px !important; }
-.wb-tool-group > button:first-child .text-caption {
-  color: var(--wbc-text-3, var(--color-text-muted, rgba(127,127,127,.9))) !important;
-  font-family: inherit !important; font-size: 14px !important; line-height: 1.75;
+/* ---- 文件改动行：「图标 动作 紧凑路径 +143 -0 ˅」一行轻排 ---- */
+.wb-file-card {
+  margin: 2px 0 !important;
 }
-.wb-tool-group > button:first-child:hover .text-caption { color: var(--wbc-text, var(--color-text-primary)) !important; }
-.wb-tool-group .wb-tool-icon { opacity: .75; }
-/* 失败行：图标与文字转红，附「N 个失败」红色标记 */
-.wb-tool-group[data-failed="true"] > button:first-child .text-caption { color: var(--color-accent-red, #d55a62) !important; }
-.wb-tool-group[data-failed="true"] .wb-tool-icon { color: var(--color-accent-red, #d55a62) !important; opacity: 1; }
-.wb-tool-failed { font-size: 12px !important; color: var(--color-accent-red, #d55a62) !important; }
-.wb-tool-group .wb-tool-pills { display: none !important; }
 
-/* 文件改动行：对齐 WorkBuddy 的极简形态——「图标 动作 文件名」一行灰字。
-   WorkBuddy 的工具行只有图标 + 短文本（如「修改、查看文件: wb-scan.mjs」），
-   不放目录路径、不放「打开」按钮、不放 +N -M 徽章，右侧是空的。
-   这些元素在 ShineAI 里把一行塞满、视觉噪音大，与 WorkBuddy 的克制感相反。 */
-.wb-file-card { margin: 2px 0 !important; }
 .wb-file-card > button:first-child {
-  background: transparent !important; border: 0 !important; padding: 2px 0 !important;
-  font-family: inherit !important; font-size: 14px !important; filter: none !important; gap: 6px !important;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 3px 0 !important;
+  font-family: inherit !important;
+  font-size: var(--wbr-process-size, 13.5px) !important;
+  line-height: var(--wbr-process-lh, 1.65) !important;
+  filter: none !important;
+  gap: 7px !important;
+  width: auto !important;
+  max-width: 100%;
 }
-/* 隐藏：隐藏的序号 span、目录路径、打开按钮组、diff 徽章组 */
+
 .wb-file-card > button:first-child > span:first-child { display: none !important; }
 .wb-file-card > button:first-child > span[class*="text-text-muted"][class*="flex-1"] { display: none !important; }
 .wb-file-card > button:first-child > div[class*="flex-shrink-0"]:has(button) { display: none !important; }
-.wb-file-card > button:first-child > span[class*="flex-shrink-0"]:has(span[class*="text-accent-green"]) { display: none !important; }
-/* 动作词（编辑/新建/读取）与文件名统一成灰字，与工具行同层次。
-   WorkBuddy 的工具行整行同色，不用彩色强调动作词，也不给文件名加下划线。
-   注意动作词被上游了 text-accent-yellow、文件名被加了 dotted 下划线，
-   必须用 !important + 属性选择器压过去。 */
-.wb-file-card > button:first-child span[class*="text-accent"] {
+.wb-file-card > button:first-child > button { display: none !important; }
+
+.wb-file-card > button:first-child > .wb-file-stats {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-file-card > button:first-child span[class*="text-accent-green"] {
+  color: #16a34a !important;
+  font-weight: 500 !important;
+}
+
+.wb-file-card > button:first-child span[class*="text-accent-red"] {
+  color: #dc2626 !important;
+  font-weight: 500 !important;
+}
+
+html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-file-card > button:first-child span[class*="text-accent-green"],
+.dark .wb-file-card > button:first-child span[class*="text-accent-green"] {
+  color: #4ade80 !important;
+}
+
+html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-file-card > button:first-child span[class*="text-accent-red"],
+.dark .wb-file-card > button:first-child span[class*="text-accent-red"] {
+  color: #f87171 !important;
+}
+
+.wb-file-card > button:first-child > span[class*="text-accent"] {
   color: var(--wbc-text-3, var(--color-text-muted)) !important;
   font-weight: 400 !important;
 }
+
 .wb-file-card > button:first-child span[class*="underline"] {
   color: var(--wbc-text-2, var(--color-text-secondary)) !important;
   font-weight: 500 !important;
@@ -163,31 +218,126 @@
   text-decoration-line: none !important;
   border-bottom: 0 !important;
 }
+
 .wb-file-card > button:first-child:hover span[class*="underline"] {
   color: var(--wbc-text, var(--color-text-primary)) !important;
 }
-/* 图标也统一成次要灰，避免黄色/蓝色图标抢注意力 */
-.wb-file-card > button:first-child svg { color: var(--wbc-text-3, var(--color-text-muted)) !important; opacity: .8; }
 
-/* 「已编辑 N 个文件」汇总：去卡片外壳，一行灰字 */
-.wb-turn-summary { background: transparent !important; border: 0 !important; padding: 2px 0 !important; margin: 2px 0 !important; font-size: 14px !important; }
-.wb-turn-summary .font-medium.text-text-primary { color: var(--wbc-text-3, var(--color-text-muted)) !important; font-weight: 400 !important; }
-.wb-turn-summary svg.text-accent-blue { color: var(--wbc-text-3, var(--color-text-muted)) !important; }
-/* 「+28 -11」这类增删统计：WorkBuddy 不展示。保留数字但压成次要灰，
-   否则红绿高饱和色会成为整屏最亮的点，把注意力从正文上拉走。 */
+.wb-file-card > button:first-child > svg {
+  color: var(--wbc-text-3, var(--color-text-muted)) !important;
+  opacity: 0.82;
+}
+
+/* ---- 「深度思考」与超长步骤滑动收拢行 ---- */
+.wb-thinking-block,
+.wb-live-window-fold {
+  margin: 3px 0 !important;
+}
+
+.wb-thinking-toggle {
+  padding: 2px 0;
+  font-size: var(--wbr-process-size, 13.5px) !important;
+  line-height: var(--wbr-process-lh, 1.65);
+  color: var(--wbc-text-3, var(--color-text-muted)) !important;
+  font-weight: 400;
+}
+
+.wb-thinking-toggle:hover {
+  color: var(--wbc-text, var(--color-text-primary)) !important;
+}
+
+.wb-thinking-body {
+  margin-top: 4px;
+  margin-left: 3px;
+  padding-left: 12px;
+  border-left: 1.5px solid var(--wbc-border, rgba(127, 127, 127, 0.2));
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--wbc-text-3, var(--color-text-muted));
+}
+
+/* ---- 「已编辑 N 个文件」汇总：去卡片外壳，一行灰字 ---- */
+.wb-turn-summary {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 2px 0 !important;
+  margin: 2px 0 !important;
+  font-size: var(--wbr-process-size, 13.5px) !important;
+  line-height: var(--wbr-process-lh, 1.65) !important;
+}
+
+.wb-turn-summary button {
+  border-color: transparent !important;
+  background: transparent !important;
+}
+
+.wb-turn-summary button:hover {
+  background: var(--wbc-hover, var(--color-bg-hover)) !important;
+}
+
+.wb-turn-summary .font-medium.text-text-primary {
+  color: var(--wbc-text-3, var(--color-text-muted)) !important;
+  font-weight: 400 !important;
+}
+
+.wb-turn-summary svg.text-accent-blue,
 .wb-turn-summary [class*="text-accent-green"],
-.wb-turn-summary [class*="text-accent-red"] {
+.wb-turn-summary [class*="text-accent-red"],
+.wb-turn-summary [class*="text-accent"] {
   color: var(--wbc-text-3, var(--color-text-muted)) !important;
 }
-/* 「进行中」状态与操作按钮也压成次要灰 */
-.wb-turn-summary [class*="text-accent"] { color: var(--wbc-text-3, var(--color-text-muted)) !important; }
-/* 汇总行里的文件名 chip 列表：WorkBuddy 没有，直接隐藏，避免整行琥珀色方块。
-   chip 是 .wb-turn-summary 的子孙（div[class*=flex-wrap] > button），不是兄弟节点。 */
+
 .wb-turn-summary div[class*="flex-wrap"] {
   display: none !important;
 }
 
-/* ---- 等待模型响应：消息已发出、模型还没回时的占位（仿 WorkBuddy「已处理 8s / 等待模型响应」） ---- */
-.wb-waiting-placeholder { margin: 6px 0 2px; display: flex; flex-direction: column; gap: 10px; }
-.wb-waiting-placeholder .wb-waiting-subline { animation: wb-waiting-fade 1.6s ease-in-out infinite; }
-@keyframes wb-waiting-fade { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+/* ---- 等待模型响应 & 运行中底部贴士 ---- */
+.wb-waiting-placeholder {
+  margin: 10px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.wb-waiting-elapsed {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wbc-text-3, var(--color-text-muted));
+  line-height: 1.5;
+}
+
+.wb-waiting-subline {
+  font-size: 13px;
+  color: var(--wbc-text-3, var(--color-text-muted));
+  line-height: 1.55;
+  animation: wb-waiting-fade 2.6s ease-in-out infinite;
+}
+
+.wb-live-tip,
+.wb-live-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--wbc-text-3, var(--color-text-muted));
+}
+
+.wb-waiting-subline.wb-live-tip-row {
+  margin-top: 0;
+}
+
+.wb-live-tip-bar {
+  width: 2px;
+  height: 13px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--wbc-text-3, var(--color-text-muted)) 55%, transparent);
+}
+
+@keyframes wb-waiting-fade {
+  0%, 100% { opacity: 0.68; }
+  50% { opacity: 0.98; }
+}

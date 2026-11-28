@@ -8,6 +8,7 @@ import test from 'node:test';
 import {
   toolGroup, toolVerb, toolObject, describeTool, describeToolGroup,
   summarizeToolSegment, runningToolSummary, FALLBACK_SUMMARY,
+  formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH,
 } from '../src/renderer/assets/dev-tool-summary.mjs';
 import { patchChatNoiseRenderer } from '../scripts/patch-chat-noise.mjs';
 
@@ -25,6 +26,7 @@ test('tools fall into WorkBuddy groups', () => {
   assert.equal(toolGroup('WebFetch'), 'research');
   assert.equal(toolGroup('TaskUpdate'), 'plan');
   assert.equal(toolGroup('Agent'), 'collab');
+  assert.equal(toolGroup('skill'), 'external');
   assert.equal(toolGroup('mcp__github__search'), 'external');
   assert.equal(toolGroup('SomethingNew'), 'other');
 });
@@ -32,6 +34,9 @@ test('tools fall into WorkBuddy groups', () => {
 test('single tool actions use WorkBuddy wording', () => {
   assert.equal(toolVerb('Read'), '读取');
   assert.equal(toolVerb('Edit'), '修改');
+  assert.equal(toolVerb('use_skill'), '加载技能');
+  assert.equal(describeToolGroup([op('list_skills')]), '查找可用技能');
+  assert.equal(runningToolSummary(describeToolGroup([op('list_skills')])), '正在查找可用技能');
   assert.equal(toolVerb('Bash'), '运行命令');
   assert.equal(toolVerb('Grep'), '搜索代码');
 });
@@ -79,15 +84,16 @@ test('mixed runs without any target fall back to the largest group or a category
   assert.equal(describeToolGroup([op('Bash'), op('TaskUpdate'), op('Agent'), op('ImageGen')]), '4 类操作');
 });
 
-test('unclassifiable runs show the WorkBuddy fallback line', () => {
-  assert.equal(FALLBACK_SUMMARY, '继续处理任务过程');
-  assert.equal(describeToolGroup([op('SomethingNew')]), '继续处理任务过程');
-  assert.equal(describeToolGroup([]), '继续处理任务过程');
+test('unclassifiable runs show a clean fallback summary', () => {
+  assert.equal(FALLBACK_SUMMARY, '处理相关步骤');
+  assert.equal(describeToolGroup([op('SomethingNew')]), '处理相关步骤');
+  assert.equal(describeToolGroup([]), '处理相关步骤');
 });
 
-test('running lines read「正在…」but the fallback stays as is', () => {
+test('running lines read「正在…」including the fallback summary', () => {
   assert.equal(runningToolSummary('运行命令'), '正在运行命令');
-  assert.equal(runningToolSummary(FALLBACK_SUMMARY), FALLBACK_SUMMARY);
+  assert.equal(runningToolSummary(FALLBACK_SUMMARY), '正在处理相关步骤');
+  assert.equal(runningToolSummary('正在处理相关步骤'), '正在处理相关步骤');
 });
 
 test('a segment reports its icon group and failures for the red mark', () => {
@@ -98,7 +104,7 @@ test('a segment reports its icon group and failures for the red mark', () => {
 });
 
 test('the bundle renders one grey line per tool run with a red failure mark', () => {
-  assert.ok(bundle.includes('import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";'));
+  assert.ok(bundle.includes('from "./dev-tool-summary.mjs";') && bundle.includes('summarizeToolSegment'));
   assert.ok(bundle.includes('    return toolSegment.text;'), 'settled lines show only the summary text');
   assert.ok(!bundle.includes('t2("toolGroup.ranOperations", { count: toolCount })'), 'no operation count');
   assert.ok(bundle.includes('if (effectiveActive) return runningToolSummary(toolSegment.text);'));
@@ -119,3 +125,54 @@ test('the live turn shows the whole process and the turn header says 已处理 /
 test('the noise patch stays idempotent', () => {
   assert.equal(patchChatNoiseRenderer(bundle), bundle);
 });
+
+test('file change display path prefers workspace-relative or compact tail while keeping full path for tooltip', () => {
+  assert.equal(
+    formatCompactFileChangePath('D:\\AI\\ShineAI\\src\\renderer\\assets\\dev-chat-workbuddy.css', 'd:/ai/shineai'),
+    'src/renderer/assets/dev-chat-workbuddy.css',
+  );
+  assert.equal(
+    formatCompactFileChangePath('C:\\Users\\Asus\\Downloads\\Sub2API_支付宝收款码接入包_脱敏复核修正版_20261016\\out\\初音未来_20261128.html', 'D:\\AI\\ShineAI'),
+    '…/out/初音未来_20261128.html',
+  );
+  assert.ok(!WAITING_HINTS_ZH.some(text => text.includes('下一秒就是你的')), 'waiting hints stay calm and professional');
+});
+
+test('live process sliding window keeps short turns open and folds earlier completed steps past threshold', () => {
+  const shortGroups = [
+    { type: 'message', message: { id: 'u1', role: 'user', content: 'hi' } },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      type: 'tool_group',
+      messages: [
+        { id: `tu-${i}`, toolUseId: `t-${i}`, role: 'tool_use' },
+        { id: `tr-${i}`, toolUseId: `t-${i}`, role: 'tool_result' },
+      ],
+    })),
+  ];
+  assert.equal(computeLiveProcessWindow(shortGroups, { isLive: true }), null);
+
+  const longGroups = [
+    { type: 'message', message: { id: 'u2', role: 'user', content: 'big refactor' } },
+    ...Array.from({ length: 18 }, (_, i) => ({
+      type: 'tool_group',
+      messages: [
+        { id: `tu-${i}`, toolUseId: `t-${i}`, role: 'tool_use' },
+        { id: `tr-${i}`, toolUseId: `t-${i}`, role: 'tool_result' },
+      ],
+    })),
+  ];
+  const folded = computeLiveProcessWindow(longGroups, { isLive: true, expandedTurns: new Set() });
+  assert.ok(folded);
+  assert.equal(folded.turnId, 'u2');
+  assert.equal(folded.expanded, false);
+  assert.equal(folded.foldedCount, 10);
+  assert.equal(folded.hiddenKeys.size, 10);
+  assert.equal(folded.anchorKey, 'tg-tu-10');
+
+  const reopened = computeLiveProcessWindow(longGroups, { isLive: true, expandedTurns: new Set(['u2']) });
+  assert.ok(reopened);
+  assert.equal(reopened.expanded, true);
+  assert.equal(reopened.hiddenKeys.size, 0);
+  assert.equal(reopened.anchorKey, 'tg-tu-0');
+});
+

@@ -151,6 +151,18 @@ function isTurnFinalAssistantMessage(role, turnDurationMeta) {
                                     onInsertToInput: setExternalInsert,`,
     'bubble turn meta prop'
   );
+  source = replaceOnce(
+    source,
+    `/* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "py-2 text-center text-xs text-text-muted/70", children: t2("emptyState.startOfConversation") })`,
+    `/* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-conversation-origin": "true", className: "py-3 text-center text-xs text-text-muted/70 flex items-center justify-center gap-3", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-origin-badge", children: t2("emptyState.startOfConversation") }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true })] })`,
+    'conversation origin badge'
+  );
+  source = replaceOnce(
+    source,
+    'function MessageNavRail({\n  items,\n  scrollContainerRef,',
+    'function MessageNavRail() { return null; }\nfunction _DisabledMessageNavRail({\n  items,\n  scrollContainerRef,',
+    'disable message nav rail'
+  );
   return source;
 }
 export function patchConversationSpacingFiles(){

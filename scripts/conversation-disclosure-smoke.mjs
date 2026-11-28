@@ -127,7 +127,7 @@ try {
   };
   await positions();
   const corner = await prompt.evaluate(el => getComputedStyle(el).borderBottomRightRadius);
-  assert.equal(corner, '4px');
+  assert.equal(corner, '0px');
   const firstTurn = transcript.locator('[data-shine-turn-marker]').first();
   const turn = firstTurn.getByRole('button', { name: /^用时/ });
   assert.equal(await turn.getAttribute('aria-expanded'), 'false');

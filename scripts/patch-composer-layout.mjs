@@ -9,8 +9,40 @@ function replaceUnique(source, before, after) {
   return source.replace(before, () => after);
 }
 
+function patchStopActionMarkup(source) {
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const lines = (...text) => text.join(eol);
+  const currentStop = lines(
+    '                    stopAction: canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {',
+    '                      "data-testid": "stop-generating-row",',
+    '                      children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", {',
+    '                        type: "button",',
+    '                        "aria-label": t2("composer.stopGenerating"),',
+    '                        title: t2("composer.stopGenerating"),',
+    '                        onClick: abortSession,',
+    '                        children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "aria-hidden": true })',
+    '                      })',
+    '                    }),'
+  );
+  const enhancedStop = lines(
+    '                    stopAction: canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {',
+    '                      "data-testid": "stop-generating-row",',
+    '                      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {',
+    '                        type: "button",',
+    '                        "aria-label": t2("composer.stopGenerating"),',
+    '                        title: t2("composer.stopThinking") || t2("composer.stopGenerating"),',
+    '                        "data-stop-tip": t2("composer.stopGenerating"),',
+    '                        onClick: abortSession,',
+    '                        children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-stop-square", "aria-hidden": true })]',
+    '                      })',
+    '                    }),'
+  );
+  if (source.includes('"data-stop-tip": t2("composer.stopGenerating")')) return source;
+  return replaceUnique(source, currentStop, enhancedStop);
+}
+
 export function patchComposerRenderer(source) {
-  if (source.includes('"data-shine-composer": true')) return source;
+  if (source.includes('"data-shine-composer": true')) return patchStopActionMarkup(source);
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const lines = (...text) => text.join(eol);
   const scrollClass = source.match(/^const COMPOSER_HSCROLL_CLASS = .+;\r?$/m)?.[0].trimEnd();
@@ -49,7 +81,7 @@ export function patchComposerRenderer(source) {
     throw new Error('Missing existing stop action');
   }
   next = next.slice(0, stopStart) + next.slice(stopEnd);
-  return replaceUnique(next, '                    allowInputWhileSending: canAbortCurrentTurn,', lines(
+  const patched = replaceUnique(next, '                    allowInputWhileSending: canAbortCurrentTurn,', lines(
     '                    allowInputWhileSending: canAbortCurrentTurn,',
     '                    stopAction: canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {',
     '                      "data-testid": "stop-generating-row",',
@@ -62,6 +94,7 @@ export function patchComposerRenderer(source) {
     '                      })',
     '                    }),'
   ));
+  return patchStopActionMarkup(patched);
 }
 
 export function patchComposerFiles() {
