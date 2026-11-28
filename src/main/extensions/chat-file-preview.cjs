@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { revealLocalPath } = require('./reveal-local-path.cjs');
+const { resolveChatTarget, resolveReadInputPath } = require('./chat-file-resolver.cjs');
 // Grants belong to this window and session, last until the window closes, and
 // authorize only read-file. They never reach agent, write, terminal or tree APIs.
 const grants = new WeakMap();
@@ -18,6 +19,7 @@ function inspect(guard, input) {
 function scope(context, input) { return JSON.stringify([context?.sessionId || '', key(input)]); }
 function validateRead(guard, event, input, context) {
   try {
+    input = resolveReadInputPath(input, context, guard);
     const ordinary = guard.validate(input, 'read', context);
     const { real, stat } = inspect(guard, input);
     const canonical = guard.validate(real, 'read', context);
@@ -30,11 +32,27 @@ function validateRead(guard, event, input, context) {
 }
 function registerChatFilePreview(guard, electron) {
   const { ipcMain, dialog, BrowserWindow, shell } = electron;
-  ipcMain.handle('dev:chat-file:prepare', async (event, { path: input, context } = {}) => {
+  ipcMain.handle('dev:chat-file:prepare', async (event, { path: input, rawPath, context } = {}) => {
     try {
-      input = require('./moved-path.cjs').resolveMoved(input);
+      const effectiveRaw = rawPath ?? context?.rawPath;
+      const resolved = resolveChatTarget({
+        input,
+        rawPath: effectiveRaw,
+        context,
+        guard,
+      });
+      if (!context?.pickedCandidate && resolved?.ambiguous && Array.isArray(resolved.candidates) && resolved.candidates.length > 1) {
+        return {
+          success: true,
+          ambiguous: true,
+          path: resolved.path,
+          kind: resolved.kind || 'file',
+          candidates: resolved.candidates,
+        };
+      }
+      if (resolved?.path) input = resolved.path;
       if (typeof input === 'string' && guard.validate(input, 'read', context).allowed && !fs.existsSync(input)) {
-        return { success: true, path: input, kind: 'file' };
+        return { success: true, path: input, kind: resolved?.kind || 'file' };
       }
       const permission = validateRead(guard, event, input, context);
       if (permission.allowed) {

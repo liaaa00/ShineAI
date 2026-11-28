@@ -4,7 +4,7 @@
 
 文本、代码和 Markdown 沿用已有编辑器；图片、PDF 和 Office 文档沿用已有预览能力。HTML 和脚本点击时显示源码，不执行内容。无法读取或不支持的文件在文件面板显示原因，不调用系统程序兜底。重复点击同一路径复用标签页，并保留未保存的修改。
 
-相对路径以当前会话的工作目录或 worktree 为基准。绝对路径保持精确，不会被项目中同名文件替换。Windows 路径和 file URL 统一分隔符，避免同一文件因链接形式不同而重复打开标签。
+相对路径、裸文件名、带项目目录名前缀或 `a/`/`b/` 的差异路径、以 `/` 开头的仓库内路径及 `.../` 缩略路径，都会结合当前点击所在的会话工作目录、worktree、附加目录以及本会话工具/文件改动记录自动映射（主进程可读解析入口为 `src/main/extensions/chat-file-resolver.cjs`，覆盖 `out`/`dist`/`.github` 等子目录及刚新建的文件）；带明确错误父目录的相对路径不会串到其他目录的同名文件。显式绝对路径保持精确，不会被项目中同名文件替换。Windows 路径和 file URL 统一分隔符，避免同一文件因链接形式不同而重复打开标签。
 
 沿用 `useFileManagerStore.openFileInTab/openFileAtLine`、`useFileTabStore` 和 `useUIStore.openViewBesideMain("files")`，通过现有带权限校验的文件读取 IPC 获取内容。新增窄接口 `development.chatFiles.prepare`：范围内直接打开；范围外通过原生确认框申请当前窗口、当前会话、指定文件的只读预览。取消不授权，重启不保留。授权记录只在主进程内存中，读取时复查真实路径及系统目录黑名单；不会赋予文件写入、目录枚举、终端或 AI 工具权限。目录只确认打开资源管理器，不授予目录访问权限。可读入口为 `src/renderer/assets/dev-file-links.js`；`scripts/patch-file-links.mjs` 保存恢复补丁，重复执行保持相同内容，`apply-dev-transforms.mjs` 已接入。
 

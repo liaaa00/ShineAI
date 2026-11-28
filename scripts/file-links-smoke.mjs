@@ -7,7 +7,11 @@ import { root, openTestApp, completeOnboarding } from './electron-test-helper.mj
 const executable=process.argv.find(a=>a.startsWith('--executable='))?.slice(13);
 const data=path.join(root,'.test-data','file-links-'+Date.now()),workspace=path.join(data,'中文 项目');
 const dir=path.join(workspace,'social-multi-upload'),file=path.join(dir,'SKILL.md');
+const outDir=path.join(workspace,'out','2026-11-28'),outPage=path.join(outDir,'生成页面_20261128.html');
+const zhDocDir=path.join(workspace,'docs'),zhDoc=path.join(zhDocDir,'中文说明.md');
 fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,'# Skill fixture\nTarget line two\nLast line\n');
+fs.mkdirSync(outDir,{recursive:true});fs.writeFileSync(outPage,'<!doctype html><title>Out Fixture</title>\n');
+fs.mkdirSync(zhDocDir,{recursive:true});fs.writeFileSync(zhDoc,'第一行\n中文第二行定位\n');
 fs.writeFileSync(path.join(workspace,'示例 视频.mp4'),'fixture');
 fs.writeFileSync(path.join(workspace,'sample.cmd'),'DO NOT EXECUTE');
 fs.writeFileSync(path.join(workspace,'sample.html'),'<script>window.chatFileExecuted=true</script>');
@@ -37,7 +41,11 @@ try {
   });
   const content=[
     '[查看 SKILL.md](social-multi-upload/SKILL.md)',
+    '[裸文件名映射](SKILL.md)',
+    '[带项目名路径](中文 项目/social-multi-upload/SKILL.md)',
     '`social-multi-upload/SKILL.md`',
+    '`生成页面_20261128.html`',
+    '请参考 docs/中文说明.md:2 核对细节。',
     '`'+path.join(workspace,'示例 视频.mp4')+'`',
     '[打开技能文件夹](social-multi-upload/)',
     '[含行号](social-multi-upload/SKILL.md#L2)',
@@ -80,6 +88,8 @@ try {
   }
   for(const [label,expected] of [
     ['查看 SKILL.md',file],
+    ['裸文件名映射',file],
+    ['带项目名路径',file],
     ['含行号',file],
     ['中文空格 file URL',file],
     ['脚本文件',path.join(workspace,'sample.cmd')],
@@ -114,10 +124,11 @@ try {
   assert.equal((await expectFile(path.join(workspace,'pixel.png'))).previewMode,'image');
   await page.waitForFunction(()=>{const img=document.querySelector('img[alt="pixel.png"]');return img?.complete&&img.naturalWidth>0;});
   report.checks.imagePreview=true;
-  for(const [display,expected] of [['social-multi-upload/SKILL.md',file],[path.join(workspace,'示例 视频.mp4'),path.join(workspace,'示例 视频.mp4')]]) {
+  for(const [display,expected] of [['social-multi-upload/SKILL.md',file],['生成页面_20261128.html',outPage],['docs/中文说明.md:2',zhDoc],[path.join(workspace,'示例 视频.mp4'),path.join(workspace,'示例 视频.mp4')]]) {
     await page.getByRole('button',{name:display,exact:true}).click();await expectFile(expected);
   }
   report.checks.inlineRelativeAndAbsolutePaths=true;
+  report.checks.nonFullPathMapping=true;
   await page.evaluate(p=>{const s=window.fileLinkTabs.getState(),t=s.tabs.find(t=>t.path.replaceAll('\\','/')===p.replaceAll('\\','/'));s.updateContent(t.id,'Unsaved fixture edit');},file);
   await page.getByRole('link',{name:'查看 SKILL.md',exact:true}).click();
   const dirty=await expectFile(file);

@@ -123,8 +123,8 @@ declare global {
         removeAudio():Promise<StartupResult>;
       };
       chatFiles: {
-        readImage(path:string, context?:{sessionId?:string}):Promise<{kind:string;path?:string;dataUrl?:string;fromCache?:boolean;error?:string}>;
-        prepare(path:string, context?:{sessionId?:string}):Promise<{success:boolean;canceled?:boolean;handled?:boolean;path?:string;kind?:'file'|'directory';readOnly?:boolean;error?:string}>;
+        readImage(path:string, context?:{sessionId?:string;workingDirectory?:string;workspaceId?:string;additionalDirectories?:string[]}):Promise<{kind:string;path?:string;dataUrl?:string;fromCache?:boolean;error?:string}>;
+        prepare(path:string, context?:{sessionId?:string;accessMode?:string;workingDirectory?:string;workspaceId?:string;additionalDirectories?:string[];rawPath?:string;sessionHints?:string[];pickedCandidate?:boolean}):Promise<{success:boolean;canceled?:boolean;handled?:boolean;ambiguous?:boolean;candidates?:Array<{path:string;rel:string;kind:'file'|'directory'}>;path?:string;kind?:'file'|'directory';readOnly?:boolean;error?:string}>;
       };
       appearance: {
         get():Promise<AppearanceResult>;

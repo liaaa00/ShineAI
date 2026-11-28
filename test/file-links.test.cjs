@@ -93,3 +93,41 @@ test('missing, relative and URL paths report errors without opening a fallback f
 test('Explorer failures propagate to the renderer rather than pretending success', async () => {
   assert.deepEqual(await revealLocalPath(os.tmpdir(), { openPath: async () => 'Explorer failed' }), { success: false, error: 'Explorer failed' });
 });
+
+test('ambiguous duplicate bare filenames prompt candidate picker and honor selection or cancellation', async () => {
+  const { openChatFile } = await helper;
+  const opened = [];
+  const candidates = [
+    { path: 'D:/workspace/src/index.ts', rel: 'src/index.ts', kind: 'file' },
+    { path: 'D:/workspace/packages/ui/index.ts', rel: 'packages/ui/index.ts', kind: 'file' },
+  ];
+
+  const pickedResult = await openChatFile({
+    path: 'index.ts',
+    resolve: async () => ({ path: 'D:/workspace/index.ts', kind: 'file' }),
+    prepare: async (p, extra) => extra?.pickedCandidate
+      ? { success: true, path: p, kind: 'file' }
+      : { success: true, ambiguous: true, path: candidates[0].path, kind: 'file', candidates },
+    pickCandidate: async (list) => {
+      assert.equal(list.length, 2);
+      return list[1];
+    },
+    files: { openFileInTab: async p => opened.push(p) },
+    revealDirectory: () => assert.fail('must not open folder'),
+    notify: () => assert.fail('must not notify error'),
+  });
+  assert.equal(pickedResult.success, true);
+  assert.deepEqual(opened, ['D:\\workspace\\packages\\ui\\index.ts']);
+
+  const canceledResult = await openChatFile({
+    path: 'index.ts',
+    resolve: async () => ({ path: 'D:/workspace/index.ts', kind: 'file' }),
+    prepare: async () => ({ success: true, ambiguous: true, path: candidates[0].path, kind: 'file', candidates }),
+    pickCandidate: async () => null,
+    files: { openFileInTab: () => assert.fail('must not open when canceled') },
+    revealDirectory: () => assert.fail('must not open folder'),
+    notify: () => assert.fail('cancel is not an error'),
+  });
+  assert.deepEqual(canceledResult, { success: false, canceled: true });
+});
+
