@@ -35,6 +35,51 @@ for (const relative of ['node_modules', 'resources/git-bash', 'resources/runtime
 // path validation shared with local runtime restoration.
 fs.rmSync(unpacked, { recursive: true });
 fs.rmSync(archive);
+// Overlay explicitly upgraded pure-CLI SDK packages pinned in dependencies.lock.json
+// when the historical Windows bootstrap installer still carries an older snapshot,
+// without touching ABI 149 native Node addons (better-sqlite3, node-pty, etc.).
+const lockPackages = JSON.parse(fs.readFileSync(path.join(root, 'dependencies.lock.json'), 'utf8')).packages || {};
+const readInstalledVersion = pkg => {
+  const file = path.join(root, 'node_modules', pkg, 'package.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).version : null;
+};
+const claudeVer = lockPackages['@anthropic-ai/claude-agent-sdk'];
+const codexVer = lockPackages['@openai/codex'];
+const npmCli = process.env.npm_execpath || path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
+if (!fs.existsSync(npmCli)) throw Error('npm CLI entry missing; run this restore through npm or install Node.js with npm.');
+const installCli = args => execFileSync(process.execPath, [npmCli, ...args], { stdio: 'inherit', timeout: 300000 });
+if (claudeVer && (readInstalledVersion('@anthropic-ai/claude-agent-sdk') !== claudeVer || readInstalledVersion('@anthropic-ai/claude-agent-sdk-win32-x64') !== claudeVer)) {
+  const cliStage = path.join(root, '.runtime/win-cli-claude');
+  fs.rmSync(cliStage, { recursive: true, force: true });
+  fs.mkdirSync(cliStage, { recursive: true });
+  installCli(['install', '--prefix', cliStage, '--ignore-scripts', '--no-audit', '--no-fund', `@anthropic-ai/claude-agent-sdk@${claudeVer}`, `@anthropic-ai/claude-agent-sdk-win32-x64@${claudeVer}`]);
+  for (const pkg of ['@anthropic-ai/claude-agent-sdk', '@anthropic-ai/claude-agent-sdk-win32-x64']) {
+    const dest = path.join(root, 'node_modules', pkg);
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.cpSync(path.join(cliStage, 'node_modules', pkg), dest, { recursive: true });
+  }
+  fs.rmSync(cliStage, { recursive: true, force: true });
+}
+if (codexVer && (readInstalledVersion('@openai/codex') !== codexVer || readInstalledVersion('@openai/codex-win32-x64') !== `${codexVer}-win32-x64`)) {
+  const jsStage = path.join(root, '.runtime/win-cli-codex');
+  const binStage = path.join(root, '.runtime/win-cli-codex-bin');
+  fs.rmSync(jsStage, { recursive: true, force: true });
+  fs.rmSync(binStage, { recursive: true, force: true });
+  fs.mkdirSync(jsStage, { recursive: true });
+  fs.mkdirSync(binStage, { recursive: true });
+  installCli(['install', '--prefix', jsStage, '--ignore-scripts', '--no-audit', '--no-fund', `@openai/codex@${codexVer}`]);
+  installCli(['install', '--prefix', binStage, '--ignore-scripts', '--no-audit', '--no-fund', `@openai/codex@${codexVer}-win32-x64`]);
+  const codexDest = path.join(root, 'node_modules/@openai/codex');
+  const codexBinDest = path.join(root, 'node_modules/@openai/codex-win32-x64');
+  fs.rmSync(codexDest, { recursive: true, force: true });
+  fs.rmSync(codexBinDest, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(codexDest), { recursive: true });
+  fs.cpSync(path.join(jsStage, 'node_modules/@openai/codex'), codexDest, { recursive: true });
+  fs.cpSync(path.join(binStage, 'node_modules/@openai/codex'), codexBinDest, { recursive: true });
+  fs.rmSync(jsStage, { recursive: true, force: true });
+  fs.rmSync(binStage, { recursive: true, force: true });
+}
 const runtimeArchive = path.join(root, '.runtime/electron-v44.5.1-win32-x64.zip');
 execFileSync('curl.exe', ['--fail', '--location', '--retry', '3', '--output', runtimeArchive, 'https://github.com/electron/electron/releases/download/v44.5.1/electron-v44.5.1-win32-x64.zip'], { stdio: 'inherit' });
 execFileSync('python', [path.join(root, 'scripts/restore-runtime.py')], { stdio: 'inherit' });

@@ -1,13 +1,20 @@
-"""Restore exact published dependencies offline, including ABI-149 native binaries."""
-import hashlib, json, struct, mmap
+"""Restore exact published dependencies offline, including ABI-149 native binaries.
+
+Packages explicitly upgraded in dependencies.lock.json (and already installed at
+their locked version) are preserved unless --force-baseline is passed.
+"""
+import hashlib, json, struct, mmap, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
+force_baseline = '--force-baseline' in sys.argv[1:]
 archive = root / 'archive/official-1.0.6.asar'
 expected = '352bf011b87d372e85cd8c7da35e1fccef20b271f44a4f0f43911ca26239a9fe'
 with archive.open('rb') as stream:
     if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
         raise RuntimeError('Baseline archive hash mismatch')
+lock_file = root / 'dependencies.lock.json'
+locked_packages = json.loads(lock_file.read_text(encoding='utf-8')).get('packages', {}) if lock_file.exists() else {}
 def entries(tree, prefix=''):
     for name, value in tree.get('files', {}).items():
         key = f'{prefix}/{name}' if prefix else name
@@ -16,13 +23,47 @@ def entries(tree, prefix=''):
         else:
             yield key, value
 count, changed = 0, 0
+preserved_prefixes = []
 with archive.open('rb') as stream:
     leading = stream.read(16)
     header_size = struct.unpack_from('<I', leading, 4)[0]
     tree = json.loads(stream.read(struct.unpack_from('<I', leading, 12)[0]))
     mapped = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
+    def read_entry_bytes(key, entry):
+        if entry.get('unpacked'):
+            return (Path(str(archive) + '.unpacked') / key).read_bytes()
+        start = 8 + header_size + int(entry['offset'])
+        return bytes(mapped[start:start + entry['size']])
+    if not force_baseline and locked_packages:
+        nm_files = dict(item for item in entries(tree) if item[0].startswith('node_modules/') and item[0].endswith('/package.json'))
+        for pkg, locked_ver in locked_packages.items():
+            if not locked_ver:
+                continue
+            installed_pkg = root / 'node_modules' / pkg / 'package.json'
+            if not installed_pkg.exists():
+                continue
+            try:
+                installed_ver = json.loads(installed_pkg.read_text(encoding='utf-8')).get('version')
+            except Exception:
+                continue
+            if installed_ver != locked_ver:
+                continue
+            baseline_key = f'node_modules/{pkg}/package.json'
+            baseline_ver = None
+            if baseline_key in nm_files:
+                try:
+                    baseline_ver = json.loads(read_entry_bytes(baseline_key, nm_files[baseline_key]).decode('utf-8')).get('version')
+                except Exception:
+                    baseline_ver = None
+            if baseline_ver != locked_ver:
+                preserved_prefixes.append(f'node_modules/{pkg}/')
+                preserved_prefixes.append(f'node_modules/{pkg}-')
+    def is_preserved(key):
+        return any(key.startswith(prefix) for prefix in preserved_prefixes)
     def restore(item):
         key, entry = item
+        if is_preserved(key):
+            return 0
         target = root / key
         if target.is_symlink() or '..' in Path(key).parts or not target.absolute().is_relative_to(root / 'node_modules'):
             raise RuntimeError('Unsafe dependency path: ' + key)

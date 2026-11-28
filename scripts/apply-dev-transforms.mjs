@@ -195,3 +195,5 @@ await import('./patch-browser-transfers.mjs').then(module => module.patchBrowser
 await import('./patch-conversation-spacing.mjs').then(module => module.patchConversationSpacingFiles());
 await import('./patch-mcp-discovery.mjs').then(module => module.patchMcpDiscoveryFiles());
 await import('./patch-session-agent-menu.mjs').then(module => module.patchSessionAgentMenuFiles());
+await import('./patch-bundled-claude-sdk.mjs').then(module => module.patchBundledClaudeSdkFiles());
+
