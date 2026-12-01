@@ -76,9 +76,35 @@ function hasPendingMode(session) {
 }
 
 const turnInstructions = {
-  on: '[ShineAI 当前轮设置：已启用子智能体协作。仅对适合独立并行的任务，根据需要使用 spawn_agent（若工具按需加载，先用 search_mcp_tools 搜索，再调用已注册的工具）。遵守模型、权限和并发限制。]',
-  off: '[ShineAI 当前轮设置：子智能体协作已关闭。不要新派发子任务；已有任务可以正常回传结果。]',
+  on: '[ShineAI 当前轮设置：已启用子智能体协作（用户手动开启）。可直接调用 spawn_agent 委派任务，无需先执行 list_mcp_servers / search_mcp_tools / list_providers；省略 provider 与 model 自动沿用当前或全局配置，单文件或独立任务也可按需派发。禁止使用引擎内置 Agent 工具替代，遵守权限与并发限制。]',
+  off: '[ShineAI 当前轮设置：子智能体协作已关闭。请由当前会话直接完成任务，不要新派发子任务，也不要调用引擎内置子代理；已有任务可以正常回传结果。]',
 };
+
+const legacyTurnInstructions = [
+  '[ShineAI 当前轮设置：已启用子智能体协作。仅对适合独立并行的任务，根据需要使用 spawn_agent（若工具按需加载，先用 search_mcp_tools 搜索，再调用已注册的工具）。遵守模型、权限和并发限制。]',
+  '[ShineAI 当前轮设置：子智能体协作已关闭。不要新派发子任务；已有任务可以正常回传结果。]',
+];
+
+const allTurnInstructions = [...Object.values(turnInstructions), ...legacyTurnInstructions];
+
+function liveSessionMode(config) {
+  const state = collaborationMode(config);
+  if (state === 'on') return 'supervisor';
+  if (state === 'off') return 'normal';
+  return String(config?.sessionMode || config?.mode || '').trim();
+}
+
+function currentPreferences() {
+  return settings;
+}
+
+function appendCodexSingleTrackFeatures(lines) {
+  if (!Array.isArray(lines)) return lines;
+  const joined = lines.join('\n');
+  if (/^\s*multi_agent\s*=\s*false\b/m.test(joined)) return lines;
+  lines.push('', '# ShineAI 单轨子智能体隔离：禁用 Codex 原生 multi_agent', '[features]', 'multi_agent = false');
+  return lines;
+}
 
 function pendingVersion(config) {
   return config?.collaborationNoticeVersion ?? (config?.collaborationChanged === true ? 'legacy' : undefined);
@@ -92,16 +118,18 @@ function updateTurnConfig(previous, next) {
   return config;
 }
 
-function prepareTurn(session, options, persist) {
+function prepareTurn(session, options, persist, source) {
   const config = session.config;
   const mode = collaborationMode(config);
   turnModes.set(session, mode);
   const version = pendingVersion(config);
   if (!version || config.parentSessionId || mode === 'other') return options;
+  const isUserTurn = !source || source === 'user';
   return {
     ...options,
     collaborationInstruction: turnInstructions[mode],
     onCollaborationAccepted() {
+      if (!isUserTurn) return;
       const current = session.config;
       if (pendingVersion(current) !== version) return;
       const next = { ...current };
@@ -130,7 +158,7 @@ function cleanUserMessage(message) {
   if (message?.role !== 'user' || typeof message.content !== 'string') return message;
   let content = message.content;
   while (true) {
-    const prefix = Object.values(turnInstructions).find(text => content.startsWith(`${text}\n\n`));
+    const prefix = allTurnInstructions.find(text => content.startsWith(`${text}\n\n`));
     if (!prefix) break;
     content = content.slice(prefix.length + 2);
   }
@@ -139,7 +167,7 @@ function cleanUserMessage(message) {
 
 function assertModelDelegation(config) {
   if (config?.parentSessionId) throw new Error('子会话请使用受管理的派发入口。');
-  if (collaborationMode(config) === 'off') throw new Error('智能体团队协作未启用。请在模型菜单开启。');
+  if (collaborationMode(config) === 'off') throw new Error('子智能体协作未启用。请点击输入框下方「子智能体」开关或在模型菜单中开启。');
 }
 
 function assertLegacyDelegation(config) {
@@ -175,7 +203,7 @@ function checkDispatch(manager, id, modelCall = true) {
   if (!scope) return null;
   if (scope.mode !== 'on') {
     if (scope.mode === 'off' && (modelCall || config?.parentSessionId)) {
-      throw new Error('智能体团队协作未启用。请在模型菜单开启。');
+      throw new Error('子智能体协作未启用。请点击输入框下方「子智能体」开关或在模型菜单中开启。');
     }
     if (modelCall || config?.parentSessionId) assertModelDelegation(config);
     return null;
@@ -228,6 +256,7 @@ function recordTree(agent, scope) {
   if (scope) rootsByAgent.set(agent, scope.root);
 }
 
-module.exports = { DEFAULTS, MAX_DEPTH, MAX_ACTIVE, MAX_ACTIVE_COLLABORATORS, collaborationMode, assertModelDelegation,
-  assertLegacyDelegation, checkDispatch, configureDispatch, assertRoute, assertTreeCapacity, recordTree, registerCollaborationSettings,
-  saveTurnMode, hasPendingMode, updateTurnConfig, prepareTurn, modelInput, modelInstruction, cleanUserMessage };
+module.exports = { DEFAULTS, MAX_DEPTH, MAX_ACTIVE, MAX_ACTIVE_COLLABORATORS, collaborationMode, liveSessionMode,
+  currentPreferences, appendCodexSingleTrackFeatures, assertModelDelegation, assertLegacyDelegation, checkDispatch,
+  configureDispatch, assertRoute, assertTreeCapacity, recordTree, registerCollaborationSettings, saveTurnMode,
+  hasPendingMode, updateTurnConfig, prepareTurn, modelInput, modelInstruction, cleanUserMessage };

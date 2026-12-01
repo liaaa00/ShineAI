@@ -33,15 +33,29 @@ try {
     await module[aliases.useSessionStore].getState().openSessionForChat(id);
   }, { id, aliases });
   const model = () => page.locator('[data-shine-model-menu]:visible').last();
+  const chip = () => page.locator('[data-shine-collaboration-chip]:visible').last();
   const toggle = () => page.getByRole('switch', { name: '启用智能体团队协作', exact: true });
   const check = async (locator, expected) => {
     await locator.waitFor({ state: 'visible' });
     await page.waitForFunction(value => [...document.querySelectorAll('[data-shine-collaboration]')].some(el => el.getBoundingClientRect().width > 0 && el.getAttribute('aria-checked') === value), String(expected));
     assert.equal(await locator.getAttribute('aria-checked'), String(expected));
   };
+  const checkChip = async expected => {
+    const state = expected ? 'on' : 'off';
+    await chip().waitFor({ state: 'visible' });
+    await page.waitForFunction(value => [...document.querySelectorAll('[data-shine-collaboration-chip]')].some(el => el.getBoundingClientRect().width > 0 && el.getAttribute('data-shine-collaboration-chip') === value), state);
+    assert.equal(await chip().getAttribute('data-shine-collaboration-chip'), state);
+    assert.equal(await chip().getAttribute('aria-pressed'), String(expected));
+  };
   await select(ids.ordinary);
+  await checkChip(false);
+  await chip().click();
+  await checkChip(true);
   await model().click();
+  await check(toggle(), true);
+  await toggle().click();
   await check(toggle(), false);
+  await checkChip(false);
   const preferences = () => page.locator('[data-shine-collaboration-settings]:visible');
   const openPreferences = async () => {
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('open-settings-tab', { detail: 'agent-dispatch-pool' })));
@@ -108,12 +122,14 @@ try {
   await panel.getByRole('button', { name: '保存', exact: true }).click();
   await page.waitForFunction(async () => (await window.development.collaboration.get()).maxDepth === 2);
   await select(ids.legacy);
+  await checkChip(true);
   if (await model().getAttribute('aria-expanded') !== 'true') await model().click();
   await check(toggle(), true);
   await app.close();
   app = undefined;
   ({ app, page } = await launch());
   await select(ids.legacy);
+  await checkChip(true);
   await model().click();
   await check(toggle(), true);
   const restored = await openPreferences();
@@ -121,7 +137,8 @@ try {
   assert.equal(await restored.getByLabel('全树并发').inputValue(), '3');
   assert.deepEqual(JSON.parse(await restored.getByLabel('子智能体模型').inputValue()), { providerId: 'collaboration-fixture', model: 'fixture' });
   await select(ids.ordinary);
+  await checkChip(false);
   if (await model().getAttribute('aria-expanded') !== 'true') await model().click();
   await check(toggle(), false);
-  console.log(JSON.stringify({ profile, checks: ['ordinary-default-off', 'ordinary-toggle-on-off', 'legacy-supervisor-on', 'persisted-after-relaunch'] }));
+  console.log(JSON.stringify({ profile, checks: ['toolbar-chip-toggle-sync', 'ordinary-default-off', 'ordinary-toggle-on-off', 'legacy-supervisor-on', 'persisted-after-relaunch'] }));
 } finally { if (app) await app.close(); }

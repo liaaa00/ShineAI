@@ -16,6 +16,7 @@ const toolResults = new Map();
 const notices = new Map();
 const running = new Set();
 const contextSeen = new Set();
+const completionResultsSeen = new Set();
 const recursive = process.argv.includes('--recursive');
 const childModel = recursive ? 'child-fixture' : 'fixture';
 function toolCalls(send, res, name, entries) {
@@ -48,8 +49,13 @@ const server = http.createServer(async (req, res) => {
     }
     res.setHeader('Content-Type', 'text/event-stream');
     const send = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'collab-fixture', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
-    const child = user.match(/SHINE_CHILD_[ABG]/)?.[0];
     const parentMarker = Array.from(user.matchAll(/SHINE_PARENT_(OFF|ON)/g)).at(-1)?.[0];
+    const child = parentMarker ? undefined : user.match(/SHINE_CHILD_[ABG]/)?.[0];
+    if (parentMarker) {
+      for (const letter of ['A', 'B']) {
+        if (user.includes(`Finished SHINE_CHILD_${letter}.`)) completionResultsSeen.add(letter);
+      }
+    }
     assert.doesNotMatch(user, /ShineAI 当前轮设置/);
     const marker = Array.from(user.matchAll(/SHINE_NOTICE_[12]/g)).at(-1)?.[0] || parentMarker;
     if (marker) {
@@ -102,6 +108,7 @@ const server = http.createServer(async (req, res) => {
       catalog.set(parentMarker, names);
       const direct = names.find(name => /(^|__)spawn_agent$/.test(name));
       const gateway = names.find(name => /(^|__)call_mcp_tool$/.test(name));
+      if (parentMarker === 'SHINE_PARENT_ON') assert.ok(direct, `enabled session must expose spawn_agent directly; got ${JSON.stringify(names)}`);
       if (direct || gateway) {
         const letters = parentMarker.endsWith('ON') ? ['A', 'B'] : ['A'];
         send({ tool_calls: letters.map((letter, index) => {
@@ -221,9 +228,18 @@ try {
   const users = messages.filter(message => message.role === 'user').map(message => message.content);
   assert.ok(users.includes('SHINE_PARENT_ON') && users.includes('SHINE_NOTICE_2'), JSON.stringify(users));
   assert.ok(users.some(text => text.trim() === 'SHINE_NOTICE_1'), 'queued history keeps the user text');
-  assert.ok(users.some(text => text.includes('Finished SHINE_CHILD_A.') && text.includes('Finished SHINE_CHILD_B.')), 'both completion notices reach the parent');
+  // Completion delivery may be batched while the parent is busy, or arrive in
+  // separate turns as system events while it is idle. Verify both payloads at
+  // the model boundary and both notices in history, without requiring a batch.
+  assert.deepEqual([...completionResultsSeen].sort(), ['A', 'B'], 'both child results reach the parent model');
+  for (const letter of ['A', 'B']) {
+    assert.ok(messages.some(message =>
+      (message.role === 'user' && message.content?.includes(`Finished SHINE_CHILD_${letter}.`)) ||
+      (message.role === 'system' && message.content?.includes(`子 Agent 已完成：fixture-${letter}`))),
+    `child ${letter} completion reaches parent history`);
+  }
   assert.ok(users.every(text => !text.includes('ShineAI 当前轮设置')));
-  console.log(JSON.stringify({ profile, sessionId: ids.on, direct: catalog.get('SHINE_PARENT_ON').filter(name => /spawn_agent$/.test(name)), checks: ['off-no-child', 'two-concurrent-same-model-children', 'disable-preserves-running-children', ...(!recursive ? ['queued-at-turn-boundary'] : []), 'blocks-new-child', 'one-shot-disabled-notice', 'clean-user-history', 'context-preserved'] }));
+  console.log(JSON.stringify({ profile, sessionId: ids.on, direct: catalog.get('SHINE_PARENT_ON').filter(name => /spawn_agent$/.test(name)), checks: ['off-no-child', 'two-concurrent-same-model-children', 'disable-preserves-running-children', ...(!recursive ? ['queued-at-turn-boundary'] : []), 'blocks-new-child', 'one-shot-disabled-notice', 'clean-user-history', 'context-preserved', 'both-results-delivered', ...(recursive ? ['second-level-dispatch', 'tree-capacity-limit', 'depth-limit', 'configured-child-model'] : [])] }));
 } finally {
   releaseParent();
   release();

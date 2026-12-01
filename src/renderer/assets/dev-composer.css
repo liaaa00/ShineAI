@@ -360,3 +360,52 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   line-height: 1.5;
 }
 
+/* Explicit manual-mode collaboration toggle chip in composer toolbar. */
+[data-shine-composer] [data-shine-collaboration-chip] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+[data-shine-composer] [data-shine-collaboration-chip]:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+[data-shine-composer] [data-shine-collaboration-chip="on"] {
+  background: color-mix(in srgb, var(--color-accent-blue) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent-blue) 28%, transparent);
+  color: var(--color-accent-blue);
+}
+
+[data-shine-composer] [data-shine-collaboration-chip="on"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent-blue) 18%, transparent);
+  color: var(--color-accent-blue);
+}
+
+[data-shine-composer] [data-shine-collaboration-chip]:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+[data-shine-composer] .shine-collab-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+

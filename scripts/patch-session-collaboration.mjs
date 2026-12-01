@@ -23,28 +23,38 @@ function patchCollaborationTurns(source) {
 }
 
 function patchTurnDelivery(source, policy) {
-  if (source.includes('/* shine-collaboration-delivery */')) return source;
-  const config = `const a0b={...a06,'collaborationChanged':true,'supervisorMode':"supervisor"===a03,'enableAgent':"supervisor"===a03,'sessionMode':"supervisor"===a03?"supervisor":"awareness"};`;
-  source = once(source, config, `const a0b=${policy}.updateTurnConfig(a06,{...a06,'supervisorMode':"supervisor"===a03,'enableAgent':"supervisor"===a03,'sessionMode':"supervisor"===a03?"supervisor":"awareness"});`);
-  source = once(source, `/* shine-collaboration-turn */a0f=${policy}.prepareTurn(a05,a0f),`, '/* shine-collaboration-turn *//* shine-collaboration-delivery */');
-  const options = (session, existing) => `${policy}.prepareTurn(${session},${existing},config=>{if(this["sessions"]["get"](a02)!==${session})throw new Error("Collaboration session changed");this["database"]?.["updateSession"]?.(a02,{config});this["invalidateSessionsCache"]();})`;
-  source = once(source, `()=>a09["sendMessage"](a02,a0f,this["buildAdapterSendMessageOptions"](a05,a06))`, `()=>a09["sendMessage"](a02,a0f,${options('a05', 'this["buildAdapterSendMessageOptions"](a05,a06)')})`);
-  source = once(source, `return await a0a["sendMessage"](a02,a0c,a0b),{'success':!0x0,'dispatch'`, `return await a0a["sendMessage"](a02,a0c,${options('a09', 'a0b')}),{'success':!0x0,'dispatch'`);
+  const options = (session, existing, sourceExpr) => `${policy}.prepareTurn(${session},${existing},config=>{if(this["sessions"]["get"](a02)!==${session})throw new Error("Collaboration session changed");this["database"]?.["updateSession"]?.(a02,{config});this["invalidateSessionsCache"]();}${sourceExpr ? `,${sourceExpr}` : ''})`;
+  if (!source.includes('/* shine-collaboration-delivery */')) {
+    const config = `const a0b={...a06,'collaborationChanged':true,'supervisorMode':"supervisor"===a03,'enableAgent':"supervisor"===a03,'sessionMode':"supervisor"===a03?"supervisor":"awareness"};`;
+    source = once(source, config, `const a0b=${policy}.updateTurnConfig(a06,{...a06,'supervisorMode':"supervisor"===a03,'enableAgent':"supervisor"===a03,'sessionMode':"supervisor"===a03?"supervisor":"awareness"});`);
+    source = once(source, `/* shine-collaboration-turn */a0f=${policy}.prepareTurn(a05,a0f),`, '/* shine-collaboration-turn *//* shine-collaboration-delivery */');
+    source = once(source, `()=>a09["sendMessage"](a02,a0f,this["buildAdapterSendMessageOptions"](a05,a06))`, `()=>a09["sendMessage"](a02,a0f,${options('a05', 'this["buildAdapterSendMessageOptions"](a05,a06)', 'a06?.source')})`);
+    source = once(source, `return await a0a["sendMessage"](a02,a0c,a0b),{'success':!0x0,'dispatch'`, `return await a0a["sendMessage"](a02,a0c,${options('a09', 'a0b', 'a04?.source')}),{'success':!0x0,'dispatch'`);
 
-  // OpenAI API already supports a turn-scoped system instruction.
-  source = once(source, `a05["agentLoop"]["sendMessage"](a0f,{'systemInstruction':a04?.["planModeEnabled"]?qr:void 0x0,'compactPolicy':a0b,'onAccepted':()=>{const gfo=gfn;`, `a05["agentLoop"]["sendMessage"](a0f,{'systemInstruction':${policy}.modelInstruction(a04?.["planModeEnabled"]?qr:void 0x0,a04),'compactPolicy':a0b,'onAccepted':()=>{const gfo=gfn;a04?.onCollaborationAccepted?.();`);
+    // OpenAI API already supports a turn-scoped system instruction.
+    source = once(source, `a05["agentLoop"]["sendMessage"](a0f,{'systemInstruction':a04?.["planModeEnabled"]?qr:void 0x0,'compactPolicy':a0b,'onAccepted':()=>{const gfo=gfn;`, `a05["agentLoop"]["sendMessage"](a0f,{'systemInstruction':${policy}.modelInstruction(a04?.["planModeEnabled"]?qr:void 0x0,a04),'compactPolicy':a0b,'onAccepted':()=>{const gfo=gfn;a04?.onCollaborationAccepted?.();`);
 
-  // Claude sends the separate instruction only through the SDK input, including fresh pipeline recovery.
-  source = once(source, `!a0a&&a09&&(a0a=!0x0,pO(a06,a09),this["emit"]("conversation-message",a02,a09));`, `!a0a&&a09&&(a0a=!0x0,a04?.onCollaborationAccepted?.(),pO(a06,a09),this["emit"]("conversation-message",a02,a09));`);
-  source = once(source, `const a0f=()=>{const fWT=fWR;`, `a0c=${policy}.modelInput(a0c,a04);const a0f=()=>{const fWT=fWR;`);
-  for (const reason of ['"post-tool-wait-user-unstick"', 'a0y']) {
-    const anchor = `'reason':${reason},'appendPrompt':a03,'pendingUserMessages':[a03]`;
-    source = once(source, anchor, `'reason':${reason},'appendPrompt':${policy}.modelInput(a03,a04),'pendingUserMessages':[a03]`);
+    // Claude sends the separate instruction only through the SDK input, including fresh pipeline recovery.
+    source = once(source, `!a0a&&a09&&(a0a=!0x0,pO(a06,a09),this["emit"]("conversation-message",a02,a09));`, `!a0a&&a09&&(a0a=!0x0,a04?.onCollaborationAccepted?.(),pO(a06,a09),this["emit"]("conversation-message",a02,a09));`);
+    source = once(source, `const a0f=()=>{const fWT=fWR;`, `a0c=${policy}.modelInput(a0c,a04);const a0f=()=>{const fWT=fWR;`);
+    for (const reason of ['"post-tool-wait-user-unstick"', 'a0y']) {
+      const anchor = `'reason':${reason},'appendPrompt':a03,'pendingUserMessages':[a03]`;
+      source = once(source, anchor, `'reason':${reason},'appendPrompt':${policy}.modelInput(a03,a04),'pendingUserMessages':[a03]`);
+    }
+
+    // Codex persists its canonical application message after turn/start accepts the request.
+    source = once(source, `'input':[{'type':'text','text':a09}],...a05["reasoningEffort"]`, `'input':[{'type':'text','text':${policy}.modelInput(a09,a04)}],...a05["reasoningEffort"]`);
+    source = once(source, `if(a08&&a07){const a0q=a07["interruptInjectionsRemaining"];`, `a04?.onCollaborationAccepted?.();if(a08&&a07){const a0q=a07["interruptInjectionsRemaining"];`);
   }
-
-  // Codex persists its canonical application message after turn/start accepts the request.
-  source = once(source, `'input':[{'type':'text','text':a09}],...a05["reasoningEffort"]`, `'input':[{'type':'text','text':${policy}.modelInput(a09,a04)}],...a05["reasoningEffort"]`);
-  source = once(source, `if(a08&&a07){const a0q=a07["interruptInjectionsRemaining"];`, `a04?.onCollaborationAccepted?.();if(a08&&a07){const a0q=a07["interruptInjectionsRemaining"];`);
+  if (!source.includes('/* shine-collaboration-turn-source */')) {
+    const oldDirect = options('a05', 'this["buildAdapterSendMessageOptions"](a05,a06)');
+    const newDirect = `/* shine-collaboration-turn-source */${options('a05', 'this["buildAdapterSendMessageOptions"](a05,a06)', 'a06?.source')}`;
+    if (source.includes(oldDirect)) source = once(source, oldDirect, newDirect);
+    else source = once(source, options('a05', 'this["buildAdapterSendMessageOptions"](a05,a06)', 'a06?.source'), newDirect);
+    const oldQueued = options('a09', 'a0b');
+    const newQueued = options('a09', 'a0b', 'a04?.source');
+    if (source.includes(oldQueued)) source = once(source, oldQueued, newQueued);
+  }
   return source;
 }
 
@@ -58,9 +68,58 @@ function patchCollaborationHistory(source, policy) {
   return once(source, resumedNormalization, `${resumedNormalization}a0j=${policy}.cleanUserMessage(a0j),`);
 }
 
+function patchManualCollaborationAndSingleTrack(source, policy) {
+  if (!source.includes('/* shine-codex-single-track */')) {
+    const inheritSet = 'a0r=new Set(["model","model_provider","model_reasoning_effort","service_tier","disable_response_storage","sandbox_mode","approval_policy","openai_base_url"])';
+    source = once(source, inheritSet, 'a0r=new Set(["model","model_provider","model_reasoning_effort","service_tier","sandbox_mode","approval_policy","openai_base_url"])');
+    const codexWrite = 'const a0o=a0k["join"](\'\\x0a\');return ve["writeFileSync"](fe["join"](a0f,"config.toml"),a0o,"utf-8")';
+    source = once(source, codexWrite, `/* shine-codex-single-track */${policy}.appendCodexSingleTrackFeatures(a0k);${codexWrite}`);
+  }
+  if (!source.includes('/* shine-live-list-providers */')) {
+    const modeRead = `a1M=String(a1J?.["config"]?.["sessionMode"]||a1J?.['config']?.["mode"]||'')['trim']()`;
+    source = once(source, modeRead, `a1M=${policy}.liveSessionMode(a1J?.["config"])`);
+    const agentPoolGate = `a1V=GU(a1J?.['config'])`;
+    source = once(source, agentPoolGate, `a1V=${policy}.collaborationMode(a1J?.["config"])!=="off"&&GU(a1J?.["config"])`);
+    const currentSessionBlock = `'currentSession':{'providerId':a1K,...a1L?{'sessionId':a1L}:{},...a1M?{'mode':a1M}:{},...a1N?{'modelId':a1N}:{}}`;
+    source = once(source, currentSessionBlock, `/* shine-live-list-providers */'currentSession':{'providerId':a1K,...a1L?{'sessionId':a1L}:{},...a1M?{'mode':a1M}:{},...a1N?{'modelId':a1N}:{},'collaborationEnabled':${policy}.collaborationMode(a1J?.["config"])==="on",...(${policy}.currentPreferences()?.route?{'defaultAgentRoute':${policy}.currentPreferences().route}:{})}`);
+  }
+  if (!source.includes('/* shine-direct-spawn-prompts */')) {
+    source = once(source,
+      '- ✅ 内置 Agent 工具**仅允许**用于 `subagent_type=Explore` 的只读代码搜索',
+      '- ✅ 只读代码搜索请直接使用 Read / Grep / Glob 等内置读取工具（内置 Agent / Task 工具已禁用）');
+    source = once(source,
+      'The built-in Agent tool is ONLY for quick local code searches (subagent_type=Explore).',
+      'The built-in Claude Code Agent / Task tools are disabled; use Read / Grep / Glob for local code searches.');
+    source = once(source,
+      '内置 Agent 工具仅允许用于 `subagent_type=Explore` 的只读代码搜索',
+      '内置 Agent / Task 工具已禁用，只读代码搜索请直接使用 Read / Grep / Glob 等读取工具');
+    source = once(source,
+      'IMPORTANT: The shineai-agent MCP tools may be deferred (lazy-loaded). You MUST load them before use by following these steps:\\n1. Call ToolSearch(query: \\"shineai\\") to load all shineai-agent tool schemas.\\n2. After ToolSearch returns, you will have access to tools like: search_mcp_tools, call_mcp_tool, list_mcp_servers, shineai_edit_file, enter_worktree, etc.\\n3. Use search_mcp_tools(\\"spawn\\") to discover agent scheduling tools (spawn_agent, wait_agent, etc.).\\n4. Use call_mcp_tool(\\"__builtin__\\", \\"spawn_agent\\", {name, prompt, provider, ...}) to create sub-agents.',
+      'IMPORTANT: When ShineAI collaboration is enabled, spawn_agent / list_agents / get_agent_status / get_agent_output / cancel_agent are directly exposed on shineai-agent MCP. Call spawn_agent directly without running list_mcp_servers, search_mcp_tools, or list_providers first; omit provider/model to inherit the active or configured default route. If tools are deferred in your client, load them once with ToolSearch(query: \\"spawn_agent\\") and then invoke spawn_agent directly.');
+    source = once(source,
+      '通过 MCP 网关调用：先 "+a08[\'search\']+("(`{\\"query\\":\\"spawn\\"}`) 再 ")+a08["call"]+("(`{\\"server_id\\":\\"__builtin__\\",\\"tool_name\\":\\"spawn_agent\\",\\"arguments\\":{...}}`)；禁止用内置 Agent 工具替代 spawn_agent。',
+      '"+/* shine-direct-spawn-prompts */("直接调用 `spawn_agent`（已直接暴露在 shineai-agent MCP 中，无需先执行 list_mcp_servers / search_mcp_tools / list_providers；省略 provider 与 model 自动沿用当前或全局配置）；禁止用内置 Agent 工具替代 spawn_agent。');
+    source = once(source,
+      '- **可用 Providers / Models**：派 spawn_agent 先 `list_providers({ purpose: \\"spawn_agent\\" })`，只用 `agentProviders`；建会话用 `purpose: \\"session\\"` 的 `sessionProviders`。两套禁止混用。禁止静态目录/历史硬编码。',
+      '- **可用 Providers / Models**：派 spawn_agent 时若使用默认模型，**直接省略 `provider` 和 `model` 即可，无需先调 `list_providers`**；仅当需要切换到其他指定 provider/model 时，再调 `list_providers({ purpose: \\"spawn_agent\\" })` 并只用 `agentProviders`（建会话用 `purpose: \\"session\\"` 的 `sessionProviders`，禁止混用或臆造）。');
+  }
+  if (!source.includes('/* shine-direct-spawn-prompts-v2 */')) {
+    source = once(source,
+      'CRITICAL: When you need to spawn sub-agents or delegate tasks, you MUST use ShineAI\'s spawn_agent (via MCP Gateway), NOT any built-in Agent tool. The built-in Agent tool is ONLY for quick local code searches.',
+      'CRITICAL: When ShineAI collaboration is manually enabled, call ShineAI\'s directly exposed spawn_agent (omit provider/model to inherit the active or configured default route), NOT any built-in Agent/Task tool. Use Read / Grep / Glob for local code searches.');
+    source = once(source,
+      'CRITICAL: When you need to spawn sub-agents or delegate tasks, you MUST use ShineAI\'s spawn_agent (via MCP Gateway: call_mcp_tool(\\"__builtin__\\", \\"spawn_agent\\", ...)), NOT the built-in Claude Code Agent tool. The built-in Claude Code Agent / Task tools are disabled; use Read / Grep / Glob for local code searches. All task delegation, parallel analysis, and code modification tasks MUST use spawn_agent.\\n\\nIMPORTANT: The shineai-agent MCP tools (spawn_agent, wait_agent_idle, etc.) may be deferred. Before using them, you MUST first call ToolSearch(query: \\"shineai\\") to load them.',
+      'CRITICAL: When ShineAI collaboration is manually enabled, call ShineAI\'s directly exposed spawn_agent on shineai-agent MCP (omit provider/model to inherit the active or configured default route; no need to call list_mcp_servers / search_mcp_tools / list_providers first), NOT the built-in Claude Code Agent / Task tools (which are disabled; use Read / Grep / Glob for local code searches).\\n\\nIMPORTANT: spawn_agent / list_agents / get_agent_status / get_agent_output / cancel_agent are directly exposed. If deferred in your client, load once with ToolSearch(query: \\"spawn_agent\\") and call spawn_agent directly.');
+    source = once(source,
+      'return a02&&(a05+="\\n#### Agent 调度\\n\\n| tool_name | 参数 | 用途 |\\n|---|---|---|\\n| `spawn_agent` | `{name,prompt,provider?,model?}` | 派发 |',
+      '/* shine-direct-spawn-prompts-v2 */if(!a02)a05+="\\n> 当前会话未手动开启子智能体协作，请直接完成任务，不要调用 `spawn_agent` 或引擎内置子代理。\\n";return a02&&(a05+="\\n#### Agent 调度（已直接暴露，无需先 search_mcp_tools / list_providers）\\n\\n| tool_name | 参数 | 用途 |\\n|---|---|---|\\n| `spawn_agent` | `{name,prompt,provider?,model?}` | 直接派发（省略 provider/model 自动沿用当前或全局配置） |');
+  }
+  return source;
+}
+
 export function patchCollaborationMain(source) {
   const policy = 'require("./extensions/session-collaboration.cjs")';
-  source = patchCollaborationHistory(patchTurnDelivery(patchCollaborationTurns(source), policy), policy);
+  source = patchManualCollaborationAndSingleTrack(patchCollaborationHistory(patchTurnDelivery(patchCollaborationTurns(source), policy), policy), policy);
   if (!source.includes('/* shine-session-collaboration-legacy-tool */')) {
     const legacy = 'case "spawn_subagent":try{const a6U=this["sessionManager"];';
     source = once(source, legacy, `${legacy}/* shine-session-collaboration-legacy-tool */${policy}.assertLegacyDelegation(a6U["getSession"](a05)?.config);`);
@@ -156,9 +215,63 @@ function patchTurnHint(source) {
   return source.includes(after) ? source : once(source, before, after);
 }
 
+function patchCollaborationChip(source) {
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  if (source.includes('data-shine-collaboration-chip')) {
+    const misplacedDraft = '    draft && renderSessionModeChip(),' + eol + '    draft && renderCollaborationChip(),';
+    const misplacedLive = '    !draft && renderSessionModeChip(),' + eol + '    !draft && renderCollaborationChip(),';
+    if (source.includes(misplacedDraft)) {
+      source = once(source, misplacedDraft, '    draft && renderCollaborationChip(),' + eol + '    draft && renderSessionModeChip(),');
+    }
+    if (source.includes(misplacedLive)) {
+      source = once(source, misplacedLive, '    !draft && renderCollaborationChip(),' + eol + '    !draft && renderSessionModeChip(),');
+    }
+    return source;
+  }
+  const lines = text => text.replaceAll('\n', eol);
+  const helper = lines(`const handleToggleCollaboration = reactExports.useCallback(async () => {
+    const nextMode = collaborationEnabled ? "normal" : "supervisor";
+    if (draft) return draft.onSessionModeChange?.(nextMode);
+    if (collaborationSaving) return;
+    setCollaborationSaving(true);
+    try { await handleSessionModeChange(nextMode); } finally { setCollaborationSaving(false); }
+  }, [collaborationEnabled, collaborationSaving, draft, handleSessionModeChange]);
+  const renderCollaborationChip = () => {
+    if (!showCollaborationSwitch) return null;
+    const zh = instance.language.startsWith("zh");
+    const disabled = collaborationSaving || (!collaborationEnabled && (draft ? !draftCanUseSessionMode("supervisor") : !canSupervisorMode));
+    const label = zh ? "子智能体" : "Subagents";
+    const title = !collaborationEnabled && !(draft ? draftCanUseSessionMode("supervisor") : canSupervisorMode)
+      ? getSessionModeDeniedMessage("supervisor")
+      : collaborationEnabled
+        ? (zh ? "已手动开启子智能体协作（点击关闭，下一轮生效）" : "Subagent collaboration enabled (click to turn off for next turn)")
+        : (zh ? "手动开启子智能体协作（关闭时由当前会话直接执行）" : "Enable subagent collaboration manually (current session handles tasks directly when off)");
+    return jsxRuntimeExports.jsxs("button", {
+      type: "button",
+      "data-shine-collaboration-chip": collaborationEnabled ? "on" : "off",
+      "aria-pressed": collaborationEnabled,
+      disabled,
+      title,
+      onClick: handleToggleCollaboration,
+      children: [
+        collaborationEnabled
+          ? jsxRuntimeExports.jsx("span", { className: "shine-collab-chip-dot", "aria-hidden": true })
+          : jsxRuntimeExports.jsx(Users, { size: 12, className: "flex-shrink-0", "aria-hidden": true }),
+        jsxRuntimeExports.jsx("span", { children: label })
+      ]
+    });
+  };
+`);
+  const anchor = 'const renderSessionModeChip = () => {';
+  source = once(source, anchor, helper + '  ' + anchor);
+  source = once(source, '    draft && renderSessionModeChip(),', '    draft && renderCollaborationChip(),' + eol + '    draft && renderSessionModeChip(),');
+  source = once(source, '    !draft && renderSessionModeChip(),', '    !draft && renderCollaborationChip(),' + eol + '    !draft && renderSessionModeChip(),');
+  return source;
+}
+
 export function patchCollaborationRenderer(source) {
   source = patchTurnHint(source);
-  if (source.includes('function CollaborationSwitch(')) return patchSettingsMenu(compactModelMenu(source));
+  if (source.includes('function CollaborationSwitch(')) return patchCollaborationChip(patchSettingsMenu(compactModelMenu(source)));
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const lines = text => text.replaceAll('\n', eol);
   source = once(source, 'const SessionToolbar = ({', lines(row) + 'const SessionToolbar = ({');
@@ -215,7 +328,7 @@ export function patchCollaborationRenderer(source) {
   if (start === -1 || first === -1 || end === -1 || !source.slice(first, end).includes('t2("cards.supervisor")')) throw new Error('Legacy Supervisor selector changed');
   source = source.slice(0, first) + lines(`        !missionMode && jsxRuntimeExports.jsx(CollaborationSwitch, { checked: supervisorMode, disabled: !supervisorMode && !canSupervisorMode, onChange: () => setSupervisorMode(!supervisorMode) }),
 `) + source.slice(end);
-  return patchSettingsMenu(compactModelMenu(source));
+  return patchCollaborationChip(patchSettingsMenu(compactModelMenu(source)));
 }
 
 export function patchCollaborationPreload(source) {
@@ -228,12 +341,25 @@ export function patchCollaborationPreload(source) {
 }
 
 export function patchCollaborationAgent(source) {
-  const marker = '/* shine-live-spawn-gate */';
-  if (source.includes(marker)) return source;
-  const allowed = 'function Q(_0x1552a1){';
-  const visibility = 'function X(_0x310550){';
-  source = once(source, allowed, `${allowed}${marker}if(h==='normal'&&_0x1552a1==='spawn_agent')return true;`);
-  return once(source, visibility, `${visibility}if(_0x310550==='spawn_agent')return {visibleModes:['normal','awareness','supervisor','mission']};`);
+  const directMarker = '/* shine-direct-agent-tools */';
+  const legacyMarker = '/* shine-live-spawn-gate */';
+  if (!source.includes(legacyMarker)) {
+    const allowed = 'function Q(_0x1552a1){';
+    const visibility = 'function X(_0x310550){';
+    source = once(source, allowed, `${allowed}${legacyMarker}if(h==='normal'&&_0x1552a1==='spawn_agent')return true;`);
+    source = once(source, visibility, `${visibility}if(_0x310550==='spawn_agent')return {visibleModes:['normal','awareness','supervisor','mission']};`);
+  }
+  if (!source.includes(directMarker)) {
+    source = once(source,
+      `${legacyMarker}if(h==='normal'&&_0x1552a1==='spawn_agent')return true;`,
+      `${legacyMarker}${directMarker}if(h==='normal'&&O['has'](_0x1552a1))return true;`);
+    source = once(source,
+      `if(_0x310550==='spawn_agent')return {visibleModes:['normal','awareness','supervisor','mission']};`,
+      `if(O['has'](_0x310550))return {visibleModes:['normal','awareness','supervisor','mission']};`);
+    const directExpr = "'directlyExposed':J['has'](_0x5550d2['name'])";
+    source = once(source, directExpr, `'directlyExposed':J['has'](_0x5550d2['name'])||O['has'](_0x5550d2['name'])`);
+  }
+  return source;
 }
 
 export function patchCollaborationFiles() {

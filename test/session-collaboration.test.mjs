@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { patchCollaborationMain, patchCollaborationRenderer } from '../scripts/patch-session-collaboration.mjs';
+import { patchCollaborationMain, patchCollaborationRenderer, patchCollaborationAgent } from '../scripts/patch-session-collaboration.mjs';
 
 const require = createRequire(import.meta.url);
-const { collaborationMode, assertModelDelegation, assertLegacyDelegation, checkDispatch, assertTreeCapacity, configureDispatch, registerCollaborationSettings } = require('../src/main/extensions/session-collaboration.cjs');
+const { collaborationMode, liveSessionMode, appendCodexSingleTrackFeatures, assertModelDelegation, assertLegacyDelegation, checkDispatch, assertTreeCapacity, configureDispatch, registerCollaborationSettings } = require('../src/main/extensions/session-collaboration.cjs');
 const enabled = { supervisorMode: true };
 
 test('legacy Supervisor maps to enabled; default is off and other modes are unchanged', () => {
@@ -102,18 +102,64 @@ test('a pending notice survives retry and restart, and stale acceptance cannot c
   undelivered.onCollaborationAccepted();
   assert.equal(prepareTurn({ config: saved }), undefined);
   assert.equal(modelInput(user.content, undefined), user.content);
+
+  // Non-user lifecycle events (e.g. agent_completion) still carry the latest instruction
+  // so the model won't spawn after disable, without consuming the user's pending turn notice.
+  const lifecycleSession = { config: updateTurnConfig(enabled, { supervisorMode: false }) };
+  let lifecycleSaved;
+  const lifecyclePersist = config => { lifecycleSaved = JSON.parse(JSON.stringify(config)); };
+  const internalTurn = prepareTurn(lifecycleSession, {}, lifecyclePersist, 'agent_completion');
+  assert.match(internalTurn.collaborationInstruction, /已关闭/);
+  internalTurn.onCollaborationAccepted();
+  assert.equal(lifecycleSaved, undefined);
+  const nextUserTurn = prepareTurn(lifecycleSession, {}, lifecyclePersist, 'user');
+  assert.match(nextUserTurn.collaborationInstruction, /已关闭/);
+  nextUserTurn.onCollaborationAccepted();
+  assert.equal(prepareTurn({ config: lifecycleSaved }, undefined, lifecyclePersist, 'user'), undefined);
 });
 
 test('the recovered bundles carry the collaboration integration idempotently', () => {
   const main = fs.readFileSync(new URL('../src/main/index.js', import.meta.url), 'utf8');
   const renderer = fs.readFileSync(new URL('../src/renderer/assets/index-0LVJEr5c.js', import.meta.url), 'utf8');
+  const agent = fs.readFileSync(new URL('../src/main/agent/AgentMCPServer.js', import.meta.url), 'utf8');
   assert.ok(main.includes('.checkDispatch(this,a05)'));
   assert.ok(main.includes('.assertTreeCapacity(this,collaborationScope);'));
   assert.ok(main.includes('.assertRoute(this,collaborationScope,'));
+  assert.ok(main.includes('/* shine-codex-single-track */'));
+  assert.ok(main.includes('/* shine-direct-spawn-prompts */'));
+  assert.ok(main.includes('/* shine-direct-spawn-prompts-v2 */'));
+  assert.ok(agent.includes('/* shine-direct-agent-tools */'));
   assert.ok(renderer.includes('data-shine-collaboration'));
+  assert.ok(renderer.includes('data-shine-collaboration-chip'));
   assert.ok(renderer.includes('createCollaborationSettings('));
   assert.equal(patchCollaborationMain(main) === main, true);
   assert.equal(patchCollaborationRenderer(renderer) === renderer, true);
+  assert.equal(patchCollaborationAgent(agent) === agent, true);
+});
+
+test('manual mode single-track helpers, direct-dispatch prompt and legacy cleanup stay consistent', () => {
+  const { prepareTurn, cleanUserMessage } = require('../src/main/extensions/session-collaboration.cjs');
+  assert.equal(liveSessionMode({}), 'normal');
+  assert.equal(liveSessionMode({ sessionMode: 'awareness' }), 'normal');
+  assert.equal(liveSessionMode({ supervisorMode: true }), 'supervisor');
+  assert.equal(liveSessionMode({ missionMode: true, sessionMode: 'mission' }), 'mission');
+
+  const toml = ['model = "gpt-5"'];
+  appendCodexSingleTrackFeatures(toml);
+  appendCodexSingleTrackFeatures(toml);
+  assert.equal(toml.join('\n').match(/multi_agent = false/g)?.length, 1);
+
+  const onTurn = prepareTurn({ status: 'waiting_input', config: { supervisorMode: true, collaborationChanged: true } });
+  assert.match(onTurn.collaborationInstruction, /用户手动开启/);
+  assert.match(onTurn.collaborationInstruction, /无需先执行 list_mcp_servers \/ search_mcp_tools \/ list_providers/);
+  assert.match(onTurn.collaborationInstruction, /单文件或独立任务也可按需派发/);
+
+  const offTurn = prepareTurn({ status: 'waiting_input', config: { sessionMode: 'normal', collaborationChanged: true } });
+  assert.match(offTurn.collaborationInstruction, /当前会话直接完成任务/);
+  assert.match(offTurn.collaborationInstruction, /不要调用引擎内置子代理/);
+
+  const legacyOn = '[ShineAI 当前轮设置：已启用子智能体协作。仅对适合独立并行的任务，根据需要使用 spawn_agent（若工具按需加载，先用 search_mcp_tools 搜索，再调用已注册的工具）。遵守模型、权限和并发限制。]\n\n用户原话';
+  assert.equal(cleanUserMessage({ role: 'user', content: legacyOn }).content, '用户原话');
 });
 
 

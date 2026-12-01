@@ -196556,6 +196556,38 @@ const SessionToolbar = ({
     if (value === "supervisor" && !canSupervisorMode) return;
     void handleSessionModeChange(value);
   }, [draft, draftCanUseSessionMode, plan2, sessionModeSwitchable, canSupervisorMode, handleSessionModeChange]);
+  const handleToggleCollaboration = reactExports.useCallback(async () => {
+    const nextMode = collaborationEnabled ? "normal" : "supervisor";
+    if (draft) return draft.onSessionModeChange?.(nextMode);
+    if (collaborationSaving) return;
+    setCollaborationSaving(true);
+    try { await handleSessionModeChange(nextMode); } finally { setCollaborationSaving(false); }
+  }, [collaborationEnabled, collaborationSaving, draft, handleSessionModeChange]);
+  const renderCollaborationChip = () => {
+    if (!showCollaborationSwitch) return null;
+    const zh = instance.language.startsWith("zh");
+    const disabled = collaborationSaving || (!collaborationEnabled && (draft ? !draftCanUseSessionMode("supervisor") : !canSupervisorMode));
+    const label = zh ? "子智能体" : "Subagents";
+    const title = !collaborationEnabled && !(draft ? draftCanUseSessionMode("supervisor") : canSupervisorMode)
+      ? getSessionModeDeniedMessage("supervisor")
+      : collaborationEnabled
+        ? (zh ? "已手动开启子智能体协作（点击关闭，下一轮生效）" : "Subagent collaboration enabled (click to turn off for next turn)")
+        : (zh ? "手动开启子智能体协作（关闭时由当前会话直接执行）" : "Enable subagent collaboration manually (current session handles tasks directly when off)");
+    return jsxRuntimeExports.jsxs("button", {
+      type: "button",
+      "data-shine-collaboration-chip": collaborationEnabled ? "on" : "off",
+      "aria-pressed": collaborationEnabled,
+      disabled,
+      title,
+      onClick: handleToggleCollaboration,
+      children: [
+        collaborationEnabled
+          ? jsxRuntimeExports.jsx("span", { className: "shine-collab-chip-dot", "aria-hidden": true })
+          : jsxRuntimeExports.jsx(Users, { size: 12, className: "flex-shrink-0", "aria-hidden": true }),
+        jsxRuntimeExports.jsx("span", { children: label })
+      ]
+    });
+  };
   const renderSessionModeChip = () => {
     if (!showSessionModeChip) return null;
     return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
@@ -197993,6 +198025,7 @@ const SessionToolbar = ({
     draft?.workspacePicker ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative flex-shrink-0", children: draft.workspacePicker }) : null,
     draft && renderDirectoryAccessChip(),
     draft?.toolbarAddon ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative flex-shrink-0", children: draft.toolbarAddon }) : null,
+    draft && renderCollaborationChip(),
     draft && renderSessionModeChip(),
     showMeetingButton,
     showProviderSwitchControl && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex-shrink-0", children: [
@@ -198236,6 +198269,7 @@ const SessionToolbar = ({
       }
     ) }),
     !draft && renderDirectoryAccessChip(),
+    !draft && renderCollaborationChip(),
     !draft && renderSessionModeChip(),
     !draft && shineShowPlanDoc && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative flex-shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
       "button",

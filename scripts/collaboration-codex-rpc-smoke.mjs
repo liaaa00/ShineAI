@@ -29,6 +29,9 @@ if (process.argv.includes('--serve')) {
       fs.appendFileSync(traceFile, JSON.stringify({ threadId: params.threadId, marker, notice: text.match(/\[ShineAI 当前轮设置：[^\]]+\]/)?.[0] }) + '\n');
       reply({ turn });
       setTimeout(() => {
+        const childId = `${threadId}-child`;
+        notify('thread/started', { thread: { id: childId } });
+        notify('thread/status/changed', { threadId: childId, status: { type: 'active' } });
         const item = { id: `message-${turn.id}`, type: 'agentMessage', text: `Fixture reply ${marker}` };
         notify('item/started', { threadId, turnId: turn.id, item });
         notify('item/agentMessage/delta', { threadId, turnId: turn.id, itemId: item.id, delta: item.text });
