@@ -8,7 +8,8 @@ import test from 'node:test';
 import {
   toolGroup, toolVerb, toolObject, describeTool, describeToolGroup,
   summarizeToolSegment, runningToolSummary, FALLBACK_SUMMARY,
-  formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH,
+  formatCompactFileChangePath, computeLiveProcessWindow,
+  deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH,
 } from '../src/renderer/assets/dev-tool-summary.mjs';
 import { patchChatNoiseRenderer } from '../scripts/patch-chat-noise.mjs';
 
@@ -175,4 +176,60 @@ test('live process sliding window keeps short turns open and folds earlier compl
   assert.equal(reopened.hiddenKeys.size, 0);
   assert.equal(reopened.anchorKey, 'tg-tu-0');
 });
+
+test('live footer status derives phase-aware action labels and formats elapsed time cleanly', () => {
+  assert.equal(formatLiveElapsed(0), '0s');
+  assert.equal(formatLiveElapsed(59), '59s');
+  assert.equal(formatLiveElapsed(84), '1m 24s');
+
+  const userOnly = [{ type: 'message', message: { id: 'u1', role: 'user', content: 'draw miku' } }];
+  const waiting = deriveLiveFooterStatus({ groups: userOnly, zh: true });
+  assert.equal(waiting.phase, 'waiting');
+  assert.equal(waiting.waitingFirstReply, true);
+  assert.equal(waiting.label, '等待模型响应');
+
+  const streamingTool = deriveLiveFooterStatus({
+    groups: userOnly,
+    toolStatus: { status: 'running', toolName: 'Write', detail: '{"file_path":"D:/AI/ShineAI/out/初音未来_20261129.html"}' },
+    workingDirectory: 'D:/AI/ShineAI',
+    zh: true,
+  });
+  assert.equal(streamingTool.phase, 'tool');
+  assert.equal(streamingTool.waitingFirstReply, false);
+  assert.equal(streamingTool.label, '正在写入 初音未来_20261129.html');
+
+  const unresolvedGroup = deriveLiveFooterStatus({
+    groups: [
+      ...userOnly,
+      {
+        type: 'tool_group',
+        messages: [{ id: 'tu-1', toolUseId: 'call-1', role: 'tool_use', toolName: 'Read', toolInput: { file_path: 'craft-floor.md' } }],
+      },
+    ],
+    zh: true,
+  });
+  assert.equal(unresolvedGroup.phase, 'tool');
+  assert.equal(unresolvedGroup.label, '正在读取 craft-floor.md');
+
+  const thinking = deriveLiveFooterStatus({
+    groups: [
+      ...userOnly,
+      { type: 'message', message: { id: 'th-1', role: 'assistant', isThinking: true, content: '' } },
+    ],
+    zh: true,
+  });
+  assert.equal(thinking.phase, 'thinking');
+  assert.equal(thinking.label, '正在深度思考');
+
+  const generating = deriveLiveFooterStatus({
+    groups: [
+      ...userOnly,
+      { type: 'message', message: { id: 'a-1', role: 'assistant', content: 'Targeting the dynamic filename convention...' } },
+    ],
+    zh: true,
+  });
+  assert.equal(generating.phase, 'generating');
+  assert.equal(generating.label, '正在生成回复');
+});
+
 

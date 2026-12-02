@@ -291,12 +291,12 @@ html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-fil
   display: none !important;
 }
 
-/* ---- 等待模型响应 & 运行中底部贴士 ---- */
+/* ---- 等待模型响应 & WorkBuddy 风格底部常驻动态执行栏 ---- */
 .wb-waiting-placeholder {
   margin: 10px 0 4px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   padding: 0 2px;
 }
 
@@ -308,19 +308,20 @@ html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-fil
 }
 
 .wb-waiting-subline {
-  font-size: 13px;
-  color: var(--wbc-text-3, var(--color-text-muted));
+  font-size: var(--wbr-process-size, 13.5px);
+  color: var(--wbc-text-2, var(--color-text-secondary));
   line-height: 1.55;
-  animation: wb-waiting-fade 2.6s ease-in-out infinite;
 }
 
 .wb-live-tip,
 .wb-live-tip-row {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-top: 12px;
-  font-size: 13px;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 2px 0;
+  min-width: 0;
+  font-size: var(--wbr-process-size, 13.5px);
   line-height: 1.55;
   color: var(--wbc-text-3, var(--color-text-muted));
 }
@@ -329,15 +330,178 @@ html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-fil
   margin-top: 0;
 }
 
-.wb-live-tip-bar {
-  width: 2px;
-  height: 13px;
-  border-radius: 999px;
+.wb-live-status-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--wbc-text-3, var(--color-text-muted)) 55%, transparent);
+  min-width: 0;
+  max-width: 100%;
+  color: var(--wbc-text-2, var(--color-text-secondary));
+  font-weight: 450;
 }
 
-@keyframes wb-waiting-fade {
-  0%, 100% { opacity: 0.68; }
-  50% { opacity: 0.98; }
+.wb-live-spinner {
+  color: var(--wbc-text-2, var(--color-text-secondary));
+  animation: wb-live-spin 0.9s linear infinite;
+  transform-origin: 50% 50%;
 }
+
+.wb-live-action {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+.wb-live-elapsed {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--wbc-text-3, var(--color-text-muted));
+  font-weight: 400;
+}
+
+.wb-live-tip-bar {
+  width: 2px;
+  height: 12px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--wbc-text-3, var(--color-text-muted)) 42%, transparent);
+}
+
+.wb-live-tip-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wbc-text-3, var(--color-text-muted));
+  opacity: 0.88;
+}
+
+/* 克制的灰度流光扫过效果（WorkBuddy / Cursor 同款，浅色与深色自适应） */
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .wb-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    rgba(17, 17, 17, 0.62) 0%,
+    rgba(17, 17, 17, 0.62) 36%,
+    rgba(17, 17, 17, 0.98) 50%,
+    rgba(17, 17, 17, 0.62) 64%,
+    rgba(17, 17, 17, 0.62) 100%
+  );
+}
+
+html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    rgba(240, 242, 245, 0.56) 0%,
+    rgba(240, 242, 245, 0.56) 36%,
+    rgba(255, 255, 255, 0.98) 50%,
+    rgba(240, 242, 245, 0.56) 64%,
+    rgba(240, 242, 245, 0.56) 100%
+  );
+}
+
+.wb-shimmer-text {
+  background-size: 220% 100%;
+  background-position: 120% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: wb-text-shimmer 2.2s linear infinite;
+}
+
+/* 窄分栏（如同时开启副栏或右侧编辑器）自动收起次要贴士，保证旋转环与实时状态完整不挤压 */
+@container (max-width: 520px) {
+  .wb-live-tip .wb-live-tip-bar,
+  .wb-live-tip .wb-live-tip-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .wb-live-tip .wb-live-tip-bar,
+  .wb-live-tip .wb-live-tip-hint {
+    display: none;
+  }
+}
+
+@keyframes wb-live-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes wb-text-shimmer {
+  0% { background-position: 120% 0; }
+  100% { background-position: -120% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-live-spinner {
+    animation: none !important;
+  }
+  .wb-shimmer-text {
+    animation: none !important;
+    background-image: none !important;
+    -webkit-text-fill-color: currentColor !important;
+  }
+}
+
+/* ---- 瞬态断流熔断后的简洁提示卡片与一键继续按钮 ---- */
+.wb-recovery-exhausted-card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, 92%);
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--wbc-surface-2, var(--color-bg-tertiary));
+  border: 1px solid var(--wbc-border, rgba(127, 127, 127, 0.22));
+  color: var(--wbc-text-2, var(--color-text-secondary));
+  text-align: center;
+  line-height: 1.55;
+}
+
+.wb-recovery-exhausted-text {
+  word-break: break-word;
+}
+
+.wb-recovery-action-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.wb-recovery-continue-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--wbc-border, rgba(127, 127, 127, 0.28));
+  background: var(--color-bg-primary, #ffffff);
+  color: var(--wbc-text-1, var(--color-text-primary));
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.wb-recovery-continue-btn:hover:not(:disabled) {
+  background: var(--wbc-hover, var(--color-bg-hover));
+  border-color: color-mix(in srgb, var(--color-accent-blue, #0969da) 45%, transparent);
+}
+
+.wb-recovery-continue-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.wb-recovery-continue-err {
+  font-size: 12px;
+  color: var(--color-accent-red, #cf222e);
+}
+

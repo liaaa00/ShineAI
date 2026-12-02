@@ -117,6 +117,11 @@ declare global {
         move(sessionId:string,inputId:string,direction:'up'|'down'):Promise<{success:boolean;inputId?:string;error?:string}>;
         onChanged(callback:(state:InputFlowState)=>void):()=>void;
       };
+      streamRecovery: {
+        get(sessionId:string):Promise<{sessionId:string;active:boolean;attempt:number;maxAttempts:number;code:string|null;label:string|null;zhReason:string|null;enReason:string|null;retryAt:number|null;exhausted:boolean;version:number}|null>;
+        continue(sessionId:string):Promise<{success:boolean;mode?:string;error?:string}>;
+        onChanged(callback:(state:{sessionId:string;active:boolean;attempt:number;maxAttempts:number;code:string|null;label:string|null;zhReason:string|null;enReason:string|null;retryAt:number|null;exhausted:boolean;version:number})=>void):()=>void;
+      };
       startup: {
         launchContext():Promise<{managed:boolean;openingWindow:boolean;pending:boolean}>;
         get():Promise<StartupResult>;

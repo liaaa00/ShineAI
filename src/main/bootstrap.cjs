@@ -2,6 +2,9 @@
 // New development work starts here and in extensions/, not inside the recovered bundle.
 const fs = require('node:fs');
 const path = require('node:path');
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on?.('error', err => { if (err && err.code !== 'EPIPE') throw err; });
+}
 const { app, ipcMain } = require('electron');
 // Electron expects one privileged-scheme registration. The recovered client
 // registers its schemes separately; collect them with the development scheme.
@@ -64,6 +67,7 @@ if (!app.requestSingleInstanceLock()) { app.quit(); } else {
   app.on('second-instance', () => { const window = require('electron').BrowserWindow.getAllWindows().find(w => w.isVisible()); window?.show(); window?.focus(); });
   require('./extensions/retired-features.cjs').installRetiredFeaturePolicy(ipcMain);
   require('./extensions/session-collaboration.cjs').registerCollaborationSettings(ipcMain, config.userData);
+  require('./extensions/transient-stream-recovery.cjs').register(ipcMain);
   require('./index.js');
   registerSchemes([...schemes.values()]);
   protocol.registerSchemesAsPrivileged = registerSchemes;

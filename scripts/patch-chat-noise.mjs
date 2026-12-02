@@ -39,15 +39,20 @@ export function patchChatNoiseRenderer(source) {
   source = source.replace(narrationGuard, '');
 
   // ---- 以下按 WorkBuddy 的对话形态（metaFold）重做工具行 ----
-  if (source.includes('import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";')) {
+  if (source.includes('import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";')) {
+    source = replaceOnce(source,
+      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
+      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
+      'tool segment import live footer upgrade');
+  } else if (source.includes('import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";')) {
     source = replaceOnce(source,
       'import { describeToolGroup, summarizeToolSegment, runningToolSummary } from "./dev-tool-summary.mjs";',
-      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
+      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
       'tool segment import upgrade');
-  } else {
+  } else if (!source.includes('deriveLiveFooterStatus')) {
     source = replaceOnce(source,
       'import { describeToolGroup } from "./dev-tool-summary.mjs";',
-      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
+      'import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";',
       'tool segment import');
   }
 
@@ -99,8 +104,14 @@ export function patchChatNoiseRenderer(source) {
     source = replaceOnce(source,
 `      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-1.5 h-1.5 rounded-full bg-accent-purple/80 animate-pulse" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("bubble.thinking") }),`,
-`      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),`,
+`      wbRenderLiveSpinner(13),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),`,
       'live thinking no purple dot');
+  } else if (!source.includes('wb-thinking-live wb-shimmer-text')) {
+    source = replaceOnce(source,
+      '      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),',
+      '      wbRenderLiveSpinner(13),\n      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),',
+      'live thinking spinner and shimmer');
   }
   if (!source.includes('wb-thinking-block')) {
     source = replaceOnce(source,
@@ -231,10 +242,12 @@ export function patchChatNoiseRenderer(source) {
     '    const parts = [];\n    const groupSummary = describeToolGroup(operations);\n    if (groupSummary) parts.push(groupSummary);\n    if (failedCount > 0) parts.push(t2("toolGroup.failedCount", { count: failedCount }));\n    if (pendingCount > 0) parts.push(t2("toolGroup.pendingCount", { count: pendingCount }));\n    if (completedDuration) parts.push(completedDuration);\n    return parts.join(" · ");',
     '    return toolSegment.text;',
     'settled tool line');
-  source = replaceOnce(source,
-    '"data-expanded": expanded ? "true" : "false", children: [',
-    '"data-expanded": expanded ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
-    'tool line failed flag');
+  if (!source.includes('"data-failed": toolSegment.failed > 0 ? "true" : "false"')) {
+    source = replaceOnce(source,
+      'wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", children: [',
+      'wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
+      'tool line failed flag');
+  }
   source = replaceOnce(source,
     '/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/60 flex-shrink-0 opacity-70 group-hover:opacity-100", children: expanded ? "▼" : "▶" }),',
     '!effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),',
@@ -243,6 +256,17 @@ export function patchChatNoiseRenderer(source) {
     '          hasError && !isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-red/80 flex-shrink-0", children: "ERROR" }),\n          isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-yellow/80 flex-shrink-0", children: "MIXED" })',
     '          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` })',
     'tool line failure mark');
+
+  if (!source.includes('wb-tool-active-spinner') && !source.includes('function ShineStopButton(')) {
+    source = replaceOnce(source,
+      '"data-expanded": expanded ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
+      '"data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
+      'tool line active flag');
+    source = replaceOnce(source,
+      '          effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-2 h-2 border border-text-muted/50 border-t-transparent rounded-full animate-spin flex-shrink-0" }),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted flex-shrink-0 truncate", children: summaryLabel2 }),',
+      '          effectiveActive && wbRenderLiveSpinner(13, "wb-tool-active-spinner"),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-caption text-text-muted flex-shrink-0 truncate${effectiveActive ? " wb-shimmer-text" : ""}`, children: summaryLabel2 }),',
+      'tool line refined spinner and shimmer');
+  }
 
   // 7.1 标题行末尾的折叠箭头：WorkBuddy 的「运行命令 ˅」在文字右侧有个细箭头，
   //     展开时朝上、收起时朝下。上游用 ▼/▶ 文字符号，这里换成 SVG 箭头并加过渡。
@@ -257,6 +281,27 @@ export function patchChatNoiseRenderer(source) {
   //     这些 emoji 在不同系统上字形、基线、颜色都不一样，混在一列灰字里显得杂乱；
   //     WorkBuddy 全程用 1.5px 描边的单色线性图标。
   //     helper 放在 DEFAULT_STYLE 之后：那里已经在 lucide 图标作用域内，且只注入一次。
+  if (!source.includes('function wbRenderLiveSpinner(')) {
+    source = replaceOnce(source,
+      'const DEFAULT_STYLE = { icon: "🧰", color: "text-text-secondary", label: "Tool" };\n',
+      'const DEFAULT_STYLE = { icon: "🧰", color: "text-text-secondary", label: "Tool" };\n'
+      + '// WorkBuddy 风格细线缺口旋转刷新环：低对比度底轨 + 270° 圆头旋转弧线。\n'
+      + 'function wbRenderLiveSpinner(size = 13.5, extraClass = "") {\n'
+      + '  return /* @__PURE__ */ jsxRuntimeExports.jsxs("svg", {\n'
+      + '    width: size,\n'
+      + '    height: size,\n'
+      + '    viewBox: "0 0 16 16",\n'
+      + '    fill: "none",\n'
+      + '    "aria-hidden": true,\n'
+      + '    className: ("wb-live-spinner flex-shrink-0 " + extraClass).trim(),\n'
+      + '    children: [\n'
+      + '      /* @__PURE__ */ jsxRuntimeExports.jsx("circle", { cx: 8, cy: 8, r: 6, stroke: "currentColor", strokeOpacity: 0.2, strokeWidth: 1.75 }),\n'
+      + '      /* @__PURE__ */ jsxRuntimeExports.jsx("path", { d: "M14 8a6 6 0 0 0-6-6", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" })\n'
+      + '    ]\n'
+      + '  });\n'
+      + '}\n',
+      'live spinner svg helper');
+  }
   if (!source.includes('function wbToolIconOf(')) {
     source = replaceOnce(source,
       'const DEFAULT_STYLE = { icon: "🧰", color: "text-text-secondary", label: "Tool" };\n',
@@ -289,50 +334,74 @@ export function patchChatNoiseRenderer(source) {
       'tool row icon');
   }
 
-  // 8. 运行态等待占位、过程底部贴士 & 超长步骤滑动窗口收拢（WorkBuddy 极简克制风，不在会话框内重复渲染 ShineAI 标志）。
-  //    - 首包到达前：显示「已处理 Xs」+ 沉稳专业等待短句。
-  //    - 已有工具/步骤输出且仍在运行中：超过阈值自动将早先完成的步骤收拢为「已完成前 N 步 ˅」，底部显示左竖线实用贴士。
+  // 8. 运行态等待占位、底部常驻动态执行条 & 超长步骤滑动窗口收拢（WorkBuddy 极简克制风）。
+  //    - 首包到达前：显示「已处理 Xs」+「⟳ 等待模型响应 · Xs  |  沉稳状态说明」。
+  //    - 进入生成/工具执行后：底部常驻显示「⟳ 正在xxx · 1m 24s  |  实用贴士」，带旋转刷新环与柔和文字流光；一旦本轮结束/报错/停止立即收起。
   const nextWaitingBlock = `  const waitingPlaceholder = (() => {
-    if (!isStreaming) return null;
+    const liveFooterActive = Boolean((isStreaming || statusLive || sessionLive && status2 === "running") && status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted" && !pendingAskQuestion && !pendingPlanApproval);
+    if (!liveFooterActive) return null;
     const zh2 = instance.language.startsWith("zh");
-    const elapsedText = (zh2 ? "已处理 " : "Processed ") + (thinkingSeconds < 60 ? thinkingSeconds + "s" : Math.floor(thinkingSeconds / 60) + "m" + thinkingSeconds % 60 + "s");
-    const waitingBase = zh2 ? "等待模型响应" : "Waiting for model";
+    let turnUserTs = 0;
+    for (let i2 = displayMessageGroups.length - 1; i2 >= 0; i2--) {
+      const g2 = displayMessageGroups[i2];
+      if (g2.type === "message" && g2.message?.role === "user") {
+        const parsed2 = g2.message.timestamp ? new Date(g2.message.timestamp).getTime() : 0;
+        if (Number.isFinite(parsed2) && parsed2 > 0) turnUserTs = parsed2;
+        break;
+      }
+    }
+    const nowMs = liveNowTick || Date.now();
+    const turnElapsedSecs = turnUserTs > 0 && nowMs >= turnUserTs && nowMs - turnUserTs < 864e5 ? Math.floor((nowMs - turnUserTs) / 1e3) : 0;
+    const effectiveSeconds = Math.max(thinkingSeconds, turnElapsedSecs);
+    const elapsedShort = formatLiveElapsed(effectiveSeconds);
+    const elapsedText = (zh2 ? "已处理 " : "Processed ") + elapsedShort;
+    const liveStatus = deriveLiveFooterStatus({
+      groups: displayMessageGroups,
+      toolStatus: toolStatus2,
+      lastActivity,
+      workingDirectory,
+      zh: zh2
+    });
     const liveTipsZh = [
-      "在设置里可按需切换模型与推理强度，复杂任务更稳",
-      "执行过程中可直接发送新消息，会自动排队等待处理",
       "点右上角「副栏」可并排对照另一个会话，不打断当前任务",
+      "执行过程中可直接发送新消息，会自动排队等待处理",
+      "在设置里可按需切换模型与推理强度，复杂任务更稳",
       "按 Ctrl+K 可快速搜索命令、会话、Skill 与 MCP 设置",
       "展开任意步骤可查看命令输出与文件改动详情"
     ];
     const liveTipsEn = [
-      "You can queue follow-up messages while the assistant is running",
       "Open Split Pane to compare another session side by side",
+      "You can queue follow-up messages while the assistant is running",
       "Press Ctrl+K to jump across commands, sessions, skills, and settings",
       "Expand any step to inspect tool outputs and file diffs"
     ];
-    let waitingFirstReply = true;
-    for (let i = displayMessageGroups.length - 1; i >= 0; i--) {
-      const g2 = displayMessageGroups[i];
-      if (g2.type !== "message") { waitingFirstReply = false; break; }
-      if (g2.message.role !== "user") { waitingFirstReply = false; }
-      break;
-    }
-    const tipIndex = Math.floor(thinkingSeconds / 8);
-    if (waitingFirstReply) {
+    const tipIndex = Math.floor(effectiveSeconds / 8);
+    if (liveStatus.waitingFirstReply) {
       const hints = zh2 ? WAITING_HINTS_ZH : WAITING_HINTS_EN;
-      const hint = hints[Math.floor(thinkingSeconds / 4) % hints.length];
-      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", children: [
+      const hint = hints[Math.floor(effectiveSeconds / 4) % hints.length];
+      const waitingBase = zh2 ? "等待模型响应" : "Waiting for model";
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", "data-live-phase": liveStatus.phase, children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-waiting-elapsed", children: elapsedText }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-subline wb-live-tip-row", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
+            wbRenderLiveSpinner(13.5),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: waitingBase }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
+          ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: waitingBase + " · " + hint })
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: hint })
         ] })
       ] }, "waiting-model-placeholder");
     }
     const tips = zh2 ? liveTipsZh : liveTipsEn;
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip", "data-testid": "live-process-tip", children: [
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip", "data-testid": "live-process-tip", "data-live-phase": liveStatus.phase, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
+        wbRenderLiveSpinner(13.5),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: liveStatus.label }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
+      ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: tips[tipIndex % tips.length] })
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: tips[tipIndex % tips.length] })
     ] }, "live-process-tip");
   })();
   const liveProcessWindow = reactExports.useMemo(
@@ -346,7 +415,8 @@ export function patchChatNoiseRenderer(source) {
   if (source.includes('const waitingPlaceholder = (() => {')) {
     const wStart = source.indexOf('  const waitingPlaceholder = (() => {');
     const wEnd = source.indexOf('\n  const turnStartGroupIndex =', wStart);
-    if (wStart >= 0 && wEnd > wStart && source.slice(wStart, wEnd) !== nextWaitingBlock) {
+    const existingBlock = wStart >= 0 && wEnd > wStart ? source.slice(wStart, wEnd) : '';
+    if (wStart >= 0 && wEnd > wStart && existingBlock !== nextWaitingBlock && !existingBlock.includes('formatTransientRecoveryLabel(')) {
       source = source.slice(0, wStart) + nextWaitingBlock + source.slice(wEnd);
     }
   } else {

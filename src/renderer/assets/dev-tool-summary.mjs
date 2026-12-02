@@ -282,3 +282,151 @@ export function computeLiveProcessWindow(groups, { isLive = false, expandedTurns
   };
 }
 
+// 格式化运行耗时：60 秒内显示「12s」，超过 1 分钟显示「1m 24s」，配合 tabular-nums 跳秒不抖动。
+export function formatLiveElapsed(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}m ${rem}s`;
+}
+
+function extractTargetFromDetail(detail, workingDirectory) {
+  if (!detail || typeof detail !== 'string') return '';
+  const trimmed = detail.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      for (const field of FILE_FIELDS) {
+        if (typeof parsed?.[field] === 'string' && parsed[field].trim()) {
+          return basename(formatCompactFileChangePath(parsed[field], workingDirectory));
+        }
+      }
+    } catch {
+      const m = trimmed.match(/"(?:file_path|filePath|path|target_file|name)"\s*:\s*"([^"\\]+)"/);
+      if (m?.[1]) return basename(m[1]);
+    }
+    return '';
+  }
+  const cleaned = trimmed.replace(/^(?:tool_name|path|file)\s*:\s*/i, '').trim();
+  if (!cleaned || cleaned.startsWith('{') || cleaned.startsWith('[')) return '';
+  return objectText(cleaned) || '';
+}
+
+function hasUnresolvedToolCall(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  const resolvedIds = new Set();
+  for (const m of messages) {
+    if (m?.role === 'tool_result' && m.toolUseId) resolvedIds.add(m.toolUseId);
+  }
+  for (const m of messages) {
+    if (m?.role === 'tool_use') {
+      if (!m.toolUseId || !resolvedIds.has(m.toolUseId)) return true;
+    }
+  }
+  return false;
+}
+
+// WorkBuddy 风格底部常驻执行状态推导：
+//   - waiting：首包尚未到达 →「等待模型响应」
+//   - tool：工具正在执行或流式传输参数 →「正在写入 xxx.html / 正在运行命令 / …」
+//   - thinking：模型正在推理思考 →「正在深度思考」
+//   - generating：流式输出正文或步骤间推进 →「正在生成回复 / 正在推进下一步」
+export function deriveLiveFooterStatus({
+  groups,
+  toolStatus,
+  lastActivity,
+  workingDirectory,
+  zh = true,
+} = {}) {
+  const list = Array.isArray(groups) ? groups : [];
+  let lastUserIdx = -1;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const g = list[i];
+    if (g?.type === 'message' && g.message?.role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  const turnGroups = lastUserIdx >= 0 ? list.slice(lastUserIdx + 1) : list;
+
+  // 1. 实时工具状态（包括工具参数仍在流式生成、尚未落成消息组之前）
+  if (toolStatus && toolStatus.status && toolStatus.status !== 'completed') {
+    const toolName = toolStatus.toolName || '';
+    const spec = findSpec(toolName);
+    const target = spec.category === 'command' ? '' : extractTargetFromDetail(toolStatus.detail, workingDirectory);
+    if (zh) {
+      const base = target ? `${spec.action} ${target}` : (toolName ? spec.noObject : '执行工具操作');
+      return { phase: 'tool', waitingFirstReply: false, label: runningToolSummary(base) };
+    }
+    return {
+      phase: 'tool',
+      waitingFirstReply: false,
+      label: target ? `Running ${toolName || 'tool'} · ${target}` : `Running ${toolName || 'tool'}`,
+    };
+  }
+
+  // 2. 首包尚未到达
+  if (turnGroups.length === 0) {
+    return {
+      phase: 'waiting',
+      waitingFirstReply: true,
+      label: zh ? '等待模型响应' : 'Waiting for model',
+    };
+  }
+
+  const tail = turnGroups[turnGroups.length - 1];
+
+  // 3. 末尾消息组自身仍处于活跃工具执行中
+  if (tail?.type === 'tool_group' && (tail.isActive || hasUnresolvedToolCall(tail.messages))) {
+    const ops = (tail.messages || [])
+      .filter(m => m?.role === 'tool_use')
+      .map(m => ({ toolName: m.toolName, toolInput: m.toolInput }));
+    const summary = ops.length ? describeToolGroup(ops) : FALLBACK_SUMMARY;
+    return {
+      phase: 'tool',
+      waitingFirstReply: false,
+      label: zh ? runningToolSummary(summary) : 'Running tool step',
+    };
+  }
+
+  // 4. 正在深度思考
+  if (
+    (tail?.type === 'message' && tail.message?.isThinking && !String(tail.message?.content || '').trim()) ||
+    lastActivity?.type === 'thinking'
+  ) {
+    return {
+      phase: 'thinking',
+      waitingFirstReply: false,
+      label: zh ? '正在深度思考' : 'Thinking deeply',
+    };
+  }
+
+  // 5. 末尾是文件变更或刚跑完工具、正在衔接下一步
+  if (tail?.type === 'file_change' || tail?.type === 'tool_group') {
+    if (tail.type === 'file_change' && tail.isStreaming) {
+      const fp = tail.fileChange?.filePath || tail.message?.fileChange?.filePath || '';
+      const shortFile = fp ? basename(fp) : '';
+      return {
+        phase: 'tool',
+        waitingFirstReply: false,
+        label: zh ? (shortFile ? `正在写入 ${shortFile}` : '正在写入文件') : (shortFile ? `Writing ${shortFile}` : 'Writing file'),
+      };
+    }
+    return {
+      phase: 'generating',
+      waitingFirstReply: false,
+      label: zh ? '正在推进下一步' : 'Preparing next step',
+    };
+  }
+
+  // 6. 正在流式输出或继续生成回复正文
+  return {
+    phase: 'generating',
+    waitingFirstReply: false,
+    label: zh ? '正在生成回复' : 'Generating response',
+  };
+}
+
+

@@ -50,7 +50,11 @@ test('a waiting placeholder and live tip follow WorkBuddy style without conversa
   assert.ok(bundle.includes('waitingPlaceholder,\n                  /* @__PURE__ */ jsxRuntimeExports.jsx(\n                    SubAgentRoster,'), 'rendered after the message list');
   assert.match(css, /\.wb-waiting-placeholder\s*\{[^}]*flex-direction:\s*column/);
   assert.match(css, /\.wb-live-tip-bar\s*\{[^}]*width:\s*2px/);
+  assert.match(css, /\.wb-live-spinner\s*\{[^}]*wb-live-spin/, 'live spinner animation defined');
+  assert.match(css, /\.wb-shimmer-text\s*\{[\s\S]*?wb-text-shimmer/, 'shimmer text animation defined');
   assert.match(css, /html:not\(\.theme-light\)[^\{]*\{[\s\S]*?--wbc-bubble:/, 'dark theme defines WorkBuddy tokens');
+  assert.ok(bundle.includes('wbRenderLiveSpinner'), 'live spinner SVG helper in bundle');
+  assert.ok(bundle.includes('deriveLiveFooterStatus('), 'phase-aware live footer status in bundle');
   assert.ok(bundle.includes('wb-live-window-fold'), 'live sliding window fold control in bundle');
   assert.ok(bundle.includes('formatCompactFileChangePath(filePath, workingDirectory)'), 'file card uses compact relative path');
 });

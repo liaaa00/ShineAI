@@ -1,3 +1,4 @@
+import { createStreamRecoveryUI, formatTransientRecoveryLabel, formatTransientRecoveryHint, isTransientExhaustedMessage } from "./dev-stream-recovery.mjs";
 import { createSplitPaneUI, pickSecondaryCandidates, extractLatestAssistantSummary, formatSideChatHandoffText, toggleSplitPaneState, invokeContextSideChat } from "./dev-split-pane.mjs";
 import { createBrandIcons } from "./dev-brand-icons.mjs";
 import { createSessionAgentMenu } from "./dev-session-agent-menu.mjs";
@@ -18,7 +19,7 @@ import { createPetPersonaUI } from "./dev-pet-persona.mjs";
 import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } from "./dev-butler-overview.mjs";
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
-import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
+import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
@@ -153683,6 +153684,21 @@ const TOOL_STYLES = {
   spawn_agent: { icon: "🤖", color: "text-accent-blue", label: instance.t("conversationSessionToolbar:toolDisplay.spawnAgent") }
 };
 const DEFAULT_STYLE = { icon: "🧰", color: "text-text-secondary", label: "Tool" };
+// WorkBuddy 风格细线缺口旋转刷新环：低对比度底轨 + 270° 圆头旋转弧线。
+function wbRenderLiveSpinner(size = 13.5, extraClass = "") {
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("svg", {
+    width: size,
+    height: size,
+    viewBox: "0 0 16 16",
+    fill: "none",
+    "aria-hidden": true,
+    className: ("wb-live-spinner flex-shrink-0 " + extraClass).trim(),
+    children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("circle", { cx: 8, cy: 8, r: 6, stroke: "currentColor", strokeOpacity: 0.2, strokeWidth: 1.75 }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("path", { d: "M14 8a6 6 0 0 0-6-6", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" })
+    ]
+  });
+}
 // 工具行图标：按工具类型挑同族的线性图标，替代原先的 emoji。
 function wbToolIconOf(toolName, kind, legacy) {
   if (toolName === "Grep" || toolName === "grep" || toolName === "Glob" || toolName === "glob") return FolderOpen;
@@ -154618,6 +154634,16 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
           }
         ) });
       }
+      if (isTransientExhaustedMessage(message2)) {
+        return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-center my-2.5", "data-testid": "transient-recovery-exhausted-notice", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
+          className: "wb-recovery-exhausted-card",
+          style: { fontSize: `${Math.max(12.5, fontSize - 1)}px` },
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-recovery-exhausted-text", children: visibleSystemContent }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(TransientContinueAction, { sessionId: message2.sessionId, message: message2 })
+          ]
+        }) });
+      }
       return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-center my-2", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
         "span",
         {
@@ -154664,7 +154690,8 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     if (!isStreaming) return null;
     const elapsedLabel = thinkingElapsed >= 60 ? `${Math.floor(thinkingElapsed / 60)}m ${thinkingElapsed % 60}s` : `${thinkingElapsed}s`;
     return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-start mb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-caption text-text-muted/70", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),
+      wbRenderLiveSpinner(13),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),
       thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
         "· ",
         elapsedLabel
@@ -204807,7 +204834,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
     () => showLiveToolPreview ? getCollapsedLiveSummary(operations, effectiveActive) : "",
     [showLiveToolPreview, operations, effectiveActive]
   );
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "button",
       {
@@ -204816,8 +204843,8 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
         className: "w-full text-left py-0.5 px-0 flex items-center gap-1.5 min-w-0 hover:text-text-secondary transition-colors group",
         children: [
           !effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),
-          effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-2 h-2 border border-text-muted/50 border-t-transparent rounded-full animate-spin flex-shrink-0" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted flex-shrink-0 truncate", children: summaryLabel2 }),
+          effectiveActive && wbRenderLiveSpinner(13, "wb-tool-active-spinner"),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-caption text-text-muted flex-shrink-0 truncate${effectiveActive ? " wb-shimmer-text" : ""}`, children: summaryLabel2 }),
           !effectiveActive && visibleToolEntries.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-tool-pills flex items-center gap-1 flex-shrink min-w-0 overflow-hidden", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted/80", children: "·" }),
             visibleToolEntries.map(([name2, count]) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -253472,6 +253499,7 @@ function formatRollbackFileChange(change) {
 const interactivePanelTimeoutMinutes = Math.round(INTERACTIVE_TOOL_TIMEOUT_MS / 6e4);
 const InteractivePanelExpiredNotice = ({ label: label2 }) => /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-center my-2 px-4", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-full max-w-2xl rounded-lg border border-border bg-bg-secondary/60 px-3 py-2", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted", children: label2 }) }) });
 const {useSendPreview,SendPreview}=createSendPreviewUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});
+const { useStreamRecovery, TransientContinueAction } = createStreamRecoveryUI({ React: reactExports, jsx: jsxRuntimeExports, language: () => instance.language });
 const TaskProgressUI = createTaskProgressUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});
 import { createReadingViewport } from './dev-reading-position.mjs';
 const ReadingViewport = createReadingViewport(reactExports);
@@ -253502,6 +253530,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     loadOlderMessages
   } = useConversation(sessionId);
   const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);
+  const streamRecovery = useStreamRecovery(sessionId);
   const [resuming, setResuming] = reactExports.useState(false);
   const [startingFresh, setStartingFresh] = reactExports.useState(false);
   const [pendingInsert, setPendingInsert] = reactExports.useState(void 0);
@@ -254303,46 +254332,84 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     );
   }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId, pagingMeta]);
   const waitingPlaceholder = (() => {
-    if (!isStreaming) return null;
+    const recoveringActive = Boolean(streamRecovery?.active);
+    const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || sessionLive && status2 === "running") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);
+    if (!liveFooterActive) return null;
     const zh2 = instance.language.startsWith("zh");
-    const elapsedText = (zh2 ? "已处理 " : "Processed ") + (thinkingSeconds < 60 ? thinkingSeconds + "s" : Math.floor(thinkingSeconds / 60) + "m" + thinkingSeconds % 60 + "s");
-    const waitingBase = zh2 ? "等待模型响应" : "Waiting for model";
+    let turnUserTs = 0;
+    for (let i2 = displayMessageGroups.length - 1; i2 >= 0; i2--) {
+      const g2 = displayMessageGroups[i2];
+      if (g2.type === "message" && g2.message?.role === "user") {
+        const parsed2 = g2.message.timestamp ? new Date(g2.message.timestamp).getTime() : 0;
+        if (Number.isFinite(parsed2) && parsed2 > 0) turnUserTs = parsed2;
+        break;
+      }
+    }
+    const nowMs = liveNowTick || Date.now();
+    const turnElapsedSecs = turnUserTs > 0 && nowMs >= turnUserTs && nowMs - turnUserTs < 864e5 ? Math.floor((nowMs - turnUserTs) / 1e3) : 0;
+    const effectiveSeconds = Math.max(thinkingSeconds, turnElapsedSecs);
+    const elapsedShort = formatLiveElapsed(effectiveSeconds);
+    const elapsedText = (zh2 ? "已处理 " : "Processed ") + elapsedShort;
+    const liveStatus = deriveLiveFooterStatus({
+      groups: displayMessageGroups,
+      toolStatus: toolStatus2,
+      lastActivity,
+      workingDirectory,
+      zh: zh2
+    });
     const liveTipsZh = [
-      "在设置里可按需切换模型与推理强度，复杂任务更稳",
-      "执行过程中可直接发送新消息，会自动排队等待处理",
       "点右上角「副栏」可并排对照另一个会话，不打断当前任务",
+      "执行过程中可直接发送新消息，会自动排队等待处理",
+      "在设置里可按需切换模型与推理强度，复杂任务更稳",
       "按 Ctrl+K 可快速搜索命令、会话、Skill 与 MCP 设置",
       "展开任意步骤可查看命令输出与文件改动详情"
     ];
     const liveTipsEn = [
-      "You can queue follow-up messages while the assistant is running",
       "Open Split Pane to compare another session side by side",
+      "You can queue follow-up messages while the assistant is running",
       "Press Ctrl+K to jump across commands, sessions, skills, and settings",
       "Expand any step to inspect tool outputs and file diffs"
     ];
-    let waitingFirstReply = true;
-    for (let i = displayMessageGroups.length - 1; i >= 0; i--) {
-      const g2 = displayMessageGroups[i];
-      if (g2.type !== "message") { waitingFirstReply = false; break; }
-      if (g2.message.role !== "user") { waitingFirstReply = false; }
-      break;
+    const tipIndex = Math.floor(effectiveSeconds / 8);
+    if (recoveringActive) {
+      const recLabel = formatTransientRecoveryLabel(streamRecovery, zh2);
+      const recHint = formatTransientRecoveryHint(streamRecovery, zh2);
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip wb-live-tip--recovering", "data-testid": "live-process-tip", "data-live-phase": "recovering", "data-recovery-attempt": String(streamRecovery.attempt || 0), children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
+          wbRenderLiveSpinner(13.5),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: recLabel }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: recHint })
+      ] }, "live-process-tip");
     }
-    const tipIndex = Math.floor(thinkingSeconds / 8);
-    if (waitingFirstReply) {
+    if (liveStatus.waitingFirstReply) {
       const hints = zh2 ? WAITING_HINTS_ZH : WAITING_HINTS_EN;
-      const hint = hints[Math.floor(thinkingSeconds / 4) % hints.length];
-      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", children: [
+      const hint = hints[Math.floor(effectiveSeconds / 4) % hints.length];
+      const waitingBase = zh2 ? "等待模型响应" : "Waiting for model";
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", "data-live-phase": liveStatus.phase, children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-waiting-elapsed", children: elapsedText }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-subline wb-live-tip-row", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
+            wbRenderLiveSpinner(13.5),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: waitingBase }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
+          ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: waitingBase + " · " + hint })
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: hint })
         ] })
       ] }, "waiting-model-placeholder");
     }
     const tips = zh2 ? liveTipsZh : liveTipsEn;
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip", "data-testid": "live-process-tip", children: [
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip", "data-testid": "live-process-tip", "data-live-phase": liveStatus.phase, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
+        wbRenderLiveSpinner(13.5),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: liveStatus.label }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
+      ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: tips[tipIndex % tips.length] })
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: tips[tipIndex % tips.length] })
     ] }, "live-process-tip");
   })();
   const liveProcessWindow = reactExports.useMemo(

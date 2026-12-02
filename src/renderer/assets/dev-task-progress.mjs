@@ -27,7 +27,7 @@ export function displayToolName(value, zh = true) {
   return aliases[short(value).toLowerCase()] || (/browser/i.test(value) ? '操作浏览器' : '调用工具');
 }
 
-const TURN_ERROR_RE = /^(?:API Error:\s*\d{3}\b|API Error:|Error:\s*(?:400|401|403|404|408|429|500|502|503|504|529)\b|Initialization failed:|会话启动失败|请求失败|Not logged in\s*·)/i;
+const TURN_ERROR_RE = /^(?:API Error:\s*\d{3}\b|API Error:|Error:\s*(?:400|401|403|404|408|429|499|500|502|503|504|529)\b|Initialization failed:|会话启动失败|请求失败|Not logged in\s*·|⚠️\s*上游服务连接连续中断|⚠️\s*Upstream connection interrupted repeatedly)/i;
 
 export function isTurnErrorMessage(message) {
   if (!message || typeof message !== 'object') return false;
