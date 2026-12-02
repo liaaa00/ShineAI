@@ -120,6 +120,24 @@ export function patchButlerRenderer(s) {
   s = once(s, 'jsxRuntimeExports.jsx("span", { className: "truncate text-xs font-medium text-text-primary", children: item.title })', 'jsxRuntimeExports.jsx("span", { "data-task-title": true, className: "truncate text-xs font-medium text-text-primary", children: item.title })');
   s = once(s, 'jsxRuntimeExports.jsx("span", { children: item.statusLabel })', 'jsxRuntimeExports.jsx("span", { "data-task-status": true, children: item.statusLabel })');
   s = once(s, 'function sortDashboardItems(left, right) {\n  if (left.interventionCount', 'function sortDashboardItems(left, right) {\n  if ((left.statusKind === "waiting") !== (right.statusKind === "waiting")) return left.statusKind === "waiting" ? -1 : 1;\n  if (left.interventionCount');
+  // Compact pet popover opens directly into Xiaoguang chat without old daily-brief noise or deck clutter.
+  const butlerStart = s.indexOf('function ButlerAssistantChatWindow(');
+  const butlerEnd = butlerStart >= 0 ? s.indexOf('function ButlerAssistantPanel(', butlerStart) : -1;
+  if (butlerStart < 0 || butlerEnd <= butlerStart) throw Error('Missing ButlerAssistantChatWindow boundary');
+  {
+    let chat = s.slice(butlerStart, butlerEnd);
+    if (!chat.includes('const chatMessages = compact && !searchOpen')) {
+      chat = once(
+        chat,
+        '  const compact = variant === "compact";\n  const shouldShowOperationDeck = messages2.length <= 1 && visibleActions.length === 0;',
+        '  const compact = variant === "compact";\n  const chatMessages = compact && !searchOpen\n    ? messages2.filter(message => message.role !== "assistant" || message.metadata?.source !== "daily-brief")\n    : messages2;\n  const shouldShowOperationDeck = !compact && messages2.length <= 1 && visibleActions.length === 0;'
+      );
+      chat = once(chat, '          messages2.map((message2) => {', '          chatMessages.map((message2) => {');
+      chat = once(chat, '    !searchOpen && !shouldShowOperationDeck && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-t border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-2 pt-2"', '    !compact && !searchOpen && !shouldShowOperationDeck && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-t border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-2 pt-2"');
+      chat = once(chat, '              placeholder: compact ? t2("assistant.composerPlaceholderCompact") : t2("assistant.composerPlaceholder"),', '              autoFocus: compact,\n              placeholder: compact ? t2("assistant.composerPlaceholderCompact") : t2("assistant.composerPlaceholder"),');
+      s = s.slice(0, butlerStart) + chat + s.slice(butlerEnd);
+    }
+  }
   return s;
 }
 export function patchButlerHtml(s) {
@@ -165,6 +183,11 @@ export function patchButlerFloat(s) {
   s = once(s, '    dragStateRef.current = state;\n    try {', '    dragStateRef.current = state;\n    window.dispatchEvent(new Event("butler-float-drag-change"));\n    try {');
   const badge = '                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded bg-accent-green/25 px-1.5 py-0.5 text-tiny text-accent-green", children: t("floatWindow.badge") })';
   if (s.includes(badge)) s = once(s, badge, '                  null');
+  s = once(
+    s,
+    '      if (next) setActiveTab("overview");\n      return next;\n    });\n  }, []);',
+    '      if (next) setActiveTab(assistantEnabled ? "chat" : "overview");\n      return next;\n    });\n  }, [assistantEnabled]);'
+  );
   return s;
 }
 export function patchButlerFiles() {

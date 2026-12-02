@@ -405,6 +405,43 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   height: min(560px, calc(100dvh - 100px));
 }
 
+/* The pet chat is embedded in a height-limited dialog beside the avatar. */
+.shine-reminder-panel > :first-child { flex: none; }
+.shine-reminder-panel > :has(> [data-shine-butler-chat-header]) {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+.shine-reminder-panel [data-shine-butler-chat-header] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  flex: none;
+}
+.shine-reminder-panel [data-shine-butler-chat-header] .truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shine-reminder-panel [data-shine-butler-chat-header] > :last-child { min-width: 0; }
+.shine-reminder-panel [data-shine-butler-chat-header] > :last-child > :first-child { flex: 1; }
+.shine-reminder-panel [data-shine-butler-chat-header] ~ .overflow-y-auto {
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.shine-reminder-panel [data-testid="butler-capability-rail"] {
+  align-items: center;
+  min-width: 0;
+}
+.shine-reminder-panel [data-testid="butler-capability-rail"] button {
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: start;
+}
+.shine-reminder-panel textarea { min-inline-size: 0; }
+
 .shine-reminder-toast {
   width: min(320px, calc(100vw - 32px));
 }

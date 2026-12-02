@@ -373205,7 +373205,10 @@ function ButlerAssistantChatWindow({ variant = "compact" }) {
     }
   };
   const compact = variant === "compact";
-  const shouldShowOperationDeck = messages2.length <= 1 && visibleActions.length === 0;
+  const chatMessages = compact && !searchOpen
+    ? messages2.filter(message => message.role !== "assistant" || message.metadata?.source !== "daily-brief")
+    : messages2;
+  const shouldShowOperationDeck = !compact && messages2.length <= 1 && visibleActions.length === 0;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `flex min-h-0 flex-col ${compact ? "h-[520px]" : "h-full"}`, children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-butler-chat-header": "true", className: "flex items-center justify-between gap-2 border-b border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-3 py-2", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 items-center gap-2", children: [
@@ -373326,7 +373329,7 @@ function ButlerAssistantChatWindow({ variant = "compact" }) {
               }
             ) })
           ] }),
-          messages2.map((message2) => {
+          chatMessages.map((message2) => {
             const executionSummary = extractExecutionSummary(message2);
             return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-2", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(MessageBubble, { message: message2 }),
@@ -373383,7 +373386,7 @@ function ButlerAssistantChatWindow({ variant = "compact" }) {
         children: error2
       }
     ),
-    !searchOpen && !shouldShowOperationDeck && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-t border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-2 pt-2", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+    !compact && !searchOpen && !shouldShowOperationDeck && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-t border-[color:var(--v2-border-default)] bg-[var(--v2-bg-elevated)] px-2 pt-2", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
       ButlerPetPromptRail,
       {
         showPet: true,
@@ -373452,6 +373455,7 @@ function ButlerAssistantChatWindow({ variant = "compact" }) {
                   handleSubmit(event2);
                 }
               },
+              autoFocus: compact,
               placeholder: compact ? t2("assistant.composerPlaceholderCompact") : t2("assistant.composerPlaceholder"),
               rows: 2,
               className: "min-h-[56px] max-h-[140px] flex-1 resize-none overflow-y-auto rounded-lg border border-[color:var(--v2-border-default)] bg-[var(--v2-bg-input)] px-3 py-2 text-sm leading-relaxed text-[var(--v2-text-primary)] outline-none placeholder:text-[var(--v2-text-muted)] focus:border-[color:var(--v2-accent-border)]"

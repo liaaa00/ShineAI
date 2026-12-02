@@ -637,10 +637,10 @@ function ButlerFloatWindow() {
     setShowAvatarMenu(false);
     setShowPopover((prev) => {
       const next = !prev;
-      if (next) setActiveTab("overview");
+      if (next) setActiveTab(assistantEnabled ? "chat" : "overview");
       return next;
     });
-  }, []);
+  }, [assistantEnabled]);
   const handleAvatarClick = reactExports.useCallback((event) => {
     event.stopPropagation();
     if (suppressNextFloatClickRef.current) {
