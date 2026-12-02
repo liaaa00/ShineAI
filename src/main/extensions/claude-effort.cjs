@@ -2,6 +2,35 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const dirtyEffort = Symbol('pending Claude effort update');
+const ownedProcesses = new WeakMap();
+function trackQueryProcess(adapter, id, options) {
+  let sessions = ownedProcesses.get(adapter);
+  if (!sessions) { sessions = new Map(); ownedProcesses.set(adapter, sessions); }
+  const customSpawn = options.spawnClaudeCodeProcess;
+  options.spawnClaudeCodeProcess = spec => {
+    const child = customSpawn ? customSpawn(spec) : require('node:child_process').spawn(spec.command, spec.args, {
+      cwd: spec.cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    });
+    if (!customSpawn && child.stderr) child.stderr.on('data', bytes => options.stderr?.(bytes.toString()));
+    let children = sessions.get(id);
+    if (!children) { children = new Set(); sessions.set(id, children); }
+    children.add(child);
+    const remove = () => { children.delete(child); if (!children.size && sessions.get(id) === children) sessions.delete(id); };
+    child.once('exit', remove);
+    child.once('error', remove);
+    return child;
+  };
+}
+function stopOwnedQueryProcesses(adapter, id) {
+  const children = ownedProcesses.get(adapter)?.get(id);
+  if (!children) return;
+  for (const child of children) {
+    if (child.exitCode !== null || child.signalCode != null) continue;
+    // User stop only: bypass the SDK's Windows 2s + 5s graceful-close delay.
+    // Use the actual owned ChildProcess object, never a process-name lookup.
+    child.kill('SIGKILL');
+  }
+}
 const levels = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 function normalizeEffort(value) {
   if (value == null || value === '') return undefined;
@@ -59,6 +88,7 @@ function attachAdaptiveShim(options) {
 }
 function configureQueryOptions(adapter, id, config, options) {
   require('./claude-auth.cjs').configureAuthentication(config, options);
+  trackQueryProcess(adapter, id, options);
   const env = { ...options.env };
   const settings = options.settings || {};
   const settingsEnv = { ...settings.env };
@@ -122,4 +152,4 @@ async function synchronizeBeforeInput(adapter, id) {
   }
   delete config[dirtyEffort];
 }
-module.exports = { normalizeEffort, selectedEffort, requiresAdaptiveThinkingOverride, configureQueryOptions, setSessionEffort, synchronizeBeforeInput };
+module.exports = { trackQueryProcess, stopOwnedQueryProcesses, normalizeEffort, selectedEffort, requiresAdaptiveThinkingOverride, configureQueryOptions, setSessionEffort, synchronizeBeforeInput };

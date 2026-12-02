@@ -149478,9 +149478,11 @@ function useConversation(sessionId) {
     try {
       const abortSession2 = window.shineAI.session.abortSession;
       if (!abortSession2) throw new Error("abortSession API unavailable");
-      await abortSession2(sessionIdRef.current);
+      const result = await abortSession2(sessionIdRef.current);
+      if (result?.success === false) throw new Error(result.error || "Stop request failed");
     } catch (err) {
       console.error("[useConversation] Failed to abort session:", err);
+      throw err;
     }
   }, []);
   const rollbackDryRun = reactExports.useCallback(async (targetMessageId) => {
@@ -153685,6 +153687,20 @@ const TOOL_STYLES = {
 };
 const DEFAULT_STYLE = { icon: "🧰", color: "text-text-secondary", label: "Tool" };
 // WorkBuddy 风格细线缺口旋转刷新环：低对比度底轨 + 270° 圆头旋转弧线。
+function ShineStopButton({ onStop, label, title }) {
+  const [stopping, setStopping] = reactExports.useState(false);
+  const [error, setError] = reactExports.useState("");
+  const pending = reactExports.useRef(false);
+  const zh = instance.language.startsWith("zh");
+  const caption = stopping ? (zh ? "正在停止…" : "Stopping…") : label;
+  return jsxRuntimeExports.jsxs("div", { "data-testid": "stop-generating-row", children: [
+    jsxRuntimeExports.jsxs("button", { type: "button", "aria-label": caption, "aria-busy": stopping, disabled: stopping, title: stopping ? caption : title, "data-stop-tip": caption,
+      onClick: async () => { if(pending.current)return; pending.current=true;setStopping(true);setError("");try{await onStop();}catch(e){setError(zh?"停止失败，请重试":"Could not stop. Please retry");}finally{pending.current=false;setStopping(false);} },
+      children: [jsxRuntimeExports.jsx("span", {className:"shine-stop-square", "aria-hidden":true})] }),
+    stopping && jsxRuntimeExports.jsx("span", {className:"shine-stop-feedback",role:"status",children:caption}),
+    error && jsxRuntimeExports.jsx("span", {className:"shine-stop-feedback",role:"alert",children:error})
+  ] });
+}
 function wbRenderLiveSpinner(size = 13.5, extraClass = "") {
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("svg", {
     width: size,
@@ -154690,7 +154706,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     if (!isStreaming) return null;
     const elapsedLabel = thinkingElapsed >= 60 ? `${Math.floor(thinkingElapsed / 60)}m ${thinkingElapsed % 60}s` : `${thinkingElapsed}s`;
     return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-start mb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-caption text-text-muted/70", children: [
-      wbRenderLiveSpinner(13),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),
       thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
         "· ",
@@ -196410,8 +196426,8 @@ const SessionToolbar = ({
   }, [enabledProviders, currentProvider]);
   const currentModel = reactExports.useMemo(() => {
     if (draft) return (draft.model || "").trim();
-    return initData?.model || currentProvider?.defaultModel || "";
-  }, [draft, initData?.model, currentProvider]);
+    return initData?.model || currentSession?.config?.model || currentSession?.config?.builtinModelId || currentProvider?.defaultModel || "";
+  }, [draft, initData?.model, currentSession?.config?.model, currentSession?.config?.builtinModelId, currentProvider]);
   const hasCodexMaxReasoningEffortModel = isCodexSession && supportsReasoningEffortMax(currentModel);
   const hasOpenAiApiMaxReasoningEffortModel = isOpenAiApiSession && supportsReasoningEffortMax(currentModel);
   const reasoningEffortOptions = reactExports.useMemo(() => {
@@ -196436,10 +196452,11 @@ const SessionToolbar = ({
     };
     pushModel(initData?.model);
     pushModel(draft?.model);
+    pushModel(currentModel);
     pushModel(currentProvider?.defaultModel);
     currentProvider?.availableModels?.forEach(pushModel);
     return options2;
-  }, [currentProvider, initData?.model, draft?.model]);
+  }, [currentProvider, initData?.model, draft?.model, currentModel]);
   const filteredModelOptions = reactExports.useMemo(() => {
     const q2 = modelFilter.trim().toLowerCase();
     if (!q2) return modelOptions;
@@ -201422,8 +201439,8 @@ const MessageInput = ({
     return groups2;
   }, [enabledProviders]);
   const currentModel = reactExports.useMemo(() => {
-    return initData?.model || currentProvider?.defaultModel || "";
-  }, [initData?.model, currentProvider]);
+    return initData?.model || currentSession?.config?.model || currentSession?.config?.builtinModelId || currentProvider?.defaultModel || "";
+  }, [initData?.model, currentSession?.config?.model, currentSession?.config?.builtinModelId, currentProvider]);
   const providerSubmenuProvider = reactExports.useMemo(() => {
     if (!providerSubmenu) return null;
     return providers.find((p2) => p2.id === providerSubmenu.providerId) || null;
@@ -201722,7 +201739,7 @@ const MessageInput = ({
       setText("");
       setSpawnForm({
         providerId: currentProvider?.id || "",
-        model: initData?.model || currentProvider?.defaultModel || "",
+        model: currentModel,
         task: ""
       });
       setSlashOverlay("spawn");
@@ -204843,7 +204860,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
         className: "w-full text-left py-0.5 px-0 flex items-center gap-1.5 min-w-0 hover:text-text-secondary transition-colors group",
         children: [
           !effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),
-          effectiveActive && wbRenderLiveSpinner(13, "wb-tool-active-spinner"),
+          effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: "wb-tool-icon flex-shrink-0", "aria-hidden": true }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-caption text-text-muted flex-shrink-0 truncate${effectiveActive ? " wb-shimmer-text" : ""}`, children: summaryLabel2 }),
           !effectiveActive && visibleToolEntries.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-tool-pills flex items-center gap-1 flex-shrink min-w-0 overflow-hidden", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted/80", children: "·" }),
@@ -257029,16 +257046,8 @@ return elements;
                     onSend: sendWithSmartScheduling,
                     disabled: !canSend,
                     allowInputWhileSending: canAbortCurrentTurn,
-                    stopAction: canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {
-                      "data-testid": "stop-generating-row",
-                      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
-                        type: "button",
-                        "aria-label": t2("composer.stopGenerating"),
-                        title: t2("composer.stopThinking") || t2("composer.stopGenerating"),
-                        "data-stop-tip": t2("composer.stopGenerating"),
-                        onClick: abortSession,
-                        children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-stop-square", "aria-hidden": true })]
-                      })
+                    stopAction: canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx(ShineStopButton, {
+                      onStop: abortSession, label: t2("composer.stopGenerating"), title: t2("composer.stopThinking") || t2("composer.stopGenerating")
                     }),
                     pendingInsert,
                     onPendingInsertHandled: () => setPendingInsert(void 0),

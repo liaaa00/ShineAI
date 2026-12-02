@@ -322,7 +322,7 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   transform: scale(0.92);
 }
 
-[data-composer-actions] [data-testid="stop-generating-row"] span {
+[data-composer-actions] [data-testid="stop-generating-row"] .shine-stop-square {
   width: 0.625rem;
   height: 0.625rem;
   border-radius: 2.5px;
@@ -330,7 +330,7 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   transition: transform 120ms ease;
 }
 
-[data-composer-actions] [data-testid="stop-generating-row"] button:hover span {
+[data-composer-actions] [data-testid="stop-generating-row"] button:hover .shine-stop-square {
   transform: scale(1.06);
 }
 
@@ -441,6 +441,14 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   line-height: 1.5;
 }
 
+
+/* Stop acknowledgement stays visible while the actual abort request is pending. */
+[data-testid="stop-generating-row"] { position: relative; }
+.shine-stop-feedback { position:absolute; bottom:calc(100% + 8px); right:0; white-space:nowrap; padding:4px 8px; border-radius:6px; background:var(--color-bg-secondary); color:var(--color-text-secondary); font-size:12px; pointer-events:none; }
+[data-testid="stop-generating-row"] button[aria-busy="true"] { opacity:.65; cursor:wait; }
+/* A live conversation has one animated focus: its bottom status line. */
+[data-shine-transcript] .wb-tool-group .animate-spin,
+[data-shine-transcript] .wb-thinking-block .animate-spin { animation:none!important; }
 
 /* Explicit manual-mode collaboration toggle chip in composer toolbar. */
 [data-shine-composer] [data-shine-collaboration-chip] {
