@@ -24,6 +24,87 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
     0 12px 32px -6px rgba(15, 23, 42, 0.10)) !important;
 }
 
+/* A canvas drawer is already inset; avoid spending another full-page gutter
+   around its conversation and composer. */
+[data-drawer-conversation] {
+  --wbr-gutter: 12px;
+}
+
+/* Measure the card, not the desktop viewport: workbench drawers and split
+   panes can be narrow even in a maximized window. */
+[data-shine-composer] {
+  container-type: inline-size;
+  container-name: shine-composer;
+  min-width: 0;
+}
+
+@container shine-composer (max-width: 600px) {
+  [data-shine-composer] > div:has(> textarea) {
+    flex-wrap: wrap;
+    align-items: center !important;
+    column-gap: 4px;
+    row-gap: 4px;
+  }
+
+  [data-shine-composer] > div > textarea {
+    flex: 1 0 100%;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    min-height: 64px;
+  }
+
+  /* Translation remains accessible, below the full-width writing area. */
+  [data-shine-composer] > div:has(> textarea) > div {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+    margin-right: auto;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  [data-shine-composer] [data-composer-tools] {
+    flex: 0 1 auto;
+    width: 100%;
+    min-width: 0;
+  }
+
+  [data-shine-composer] [data-composer-tools] > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  [data-shine-composer] [data-composer-tools] button {
+    max-width: 100%;
+  }
+
+  [data-shine-composer] [data-composer-tools] button[data-shine-model-menu] {
+    min-width: 0;
+    max-width: min(100%, 220px);
+  }
+
+  [data-shine-composer] [data-composer-tools] button[data-shine-model-menu] > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-actions] {
+    align-self: stretch;
+    margin-left: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    min-height: 32px;
+  }
+}
+
 /* Align input row at the top so polish/image buttons sit cleanly top-right and placeholder aligns with bottom controls. */
 [data-shine-composer] > div:has(> textarea) {
   align-items: flex-start !important;
@@ -290,7 +371,6 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   max-width: calc(100vw - 16px);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 6px;
   border: 1px solid var(--shine-border-subtle, var(--color-border));
   border-radius: 12px;
   background: var(--shine-bg-surface, var(--color-bg-secondary));
@@ -298,6 +378,7 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
 }
 
 [data-shine-composer-popover="model"] {
+  padding: 6px;
   display: grid;
   align-content: start;
   gap: 3px;
@@ -359,6 +440,7 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   font-size: 0.8125rem;
   line-height: 1.5;
 }
+
 
 /* Explicit manual-mode collaboration toggle chip in composer toolbar. */
 [data-shine-composer] [data-shine-collaboration-chip] {

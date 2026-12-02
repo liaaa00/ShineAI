@@ -196637,7 +196637,8 @@ const SessionToolbar = ({
               ref: modePopoverRef,
               role: "dialog",
               "aria-label": instance.t("conversationSessionToolbar:sessionMode.title"),
-              className: "bg-bg-secondary border border-border rounded-xl shadow-[0_14px_32px_rgba(0,0,0,0.2)] py-1.5",
+              "data-shine-composer-popover": "mode",
+              className: "py-1.5",
               style: modePopoverStyle,
               onWheel: stopToolbarPopoverWheel,
               children: [
@@ -196736,7 +196737,8 @@ const SessionToolbar = ({
             ref: dirAccessPopoverRef,
             role: "dialog",
             "aria-label": instance.t("conversationSessionToolbar:directoryAccess.title"),
-            className: "bg-bg-secondary border border-border rounded-xl shadow-[0_14px_32px_rgba(0,0,0,0.2)] py-1.5",
+            "data-shine-composer-popover": "dir-access",
+            className: "py-1.5",
             style: dirAccessPopoverStyle,
             onWheel: stopToolbarPopoverWheel,
             children: [
@@ -197247,7 +197249,8 @@ const SessionToolbar = ({
             ref: morePopoverRef,
             role: "dialog",
             "aria-label": instance.t("conversationSessionToolbar:more.panelLabel"),
-            className: "bg-bg-secondary border border-border rounded-xl shadow-[0_14px_32px_rgba(0,0,0,0.2)] py-2 max-h-[min(360px,50vh)] overflow-y-auto",
+            "data-shine-composer-popover": "more",
+            className: "py-2 max-h-[min(360px,50vh)] overflow-y-auto",
             style: morePopoverStyle,
             onWheel: stopToolbarPopoverWheel,
             children: [
@@ -197557,7 +197560,9 @@ const SessionToolbar = ({
           "div",
           {
             ref: expertPopoverRef,
-            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",
+            role: "dialog",
+            "data-shine-composer-popover": "expert",
+            className: "py-1.5",
             style: expertPopoverStyle,
             onWheel: stopToolbarPopoverWheel,
             children: [
@@ -197735,7 +197740,9 @@ const SessionToolbar = ({
           "div",
           {
             ref: skillPopoverRef,
-            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",
+            role: "dialog",
+            "data-shine-composer-popover": "skill",
+            className: "py-1.5",
             style: skillPopoverStyle,
             onWheel: stopToolbarPopoverWheel,
             children: [
@@ -197959,7 +197966,8 @@ const SessionToolbar = ({
             ref: skillUsagePopoverRef,
             role: "dialog",
             "aria-label": instance.t("conversationSessionToolbar:skillUsage.title"),
-            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",
+            "data-shine-composer-popover": "skill-usage",
+            className: "py-1.5",
             style: skillUsagePopoverStyle,
             onWheel: stopToolbarPopoverWheel,
             children: [
@@ -197979,7 +197987,9 @@ const SessionToolbar = ({
           "div",
           {
             ref: mcpPopoverRef,
-            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",
+            role: "dialog",
+            "data-shine-composer-popover": "mcp",
+            className: "py-1.5",
             style: mcpPopoverStyle,
             onWheel: stopToolbarPopoverWheel,
             children: [
@@ -198071,7 +198081,9 @@ const SessionToolbar = ({
           "div",
           {
             ref: providerPopoverRef,
-            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",
+            role: "dialog",
+            "data-shine-composer-popover": "provider",
+            className: "py-1.5",
             style: providerPopoverStyle,
             onWheel: stopToolbarPopoverWheel,
             children: [

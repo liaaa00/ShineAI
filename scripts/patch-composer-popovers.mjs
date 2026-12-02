@@ -32,7 +32,7 @@ export function patchComposerPopovers(source) {
     if (!hook.includes(before) || !hook.includes(cleanup)) throw new Error('Composer position listeners changed');
     replace(hook, hook.replace(before, after).replace(cleanup, '      layoutObserver.disconnect();\n' + cleanup));
   }
-  if (source.includes('"data-shine-composer-popover": "memory"')) return source;
+  if (source.includes('"data-shine-composer-popover": "memory"')) return patchRemainingToolbarPopovers(source, newline);
   for (const [kind, ref, style, padding] of [
     ['model', 'modelPopoverRef', 'modelPopoverStyle', 'py-1'],
     ['memory', 'memoryPopoverRef', 'memoryPopoverStyle', 'py-1.5']
@@ -52,6 +52,34 @@ export function patchComposerPopovers(source) {
   replace('noneSafeToInject: "没有可安全注入的偏好。项目事实不会硬塞，需要时 Agent 会自己查。"', 'noneSafeToInject: "这次会话没有带入记忆。"');
   replace('popoverSubtitle: "A snapshot written when the session starts, not the memory store"', 'popoverSubtitle: "Memories included when this session started"');
   replace('noneSafeToInject: "No preference is safe to inject. Project facts are not forced in; the Agent looks them up when needed."', 'noneSafeToInject: "No memories were included in this session."');
+  return patchRemainingToolbarPopovers(source, newline);
+}
+
+function patchRemainingToolbarPopovers(source, newline) {
+  const once = (before, after) => {
+    before = before.replaceAll('\n', newline);
+    after = after.replaceAll('\n', newline);
+    if (source.includes(after)) return;
+    const start = source.indexOf(before);
+    if (start < 0 || start !== source.lastIndexOf(before)) throw new Error(`Composer toolbar popover anchor changed: ${before.slice(0, 120)}`);
+    source = source.slice(0, start) + after + source.slice(start + before.length);
+  };
+  once(`ref: skillPopoverRef,\n            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",\n            style: skillPopoverStyle,`,
+    `ref: skillPopoverRef,\n            role: "dialog",\n            "data-shine-composer-popover": "skill",\n            className: "py-1.5",\n            style: skillPopoverStyle,`);
+  once(`ref: mcpPopoverRef,\n            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",\n            style: mcpPopoverStyle,`,
+    `ref: mcpPopoverRef,\n            role: "dialog",\n            "data-shine-composer-popover": "mcp",\n            className: "py-1.5",\n            style: mcpPopoverStyle,`);
+  once(`ref: providerPopoverRef,\n            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",\n            style: providerPopoverStyle,`,
+    `ref: providerPopoverRef,\n            role: "dialog",\n            "data-shine-composer-popover": "provider",\n            className: "py-1.5",\n            style: providerPopoverStyle,`);
+  once(`ref: morePopoverRef,\n            role: "dialog",\n            "aria-label": instance.t("conversationSessionToolbar:more.panelLabel"),\n            className: "bg-bg-secondary border border-border rounded-xl shadow-[0_14px_32px_rgba(0,0,0,0.2)] py-2 max-h-[min(360px,50vh)] overflow-y-auto",\n            style: morePopoverStyle,`,
+    `ref: morePopoverRef,\n            role: "dialog",\n            "aria-label": instance.t("conversationSessionToolbar:more.panelLabel"),\n            "data-shine-composer-popover": "more",\n            className: "py-2 max-h-[min(360px,50vh)] overflow-y-auto",\n            style: morePopoverStyle,`);
+  once(`ref: expertPopoverRef,\n            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",\n            style: expertPopoverStyle,`,
+    `ref: expertPopoverRef,\n            role: "dialog",\n            "data-shine-composer-popover": "expert",\n            className: "py-1.5",\n            style: expertPopoverStyle,`);
+  once(`ref: skillUsagePopoverRef,\n            role: "dialog",\n            "aria-label": instance.t("conversationSessionToolbar:skillUsage.title"),\n            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",\n            style: skillUsagePopoverStyle,`,
+    `ref: skillUsagePopoverRef,\n            role: "dialog",\n            "aria-label": instance.t("conversationSessionToolbar:skillUsage.title"),\n            "data-shine-composer-popover": "skill-usage",\n            className: "py-1.5",\n            style: skillUsagePopoverStyle,`);
+  once(`ref: modePopoverRef,\n              role: "dialog",\n              "aria-label": instance.t("conversationSessionToolbar:sessionMode.title"),\n              className: "bg-bg-secondary border border-border rounded-xl shadow-[0_14px_32px_rgba(0,0,0,0.2)] py-1.5",\n              style: modePopoverStyle,`,
+    `ref: modePopoverRef,\n              role: "dialog",\n              "aria-label": instance.t("conversationSessionToolbar:sessionMode.title"),\n              "data-shine-composer-popover": "mode",\n              className: "py-1.5",\n              style: modePopoverStyle,`);
+  once(`ref: dirAccessPopoverRef,\n            role: "dialog",\n            "aria-label": instance.t("conversationSessionToolbar:directoryAccess.title"),\n            className: "bg-bg-secondary border border-border rounded-xl shadow-[0_14px_32px_rgba(0,0,0,0.2)] py-1.5",\n            style: dirAccessPopoverStyle,`,
+    `ref: dirAccessPopoverRef,\n            role: "dialog",\n            "aria-label": instance.t("conversationSessionToolbar:directoryAccess.title"),\n            "data-shine-composer-popover": "dir-access",\n            className: "py-1.5",\n            style: dirAccessPopoverStyle,`);
   return source;
 }
 

@@ -2,7 +2,7 @@
 // Keep the original theme palette and inline styles intact for native consumers.
 import {registerOcclusion} from './dev-occlusion.js';
 const scope = 'html[data-dev-material="on"]';
-const excluded = ':not([data-appearance-surface]):not([role="img"]):not([role="progressbar"]):not(.cn-dot):not(.cn-last):not(#dev-background):not(.dev-background-mask):not(.dev-background-content):not(.dev-preview-picture):not(.dev-preview-mask):not(#dev-edition-banner):not(img):not(video):not(canvas):not(svg)';
+const excluded = ':not([data-appearance-surface]):not([data-shine-composer-popover]):not(.shine-agent-list):not([role="img"]):not([role="progressbar"]):not(.cn-dot):not(.cn-last):not(#dev-background):not(.dev-background-mask):not(.dev-background-content):not(.dev-preview-picture):not(.dev-preview-mask):not(#dev-edition-banner):not(img):not(video):not(canvas):not(svg)';
 let sheet, scheduled = false;
 const inline = new WeakMap();
 const mix = color => `color-mix(in srgb, ${color} calc(var(--dev-material-scale) * 100%), transparent)`;
@@ -28,7 +28,7 @@ function gradientColors(value) {
       const open = i + fn[1].length, end = matchingParen(value, open);
       const token = value.slice(i, end + 1);
       if (/^(?:rgb|rgba|hsl|hsla|oklch|oklab|color|color-mix)$/i.test(fn[1]) ||
-          (fn[1] === 'var' && /^var\(--(?:color-|v2-(?:bg|accent)|cn-(?:bg|panel))/.test(token))) output += mix(token);
+          (fn[1] === 'var' && /^var\(--(?:color-|shine-(?:bg|pill|accent)|wbc-(?:bg|card|bubble)|v2-(?:bg|accent)|cn-(?:bg|panel))/.test(token))) output += mix(token);
       else if (/gradient$/i.test(fn[1])) output += fn[1] + '(' + gradientColors(value.slice(open + 1, end)) + ')';
       else output += token;
       i = end + 1;
@@ -56,7 +56,10 @@ function splitSelectors(value) {
 function scopedSelector(value) {
   return splitSelectors(value).map(selector => {
     selector = selector.trim();
-    if (/^(?:html|body|:root)$/.test(selector) || /#shine-startup\b|#dev-background|#dev-edition-banner|#root\b|data-appearance-surface|data-dev-inline|dev-background-|dev-preview-(?:picture|mask)/.test(selector)) return '';
+    if (/^(?:html|body|:root)$/.test(selector) || /#shine-startup\b|#dev-background|#dev-edition-banner|data-dev-material|data-dev-inline|dev-background-|dev-preview-(?:picture|mask)/.test(selector)) return '';
+    // Exclude structural surfaces at the matched element, not their descendants.
+    // A rule rooted at #root or a surface may paint an ordinary nested card.
+    if (selector === '#root') return '';
     // Keep pseudo-elements at the end; :is(::before) would be invalid CSS.
     const pseudo = selector.match(/::[\w-]+(?:\([^)]*\))?$/)?.[0] || '';
     const base = pseudo ? selector.slice(0, -pseudo.length) : selector;

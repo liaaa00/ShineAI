@@ -1,8 +1,8 @@
 // Transparent floating UI must reveal the wallpaper, not another UI's text.
 // Clip only lower sibling branches: the floating panel and its children keep
 // their original layout, focus, and stacking order. No second media decoder.
-const candidates = '[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],.fixed[class*="z-"],.absolute[class*="z-40"],.absolute[class*="z-50"],.fixed[class*="z-"] > :is([class*="bg-bg-"],[class*="bg-v2-"])';
-const semantic = '[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"]';
+const candidates = '[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],.fixed[class*="z-"],.absolute[class*="z-40"],.absolute[class*="z-50"],.fixed[class*="z-"] > :is([class*="bg-bg-"],[class*="bg-v2-"])';
+const semantic = '[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"]';
 let registered = false, pending = false;
 const clipped = new Set();
 const raised = new Set();

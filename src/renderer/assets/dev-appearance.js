@@ -40,7 +40,9 @@ function paint() {
   root.dataset.devBackground = config.enabled && !!activeMedia ? 'on' : 'off';
   registerMaterials();
   root.dataset.devMaterial = config.enabled && !!activeMedia && values.transparency > 0 ? 'on' : 'off';
-  root.style.setProperty('--dev-material-scale', (100 - values.transparency) / 200);
+  const surface = (100 - values.transparency) / 100;
+  root.style.setProperty('--dev-material-scale', surface / 2);
+  root.style.setProperty('--dev-floating-opacity', ((1 - (1 - surface) * (1 - surface / 2)) * 100).toFixed(2) + '%');
   root.style.setProperty('--dev-background-strength', values.strength / 100);
   root.style.setProperty('--dev-background-mask', values.mask / 100);
   root.style.setProperty('--dev-surface-opacity', (100 - values.transparency) + '%');

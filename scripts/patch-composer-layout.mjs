@@ -10,6 +10,7 @@ function replaceUnique(source, before, after) {
 }
 
 function patchStopActionMarkup(source) {
+  if (source.includes('stopAction: canAbortCurrentTurn && /* @__PURE__ */ jsxRuntimeExports.jsx(ShineStopButton,')) return source;
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const lines = (...text) => text.join(eol);
   const currentStop = lines(

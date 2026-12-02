@@ -11,18 +11,51 @@ html[data-dev-background="on"] #dev-background{display:block}
 html[data-dev-material="on"] #root{background:color-mix(in srgb,var(--color-bg-primary) var(--dev-surface-opacity),transparent)}
 html[data-dev-material="on"] body,
 html[data-dev-material="on"] [data-appearance-surface]{background:transparent!important}
-/* Keep one wallpaper across the window, with soft frosted contrast protection for chat. */
+/* The transcript shares the window material: never stack a fixed white veil.
+   Controls follow the user's transparency, including fully transparent mode. */
 html[data-dev-material="on"] #root [data-shine-transcript] {
-  background-color: color-mix(in srgb, var(--color-bg-primary) max(72%, var(--dev-surface-opacity, 72%)), transparent) !important;
-  backdrop-filter: var(--dev-panel-filter, blur(10px));
-  -webkit-backdrop-filter: var(--dev-panel-filter, blur(10px));
-  border-radius: 14px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-border) 36%, transparent);
+  background: transparent !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
 }
 html[data-dev-material="on"] #root [data-shine-composer] {
-  background-color: color-mix(in srgb, var(--color-bg-primary) max(86%, var(--dev-surface-opacity, 86%)), transparent) !important;
+  background-color: color-mix(in srgb, var(--color-bg-primary) calc(var(--dev-material-scale) * 100%), transparent) !important;
   backdrop-filter: var(--dev-panel-filter, blur(10px));
   -webkit-backdrop-filter: var(--dev-panel-filter, blur(10px));
+  background-clip: padding-box;
+}
+html[data-dev-material="on"] :is([data-canvas-drawer], [data-shine-composer-popover], .shine-agent-list, [data-drawer-more-menu], [role="dialog"]) {
+  background-clip: padding-box;
+}
+/* Portal popovers sit outside #root where dev-occlusion clips #root away.
+   Use --dev-floating-opacity (= 1 - (1 - s)(1 - s/2)) so their brightness matches
+   in-#root cards (like the composer) instead of dropping to half opacity and looking murky grey. */
+html[data-dev-material="on"] :is([data-shine-composer-popover], .shine-agent-list) {
+  background-color: color-mix(in srgb, var(--shine-bg-surface, var(--color-bg-primary)) var(--dev-floating-opacity, calc(var(--dev-material-scale) * 100%)), transparent) !important;
+  background-image: none !important;
+  backdrop-filter: var(--dev-panel-filter) !important;
+  -webkit-backdrop-filter: var(--dev-panel-filter) !important;
+  border-color: color-mix(in srgb, var(--color-text-primary) 9%, transparent) !important;
+  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.05) !important;
+  background-clip: padding-box;
+  isolation: isolate;
+}
+html.theme-dark[data-dev-material="on"] :is([data-shine-composer-popover], .shine-agent-list),
+html[data-dev-material="on"][style*="color-scheme: dark"] :is([data-shine-composer-popover], .shine-agent-list) {
+  border-color: color-mix(in srgb, #ffffff 12%, transparent) !important;
+  box-shadow: 0 8px 28px -6px rgba(0, 0, 0, 0.36), 0 1px 3px rgba(0, 0, 0, 0.22) !important;
+}
+html[data-dev-material="on"] [data-shine-composer-popover] :is(details, summary, details > div, [data-shine-collaboration]) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+html[data-dev-material="on"] :is([data-shine-composer-popover] summary, [data-shine-composer-popover] [data-shine-collaboration], .shine-agent-row:enabled):hover {
+  background-color: color-mix(in srgb, var(--color-text-primary) 6%, transparent) !important;
+}
+html[data-dev-material="on"] [data-shine-composer-popover] input[type="text"] {
+  background-color: color-mix(in srgb, var(--color-bg-primary) calc(var(--dev-material-scale) * 70%), transparent) !important;
+  border-color: color-mix(in srgb, var(--color-text-primary) 10%, transparent) !important;
 }
 /* Hide covered UI only; the one window-wide media stage remains visible. */
 html[data-dev-material="on"] [data-dev-occluded]{clip-path:var(--dev-occlusion-clip)!important}
