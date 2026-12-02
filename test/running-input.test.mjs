@@ -38,13 +38,14 @@ test('submitted records leave the queue UI independently of streaming, preservin
  const queued={id:'b',state:'submitted',canCancel:true,text:'保留这条待处理消息'};
  const interrupted={id:'c',state:'interrupted',canCancel:false,text:'上次关闭时未确认'};
  const failed={id:'d',state:'failed',text:'发送失败'};
- assert.deepEqual(visibleInputFlowItems([submitted,queued,interrupted,failed]),[queued,failed]);
- // A restart can never prove delivery either way, so the banner is gone for
- // good; the record stays in the ledger for recovery without nagging.
+ assert.deepEqual(visibleInputFlowItems([submitted,queued,interrupted,failed]),[submitted,queued,failed]);
+ // Submitted SDK handoffs remain visible as "waiting for send confirmation";
+ // interrupted rows still stay hidden until the user deliberately resolves them.
  assert.deepEqual(visibleInputFlowItems([interrupted]),[]);
- assert.deepEqual(visibleInputFlowItems([submitted,{...submitted,id:'sent',state:'sent',sentAt:new Date().toISOString()}]),[]);
- assert.deepEqual(visibleInputFlowItems([queued,...Array.from({length:6},(_,i)=>({...submitted,id:'hidden-'+i}))]),[queued]);
- assert.deepEqual(visibleInputFlowItems([{...queued,canCancel:false}]),[]);
+ assert.deepEqual(visibleInputFlowItems([submitted,{...submitted,id:'sent',state:'sent',sentAt:new Date().toISOString()}]),[submitted]);
+ const many=[queued,...Array.from({length:6},(_,i)=>({...submitted,id:'hidden-'+i}))];
+ assert.deepEqual(visibleInputFlowItems(many).map(i=>i.id),['hidden-2','hidden-3','hidden-4','hidden-5']);
+ assert.deepEqual(visibleInputFlowItems([{...queued,canCancel:false}]),[{...queued,canCancel:false}]);
 });
 test('duplicate pending sends do not duplicate model input; cancellation is never completion',async t=>{
  const {manager,calls,session}=setup(t);
@@ -78,6 +79,17 @@ test('queue edits create a new input version and do not lose the revision marker
  manager.updateScheduledMessage('s','q','corrected input');
  const state=flow.snapshot('s');assert.equal(state.inputs[0].state,'cancelled');assert.equal(state.inputs[1].text,'corrected input');
  assert.equal(flow.tokens(session.scheduledMessages[0].text)[0].revision,2);assert.equal(manager.getScheduledMessages('s')[0].text,'corrected input');
+});
+test('queue edit and move mutate only the selected pending message',async t=>{
+ const {manager,session,calls}=setup(t);session.status='running';
+ const first=await manager.sendMessage('s','第一条');const second=await manager.sendMessage('s','第二条');
+ session.scheduledMessages=[{id:'q1',text:calls[0],source:'user'},{id:'q2',text:calls[1],source:'user'}];
+ const edited=flow.updateInput('s',first.inputId,'修正后的第一条');
+ assert.equal(edited.success,true);assert.equal(flow.snapshot('s').inputs.find(i=>i.id===first.inputId).state,'cancelled');
+ assert.equal(flow.strip(session.scheduledMessages[0].text),'修正后的第一条');assert.equal(flow.strip(session.scheduledMessages[1].text),'第二条');
+ assert.equal(flow.moveInput('s',edited.inputId,'down').success,true);
+ assert.equal(flow.strip(session.scheduledMessages[0].text),'第二条');assert.equal(flow.strip(session.scheduledMessages[1].text),'修正后的第一条');
+ assert.equal(flow.moveInput('s',edited.inputId,'down').success,false);
 });
 test('network failure is retryable; historical markers and tool quotes do not invent new receipts',async t=>{
  const {manager,calls}=setup(t);const r=await manager.sendMessage('s','correction');

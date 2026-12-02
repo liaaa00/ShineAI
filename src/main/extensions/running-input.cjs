@@ -348,7 +348,7 @@ function installAdapter(adapter) {
     const items=tracked(id,text);
     for(const item of items)if(item.state!=='sent')change(id,item.id,{state:'submitted',transport:native?'native-api':'sdk'});
     try{return await send.call(this,id,text,options);}
-    catch(error){for(const item of items)if(item.state!=='sent')change(id,item.id,{state:'failed',error:'适配器投递失败，可重试'});throw error;}
+    catch(error){for(const item of items)if(item.state!=='sent')change(id,item.id,{state:'failed',error:error?.message||'适配器投递失败，可重试'});throw error;}
   };
 }
 function installManager(manager) {
@@ -394,7 +394,7 @@ function installManager(manager) {
       if(result&&!result.dispatched&&!result.scheduled)change(id,item.id,{state:'failed',error:'消息未进入执行队列'});
       else if(result?.scheduled&&item.state==='dispatching')change(id,item.id,{state:'queued'});
       return {...result,inputId:item.id};
-    } catch(error){change(id,item.id,{state:'failed',error:'消息投递失败，可重试'});throw error;}
+    } catch(error){change(id,item.id,{state:'failed',error:error?.message||'消息投递失败，可重试'});throw error;}
     finally{dispatchingInputs.delete(item.id);}
   };
   const complete=manager.maybeCompleteSessionTodosOnAgentCompletion;
@@ -438,6 +438,7 @@ function installManager(manager) {
   };
   const abort=manager.abortSession;
   manager.abortSession=async function(id){
+    require('./transient-stream-recovery.cjs').cancelSession(id);
     const state=read(id);
     for(const item of state.inputs){
       if(!waiting.has(item.state)||item.sentAt)continue;
@@ -456,12 +457,65 @@ function installManager(manager) {
     const session=this.sessions.get(id);
     const adapter=session&&this.resolveAdapter(session.provider)?.sessions?.get(id);
     for(const owner of [adapter,adapter?.adapter])if(Array.isArray(owner?.messages))owner.messages=withoutCancelled(id,owner.messages);
+    // Signal the adapter before synchronous persistence; queue removal above
+    // ensures turn completion cannot accidentally send a queued follow-up.
+    const stopping = Promise.resolve(abort.call(this,id));
     save(state);
     this.emit('queue-update',id,this.getScheduledMessages(id));
-    return abort.call(this,id);
+    return stopping;
   };
 }
+function queueValueForItem(value, item) {
+  const encoded = envelope(item);
+  if (typeof value === 'string') return encoded;
+  if (!value || typeof value !== 'object') return encoded;
+  return {...value, text: encoded, ...(Object.prototype.hasOwnProperty.call(value, 'displayText') ? {displayText: encoded} : {})};
+}
+function queueEntryMatches(value, item) { return matchesInput(value, item); }
+function updateInput(id, inputId, text) {
+  validId(id);
+  if (typeof inputId !== 'string' || inputId.length > 100 || typeof text !== 'string' || !text.trim()) return {success:false,error:'请输入有效的消息内容'};
+  const state = read(id), old = state.inputs.find(item => item.id === inputId);
+  if (!old || !waiting.has(old.state)) return {success:false,error:'这条消息已经离开可编辑队列'};
+  const locations = pendingLocations(id, old);
+  if (!locations.length) return {success:false,error:'这条消息已离开本地队列，无法编辑'};
+  const next = {id:randomUUID(), revision:++state.revision, text:text.trim(), state:'queued', createdAt:new Date().toISOString(), transport:'unknown'};
+  for (const {owner,key} of locations) {
+    if (!Array.isArray(owner[key])) continue;
+    owner[key] = owner[key].map(value => queueEntryMatches(value, old) ? queueValueForItem(value, next) : value);
+  }
+  old.state='cancelled'; old.cancelledAt=new Date().toISOString(); old.editedInto=next.id;
+  state.inputs.push(next); save(state);
+  const manager=findManager(id); manager?.emit?.('queue-update', id, manager.getScheduledMessages?.(id) ?? []);
+  return {success:true,inputId:next.id,previousInputId:old.id,text:next.text};
+}
+function moveInput(id, inputId, direction) {
+  validId(id);
+  if (!['up','down'].includes(direction)) return {success:false,error:'无效的移动方向'};
+  const state=read(id), item=state.inputs.find(value=>value.id===inputId);
+  if (!item || !waiting.has(item.state)) return {success:false,error:'这条消息不在可调整的队列中'};
+  const locations=pendingLocations(id,item); let moved=false;
+  for (const {owner,key} of locations) {
+    const list=owner[key]; if (!Array.isArray(list)) continue;
+    const index=list.findIndex(value=>queueEntryMatches(value,item)); if(index<0)continue;
+    const step=direction==='up'?-1:1; let swap=index+step;
+    while(swap>=0&&swap<list.length&&!tokens(inputText(list[swap])).length)swap+=step;
+    if(swap<0||swap>=list.length)continue;
+    [list[index],list[swap]]=[list[swap],list[index]]; moved=true;
+  }
+  if(!moved)return {success:false,error:direction==='up'?'已经是队首':'已经是队尾'};
+  const ordered=locations[0]?.owner?.[locations[0].key];
+  if(Array.isArray(ordered)) {
+    const ids=ordered.flatMap(value=>tokens(inputText(value))).map(token=>token.id);
+    const rank=new Map(ids.map((value,index)=>[value,index]));
+    for(const row of state.inputs)if(rank.has(row.id))row.queuePosition=rank.get(row.id);
+  }
+  save(state); findManager(id)?.emit?.('queue-update',id,findManager(id)?.getScheduledMessages?.(id)??[]);
+  return {success:true,inputId};
+}
 function register(ipcMain) {
+  ipcMain.handle('dev:input-flow:update',(_event,id,inputId,text)=>updateInput(id,inputId,text));
+  ipcMain.handle('dev:input-flow:move',(_event,id,inputId,direction)=>moveInput(id,inputId,direction));
   ipcMain.handle('dev:input-flow:cancel',(_event,id,inputId)=>cancelInput(id,inputId,true));
   ipcMain.handle('dev:input-flow:resolve',(_event,id,inputId,action)=>{
     validId(id);
@@ -537,7 +591,7 @@ function register(ipcMain) {
     catch {change(id,item.id,{state:'failed',error:'重试失败，请检查会话或网络状态'});return {success:false,error:'重试失败，请检查会话或网络状态'};}
   });
 }
-module.exports={installManager,register,strip,tokens,needsReview,review,beginRequest,requestFailed,snapshot,cancelInput,
+module.exports={installManager,register,strip,tokens,needsReview,review,beginRequest,requestFailed,snapshot,cancelInput,updateInput,moveInput,
   // Isolated state tests use a temporary profile, never the live profile.
   reconcileDelivered, settleOrphans,
   configureForTest(root,options={}){storageRoot=root;ledgers.clear();managers.clear();managerSet.clear();subscribers.clear();dispatchingInputs.clear();historySource=options.history;}};

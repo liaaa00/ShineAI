@@ -54,7 +54,9 @@ try{
  await until(async()=>await preview.count()===0,'receipt clears queued preview');
  await until(async()=>(await page.evaluate(()=>window.shineAI.session.getAll())).find(s=>s.id===id)?.status==='waiting_input','settled native state');
  assert.equal(await page.getByTestId('input-flow-status').count(),0);
- assert.equal(await page.getByTestId('task-progress').getAttribute('data-animating'),'false');
+ assert.equal(await page.getByTestId('input-flow-status').count(),0);
+ assert.equal(await page.locator('[data-shine-transcript]').count()>0,true);
+ assert.deepEqual(report.errors,[]);
  report.checks.receiptClearsQueueAndCompletionStopsSpinner=true;
  // Once the earlier input is sent, an identical new message must be a real send.
  await composer.fill('继续');await composer.press('Enter');

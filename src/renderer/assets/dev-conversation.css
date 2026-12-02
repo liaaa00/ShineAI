@@ -78,6 +78,138 @@ nav[aria-label*="快速跳转"] {
   max-width: 100%;
 }
 
+/* The legacy green live-insert notice duplicates the queue disclosure here. */
+.shine-queue-status ~ div > div.px-4.pb-1:has(> div.border-accent-green\/40) {
+  display: none;
+}
+
+/* Compact queue disclosure; delivery is unchanged and failures remain visible. */
+.shine-queue-status {
+  padding: 4px 0 !important;
+  min-width: 0;
+  container-type: inline-size;
+  color: var(--wbc-text-3, var(--color-text-muted));
+}
+
+.shine-queue-card {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.shine-queue-card-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  color: var(--wbc-text-2, var(--color-text-secondary));
+}
+.shine-queue-card-title:hover { background: var(--wbc-hover, var(--color-bg-hover)); }
+.shine-queue-card-title:focus-visible,
+.shine-queue-action:focus-visible,
+.shine-input-summary:focus-visible { outline: 2px solid var(--color-accent-blue); outline-offset: 2px; }
+.shine-queue-chevron { width: 12px; text-align: center; font-size: 16px; line-height: 1; }
+
+.shine-queue-card-title > span:last-child {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wbc-text, var(--color-text-primary));
+  font-size: 12px;
+  font-weight: 400;
+}
+
+
+.shine-queue-toggle,
+.shine-queue-action {
+  border: 0;
+  background: transparent;
+  color: var(--wbc-text-3, var(--color-text-muted));
+  cursor: pointer;
+  font: inherit;
+}
+
+.shine-queue-toggle {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  color: var(--color-accent-blue, #0969da);
+  white-space: nowrap;
+}
+
+.shine-queue-toggle:hover,
+.shine-queue-action:hover:not(:disabled) {
+  color: var(--wbc-text, var(--color-text-primary));
+}
+
+.shine-queue-list {
+  max-height: 180px;
+  margin-top: 4px;
+  padding: 0 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.shine-queue-row {
+  min-height: 28px;
+  border-top: 1px solid var(--wbc-border-2, #ebebeb);
+  color: var(--wbc-text-3, var(--color-text-muted));
+}
+
+.shine-queue-row:first-child { border-top: 0; }
+.shine-queue-index { color: var(--wbc-text-3, var(--color-text-muted)); font-variant-numeric: tabular-nums; }
+.shine-queue-row [data-input-state="submitted"] { color: var(--wbc-text-3, var(--color-text-muted)); }
+.shine-queue-row [data-input-state="queued"] { color: var(--color-accent-blue, #0969da); }
+
+.shine-queue-row .shine-input-summary {
+  min-width: 80px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: var(--wbc-text-2, var(--color-text-secondary));
+  cursor: pointer;
+}
+
+.shine-queue-action {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.shine-queue-action:hover:not(:disabled) { background: var(--wbc-hover, var(--color-bg-hover)); }
+.shine-queue-action:disabled { opacity: .45; cursor: wait; }
+.shine-queue-edit { flex: 1 1 160px; min-width: 100px; color: var(--wbc-text, var(--color-text-primary)); background: var(--wbc-card, #fff); border-color: var(--wbc-border, #e6e6e6); }
+.shine-queue-failed { margin-top: 6px; color: var(--color-accent-red, #cf222e); }
+
+
+@container (max-width: 480px) {
+  .shine-queue-row { align-items: flex-start; }
+  .shine-queue-row .shine-input-summary,
+  .shine-queue-edit { flex: 1 1 calc(100% - 42px); min-width: 0; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .shine-queue-row .shine-queue-action { min-width: 26px; }
+}
+
+.shine-queue-row .shine-input-summary[aria-expanded="true"] {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+
+
 [data-shine-transcript] .markdown-renderer__body.markdown-body {
   letter-spacing: -0.01em;
   color: var(--color-text-primary);
@@ -194,3 +326,52 @@ nav[aria-label*="快速跳转"] {
   outline: 2px solid var(--color-accent-blue);
   outline-offset: 1px;
 }
+
+/* 精简的发送失败原因条：不重复显示整段原文，只给原因、一键重试与关闭 */
+[data-shine-transcript] .shine-send-failed-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: min(85%, 640px);
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-accent-red, #cf222e) 22%, var(--wbc-border, var(--color-border)));
+  background: color-mix(in srgb, var(--color-accent-red, #cf222e) 5%, var(--wbc-card, var(--color-bg-secondary)));
+  color: var(--wbc-text-2, var(--color-text-secondary));
+  line-height: 1.45;
+}
+
+[data-shine-transcript] .shine-send-failed-label {
+  color: var(--color-accent-red, #cf222e);
+  font-weight: 500;
+}
+
+[data-shine-transcript] .shine-send-failed-reason {
+  color: var(--wbc-text-2, var(--color-text-secondary));
+  overflow-wrap: anywhere;
+}
+
+[data-shine-transcript] .shine-send-failed-action {
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--wbc-text-2, var(--color-text-secondary));
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+[data-shine-transcript] .shine-send-failed-action:hover:not(:disabled) {
+  background: var(--wbc-hover, var(--color-bg-hover));
+  color: var(--wbc-text, var(--color-text-primary));
+}
+
+[data-shine-transcript] .shine-send-failed-retry {
+  color: var(--color-accent-blue, #0969da);
+  font-weight: 500;
+}
+
+[data-shine-transcript] .shine-send-failed-action:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+

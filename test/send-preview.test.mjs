@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSendPreviewStore,createSendPreviewUI} from '../src/renderer/assets/dev-send-preview.mjs';
+import {createSendPreviewStore,createSendPreviewUI,formatSendError,isRecoverableSendError} from '../src/renderer/assets/dev-send-preview.mjs';
 const message=(id,content)=>({id,role:'user',content,timestamp:new Date().toISOString()});
 
 test('withdrawn inputs remove only their own preview, including cancellation before send acknowledgement',()=>{
@@ -146,5 +146,59 @@ test('manual conversation check forces history reload without invoking send, eve
   const ui=createSendPreviewUI({React,jsx:{},language:()=> 'zh-CN'});
   const flow=ui.useSendPreview('s',[],async options=>calls.push(options));
   await flow.check();assert.deepEqual(calls,[{force:true}]);
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
+});
+
+test('formatSendError translates internal disconnect errors while preserving unknown reasons',()=>{
+ assert.equal(formatSendError("Error invoking remote method 'session:send-message': Error: Session s1 is not ready: missing threadId", true), 'Codex 会话尚未就绪（缺少线程标识）');
+ assert.equal(formatSendError('Session s1 not found', true), '会话连接已断开（未找到活跃会话）');
+ assert.equal(formatSendError('RPC timeout: turn/start', true), '等待模型启动回合超时，请核对会话状态后重试');
+ assert.equal(formatSendError('Cannot call write after a stream was destroyed', true), '底层进程连接已断开');
+ assert.equal(formatSendError('Session s1 is in completed state and cannot accept messages', true), '当前会话已结束');
+ assert.equal(formatSendError('LOCAL_PREPROCESS_FAILURE', true), 'LOCAL_PREPROCESS_FAILURE');
+});
+
+test('isRecoverableSendError matches only pre-delivery disconnects and excludes timeouts and business errors',()=>{
+ assert.equal(isRecoverableSendError('Session s1 not found'), true);
+ assert.equal(isRecoverableSendError('Session s1 is not ready: missing threadId'), true);
+ assert.equal(isRecoverableSendError('Session s1 is in error state and cannot accept messages'), true);
+ assert.equal(isRecoverableSendError('会话已挂起，请点击恢复按钮重新激活'), true);
+ assert.equal(isRecoverableSendError('Session restarting'), true);
+ assert.equal(isRecoverableSendError('Cannot call write after a stream was destroyed'), true);
+ assert.equal(isRecoverableSendError('write EPIPE'), true);
+ assert.equal(isRecoverableSendError('RPC timeout: turn/start'), false);
+ assert.equal(isRecoverableSendError('LOCAL_PREPROCESS_FAILURE'), false);
+ assert.equal(isRecoverableSendError('API Error: 400 invalid_request_error'), false);
+ assert.equal(isRecoverableSendError('Empty message'), false);
+ assert.equal(isRecoverableSendError('AbortError: UserAbort'), false);
+});
+
+test('failed preview renders compact reason bar without repeating full message body and wires retry',async()=>{
+ const previous=globalThis.window;globalThis.window={development:{inputFlow:{settle:async()=>({inputs:[]})}}};
+ try{
+  const refs=[],React={cursor:0,useState:initial=>[initial,()=>{}],useRef(current){const i=this.cursor++;return refs[i]||(refs[i]={current});},useEffect(){},useCallback:fn=>fn};
+  const jsx={jsx:(type,props)=>({type,...props}),jsxs:(type,props)=>({type,...props})};
+  const ui=createSendPreviewUI({React,jsx,language:()=>'zh-CN'});
+  React.cursor=0;
+  const flow=ui.useSendPreview('s',[]);
+  await assert.rejects(()=>flow.run('什么意思？',{deepThinking:true},async ctx=>{
+   ctx.markRecovering();
+   throw new Error('RPC timeout: turn/start');
+  }));
+  React.cursor=0;
+  const after=ui.useSendPreview('s',[]);
+  assert.equal(after.items.length,1);
+  assert.equal(after.items[0].state,'failed');
+  assert.equal(after.items[0].error,'等待模型启动回合超时，请核对会话状态后重试');
+  const retried=[];
+  const rows=ui.SendPreview({sessionId:'s',flow:after,onRetry:async(text,opts)=>retried.push({text,opts})});
+  const json=JSON.stringify(rows);
+  assert.match(json,/等待模型启动回合超时/);
+  assert.doesNotMatch(json,/什么意思？/);
+  const buttons=rows[0].children.children.filter(v=>v?.type==='button');
+  assert.equal(buttons[0].children,'重试');
+  assert.equal(buttons[1].children,'关闭提示');
+  await buttons[0].onClick();
+  assert.deepEqual(retried,[{text:'什么意思？',opts:{deepThinking:true}}]);
  }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
 });

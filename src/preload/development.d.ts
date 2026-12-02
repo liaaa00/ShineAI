@@ -113,6 +113,8 @@ declare global {
         cancel(sessionId:string,inputId:string):Promise<{success:boolean;removed:boolean;text?:string;inputId?:string;reason?:string;error?:string}>;
         resolve(sessionId:string,inputId:string,action:'restore'|'dismiss'|'ack-draft'):Promise<{success:boolean;text?:string;inputId?:string;error?:string}>;
         retry(sessionId:string,inputId:string):Promise<{success:boolean;error?:string}>;
+        update(sessionId:string,inputId:string,text:string):Promise<{success:boolean;inputId?:string;previousInputId?:string;text?:string;error?:string}>;
+        move(sessionId:string,inputId:string,direction:'up'|'down'):Promise<{success:boolean;inputId?:string;error?:string}>;
         onChanged(callback:(state:InputFlowState)=>void):()=>void;
       };
       startup: {

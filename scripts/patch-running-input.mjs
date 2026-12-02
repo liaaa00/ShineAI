@@ -4,7 +4,9 @@ import {fileURLToPath} from 'node:url';
 function once(s,from,to){if(s.includes(to))return s;if(s.split(from).length!==2)throw Error('Running input anchor changed: '+from.slice(0,100));return s.replace(from,to);}
 const flow='require("./extensions/running-input.cjs")';
 export function patchRunningInputMain(s){
- s=once(s,`this['database']=a02,this["sessionMemory"]=new xz`, `this['database']=a02,${flow}.installManager(this),this["sessionMemory"]=new xz`);
+ // Other extensions may initialize between running-input and sessionMemory.
+ // Detect our own initializer rather than requiring the entire adjacency.
+ if(!s.includes(`${flow}.installManager(this),`)) s=once(s,`this['database']=a02,this["sessionMemory"]=new xz`, `this['database']=a02,${flow}.installManager(this),this["sessionMemory"]=new xz`);
  // Claude Code 的 SDK 输入流是"当前轮"的队列：一轮收尾时塞进去的消息不会被执行，
  // 而管理层队列已把它移走，于是消息静默丢失。改为只在本轮结束的安全边界发送，
  // 与 WorkBuddy 的 drainLeftoverQueue 一致（排队是"下一轮"，不是"塞进正在收尾的这轮"）。
@@ -25,13 +27,17 @@ export function patchRunningInputMain(s){
 export function patchRunningInputRenderer(s){
  s=s.replace(/\r\n/g,'\n');
  if(!s.includes('import { createInputFlowUI }'))s='import { createInputFlowUI } from "./dev-running-input.mjs";\n'+s;
- if(!s.includes('import { createSendPreviewUI }'))s='import { createSendPreviewUI } from "./dev-send-preview.mjs";\n'+s;
+ if(s.includes('import { createSendPreviewUI } from "./dev-send-preview.mjs";'))s=s.replace('import { createSendPreviewUI } from "./dev-send-preview.mjs";','import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";');
+ if(!s.includes('import { createSendPreviewUI, isRecoverableSendError }'))s='import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";\n'+s;
  // Other conversation modules may add their initializer before ConversationView.
  // Detect this declaration independently of its adjacency to that component.
  if(!s.includes('const {useSendPreview,SendPreview}=createSendPreviewUI('))s=once(s,'const ConversationView = ({ sessionId,', 'const {useSendPreview,SendPreview}=createSendPreviewUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});\nconst ConversationView = ({ sessionId,');
  s=s.replace('  const sendPreview = useSendPreview(sessionId,messages2);','  const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);');
- s=once(s,'  } = useConversation(sessionId);\n  const [resuming,', '  } = useConversation(sessionId);\n  const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);\n  const [resuming,');
- s=once(s,'const sendWithSmartScheduling = reactExports.useCallback(async (text2, options2) => {','const sendWithSmartScheduling = reactExports.useCallback((text2, options2) => sendPreview.run(text2,options2,async () => {');
+ if(!s.includes('  const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);')) s=once(s,'  } = useConversation(sessionId);\n  const [resuming,', '  } = useConversation(sessionId);\n  const sendPreview = useSendPreview(sessionId,messages2,reloadConversation);\n  const [resuming,');
+ const sendPreviewRunOld='const sendWithSmartScheduling = reactExports.useCallback((text2, options2) => sendPreview.run(text2,options2,async () => {';
+ const sendPreviewRunNew='const sendWithSmartScheduling = reactExports.useCallback((text2, options2) => sendPreview.run(text2,options2,async (previewCtx) => {';
+ if(s.includes(sendPreviewRunOld))s=s.replace(sendPreviewRunOld,sendPreviewRunNew);
+ else s=once(s,'const sendWithSmartScheduling = reactExports.useCallback(async (text2, options2) => {',sendPreviewRunNew);
  s=once(s,'    await refreshQueue();\n  }, [\n    reloadConversation,','    await refreshQueue();\n    return dispatch2;\n  }), [\n    reloadConversation,');
  const sendStart=s.indexOf('const sendWithSmartScheduling ='),sendEnd=s.indexOf('  const handleDecisionTableSubmit',sendStart);
  let sendBlock=s.slice(sendStart,sendEnd);
@@ -39,7 +45,77 @@ export function patchRunningInputRenderer(s){
  sendBlock=sendBlock.replace('if (queueHint.state === "hidden") {\n      removeTentativeDeferred();\n      return;', 'if (queueHint.state === "hidden") {\n      removeTentativeDeferred();\n      return dispatch2;');
  sendBlock=sendBlock.replace('      return;\n    }\n    removeTentativeDeferred();','      return dispatch2;\n    }\n    removeTentativeDeferred();');
  s=s.slice(0,sendStart)+sendBlock+s.slice(sendEnd);
- s=once(s,'                  decisionPanelItems &&', '                  jsxRuntimeExports.jsx(SendPreview,{flow:sendPreview,sessionId}),\n                  decisionPanelItems &&');
+ const sendPreviewCallOld='                  jsxRuntimeExports.jsx(SendPreview,{flow:sendPreview,sessionId}),';
+ const sendPreviewCallNew='                  jsxRuntimeExports.jsx(SendPreview,{flow:sendPreview,sessionId,onRetry:async (retryText,retryOptions)=>{ const hadSameDraft=(useUIStore.getState().draftInputs?.[sessionId]??"")===retryText; if(hadSameDraft)setDraftReplacement({id:"retry-clear:"+Date.now(),text:"",append:false}); try{ return await sendWithSmartScheduling(retryText,retryOptions); }catch(err){ if(hadSameDraft)setDraftReplacement({id:"retry-restore:"+Date.now(),text:retryText,append:false}); throw err; } }}),';
+ if(s.includes(sendPreviewCallOld))s=s.replace(sendPreviewCallOld,sendPreviewCallNew);
+ else s=once(s,'                  decisionPanelItems &&', sendPreviewCallNew+'\n                  decisionPanelItems &&');
+ s=once(s,`    const dispatch2 = await sendMessage(
+      outboundText,
+      Object.keys(sendOptions).length > 0 ? sendOptions : void 0
+    );`,`    const dispatch2 = await sendMessage(
+      outboundText,
+      Object.keys(sendOptions).length > 0 ? sendOptions : void 0,
+      { onRecovering: previewCtx?.markRecovering }
+    );`);
+ s=once(s,`  const sendMessage = reactExports.useCallback(async (text2, options2) => {
+    if (!text2.trim()) return void 0;
+    let targetSessionId = sessionIdRef.current;
+    const store2 = useSessionStore.getState();
+    const currentSession = store2.sessions.find((session2) => session2.id === targetSessionId);
+    if (currentSession && TERMINAL_STATUSES.has(currentSession.status)) {
+      const resumeResult = await store2.resumeSession(targetSessionId);
+      if (!resumeResult.success) {
+        console.error("[useConversation] Failed to resume before sending:", resumeResult.error);
+        throw Error(resumeResult.error || "会话恢复失败");
+      }
+      targetSessionId = resumeResult.sessionId || targetSessionId;
+      store2.selectSession(targetSessionId);
+      console.log(\`[useConversation] Lazy resume triggered by first message: \${sessionIdRef.current} -> \${targetSessionId}\`);
+    }
+    useSessionStore.setState((state2) => ({
+      streamingSessions: /* @__PURE__ */ new Set([...state2.streamingSessions, targetSessionId])
+    }));
+    try {
+      const dispatch2 = await store2.sendMessage(targetSessionId, text2, options2);`,`  const sendMessage = reactExports.useCallback(async (text2, options2, hooks2) => {
+    if (!text2.trim()) return void 0;
+    const originalSessionId = sessionIdRef.current;
+    let targetSessionId = originalSessionId;
+    const store2 = useSessionStore.getState();
+    const currentSession = store2.sessions.find((session2) => session2.id === targetSessionId);
+    let alreadyResumed = false;
+    if (currentSession && TERMINAL_STATUSES.has(currentSession.status)) {
+      const resumeResult = await store2.resumeSession(targetSessionId);
+      if (!resumeResult.success) {
+        console.error("[useConversation] Failed to resume before sending:", resumeResult.error);
+        throw Error(resumeResult.error || "会话恢复失败");
+      }
+      alreadyResumed = true;
+      targetSessionId = resumeResult.sessionId || targetSessionId;
+      if (sessionIdRef.current === originalSessionId) store2.selectSession(targetSessionId);
+      console.log(\`[useConversation] Lazy resume triggered by first message: \${originalSessionId} -> \${targetSessionId}\`);
+    }
+    useSessionStore.setState((state2) => ({
+      streamingSessions: /* @__PURE__ */ new Set([...state2.streamingSessions, targetSessionId])
+    }));
+    try {
+      let dispatch2;
+      try {
+        dispatch2 = await store2.sendMessage(targetSessionId, text2, options2);
+      } catch (firstErr) {
+        if (alreadyResumed || !isRecoverableSendError(firstErr)) throw firstErr;
+        console.warn("[useConversation] Send failed with recoverable disconnect, attempting auto-resume once:", firstErr?.message || firstErr);
+        hooks2?.onRecovering?.();
+        const resumeResult = await store2.resumeSession(targetSessionId);
+        if (!resumeResult.success) {
+          throw Error(resumeResult.error || firstErr?.message || "会话自动恢复失败");
+        }
+        targetSessionId = resumeResult.sessionId || targetSessionId;
+        if (sessionIdRef.current === originalSessionId && targetSessionId !== originalSessionId) store2.selectSession(targetSessionId);
+        useSessionStore.setState((state2) => ({
+          streamingSessions: /* @__PURE__ */ new Set([...state2.streamingSessions, targetSessionId])
+        }));
+        dispatch2 = await store2.sendMessage(targetSessionId, text2, options2);
+      }`);
  s=once(s,'  }, [sessionId]);\n  reactExports.useLayoutEffect(() => {\n    const anchor = olderLoadAnchorRef.current;', '  }, [sessionId]);\n  reactExports.useLayoutEffect(() => {\n    if (sendPreview.items.length) handleJumpToBottom();\n  }, [sendPreview.items.at(-1)?.id, handleJumpToBottom]);\n  reactExports.useLayoutEffect(() => {\n    const anchor = olderLoadAnchorRef.current;');
  s=once(s,'console.error("[useConversation] Failed to resume before sending:", resumeResult.error);\n        return void 0;', 'console.error("[useConversation] Failed to resume before sending:", resumeResult.error);\n        throw Error(resumeResult.error || "会话恢复失败");');
  s=once(s,'console.error("[useConversation] Failed to send message:", err);\n      return void 0;', 'console.error("[useConversation] Failed to send message:", err);\n      throw err;');
@@ -112,9 +188,10 @@ function patchStopButtonLayout(s){
  return once(s,'          jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId }),',moved+'\n          jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId }),');
 }
 export function patchRunningInputPreload(s){
- if(!s.includes('inputFlow: {'))s=once(s,'getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),',`inputFlow: {get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},\n  getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),`);
+ if(!s.includes('inputFlow: {'))s=once(s,'getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),',`inputFlow: {get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),update:(id,inputId,text)=>electron.ipcRenderer.invoke("dev:input-flow:update",id,inputId,text),move:(id,inputId,direction)=>electron.ipcRenderer.invoke("dev:input-flow:move",id,inputId,direction),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},\n  getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),`);
  // Settling must not depend on the resolve flow already being present.
  if(!s.includes('dev:input-flow:settle'))s=once(s,'dev:input-flow:resolve",id,inputId,action),','dev:input-flow:resolve",id,inputId,action),settle:(id)=>electron.ipcRenderer.invoke("dev:input-flow:settle",id),');
+ if(!s.includes('dev:input-flow:update'))s=once(s,'dev:input-flow:retry",id,inputId),','dev:input-flow:retry",id,inputId),update:(id,inputId,text)=>electron.ipcRenderer.invoke("dev:input-flow:update",id,inputId,text),move:(id,inputId,direction)=>electron.ipcRenderer.invoke("dev:input-flow:move",id,inputId,direction),');
  if(s.includes('resolve:(id,inputId,action)'))return s;
  s=once(s,'inputFlow: {get:', 'inputFlow: {cancel:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:cancel",id,inputId),get:');
  return once(s,'dev:input-flow:cancel",id,inputId),get:', 'dev:input-flow:cancel",id,inputId),resolve:(id,inputId,action)=>electron.ipcRenderer.invoke("dev:input-flow:resolve",id,inputId,action),get:');

@@ -20,7 +20,7 @@ import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-backgro
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
 import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
-import { createSendPreviewUI } from "./dev-send-preview.mjs";
+import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
 import { createInputFlowUI } from "./dev-running-input.mjs";
 import { mountStartupPanel } from "./dev-startup.js";
@@ -149386,26 +149386,46 @@ function useConversation(sessionId) {
       store2.setConversationLoadingOlder(targetSessionId, false);
     }
   }, []);
-  const sendMessage = reactExports.useCallback(async (text2, options2) => {
+  const sendMessage = reactExports.useCallback(async (text2, options2, hooks2) => {
     if (!text2.trim()) return void 0;
-    let targetSessionId = sessionIdRef.current;
+    const originalSessionId = sessionIdRef.current;
+    let targetSessionId = originalSessionId;
     const store2 = useSessionStore.getState();
     const currentSession = store2.sessions.find((session2) => session2.id === targetSessionId);
+    let alreadyResumed = false;
     if (currentSession && TERMINAL_STATUSES.has(currentSession.status)) {
       const resumeResult = await store2.resumeSession(targetSessionId);
       if (!resumeResult.success) {
         console.error("[useConversation] Failed to resume before sending:", resumeResult.error);
         throw Error(resumeResult.error || "会话恢复失败");
       }
+      alreadyResumed = true;
       targetSessionId = resumeResult.sessionId || targetSessionId;
-      store2.selectSession(targetSessionId);
-      console.log(`[useConversation] Lazy resume triggered by first message: ${sessionIdRef.current} -> ${targetSessionId}`);
+      if (sessionIdRef.current === originalSessionId) store2.selectSession(targetSessionId);
+      console.log(`[useConversation] Lazy resume triggered by first message: ${originalSessionId} -> ${targetSessionId}`);
     }
     useSessionStore.setState((state2) => ({
       streamingSessions: /* @__PURE__ */ new Set([...state2.streamingSessions, targetSessionId])
     }));
     try {
-      const dispatch2 = await store2.sendMessage(targetSessionId, text2, options2);
+      let dispatch2;
+      try {
+        dispatch2 = await store2.sendMessage(targetSessionId, text2, options2);
+      } catch (firstErr) {
+        if (alreadyResumed || !isRecoverableSendError(firstErr)) throw firstErr;
+        console.warn("[useConversation] Send failed with recoverable disconnect, attempting auto-resume once:", firstErr?.message || firstErr);
+        hooks2?.onRecovering?.();
+        const resumeResult = await store2.resumeSession(targetSessionId);
+        if (!resumeResult.success) {
+          throw Error(resumeResult.error || firstErr?.message || "会话自动恢复失败");
+        }
+        targetSessionId = resumeResult.sessionId || targetSessionId;
+        if (sessionIdRef.current === originalSessionId && targetSessionId !== originalSessionId) store2.selectSession(targetSessionId);
+        useSessionStore.setState((state2) => ({
+          streamingSessions: /* @__PURE__ */ new Set([...state2.streamingSessions, targetSessionId])
+        }));
+        dispatch2 = await store2.sendMessage(targetSessionId, text2, options2);
+      }
       if (dispatch2?.scheduled && dispatch2?.strategy !== "enqueue_while_running") {
         useSessionStore.setState((state2) => {
           if (!state2.streamingSessions.has(targetSessionId)) return state2;
@@ -254742,7 +254762,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     void refreshQueue();
   }, [refreshQueue]);
   const { handleSlashCommand, handleSkillExecute } = useSlashSkillSend(sessionId);
-  const sendWithSmartScheduling = reactExports.useCallback((text2, options2) => sendPreview.run(text2,options2,async () => {
+  const sendWithSmartScheduling = reactExports.useCallback((text2, options2) => sendPreview.run(text2,options2,async (previewCtx) => {
     const handled = await handleSlashCommand(text2);
     if (handled) return;
     const turnExperts = options2?.selectedExperts ?? [];
@@ -254849,7 +254869,8 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     }
     const dispatch2 = await sendMessage(
       outboundText,
-      Object.keys(sendOptions).length > 0 ? sendOptions : void 0
+      Object.keys(sendOptions).length > 0 ? sendOptions : void 0,
+      { onRecovering: previewCtx?.markRecovering }
     );
     if (!dispatch2) {
       removeTentativeDeferred();
@@ -256212,7 +256233,7 @@ return elements;
                       }
                     )
                   ] }) }),
-                  jsxRuntimeExports.jsx(SendPreview,{flow:sendPreview,sessionId}),
+                  jsxRuntimeExports.jsx(SendPreview,{flow:sendPreview,sessionId,onRetry:async (retryText,retryOptions)=>{ const hadSameDraft=(useUIStore.getState().draftInputs?.[sessionId]??"")===retryText; if(hadSameDraft)setDraftReplacement({id:"retry-clear:"+Date.now(),text:"",append:false}); try{ return await sendWithSmartScheduling(retryText,retryOptions); }catch(err){ if(hadSameDraft)setDraftReplacement({id:"retry-restore:"+Date.now(),text:retryText,append:false}); throw err; } }}),
                   decisionPanelItems && /* @__PURE__ */ jsxRuntimeExports.jsx(
                     DecisionTablePanel,
                     {
