@@ -10,10 +10,10 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const metadata = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const stage = path.join(root, 'artifacts', 'installer-stage');
-const output = path.join(root, 'artifacts', 'installer');
+const output = process.env.SHINEAI_INSTALLER_OUTPUT_DIR ? path.resolve(process.env.SHINEAI_INSTALLER_OUTPUT_DIR) : path.join(root, 'artifacts', 'installer');
 const toolRoot = path.join(root, '.runtime', 'packaging');
 process.env.ELECTRON_BUILDER_CACHE = path.join(toolRoot, 'cache');
-process.env.ELECTRON_BUILDER_NSIS_DIR = path.join(toolRoot, 'nsis-modern/nsis-3.11');
+process.env.ELECTRON_BUILDER_NSIS_DIR ??= path.join(toolRoot, 'nsis-modern/nsis-3.11');
 if (!fs.existsSync(path.join(process.env.ELECTRON_BUILDER_NSIS_DIR, 'Bin/makensis.exe'))) {
   throw new Error('The pinned NSIS 3.11 compiler is missing; see docs/INSTALLER.md.');
 }
@@ -45,7 +45,11 @@ if (!reuseStage) {
   fs.rmSync(path.join(stage, 'resources/default_app.asar'), { force: true });
   const appRoot = path.join(stage, 'resources/app');
   fs.mkdirSync(appRoot, { recursive: true });
-  for (const dir of ['out', 'node_modules', 'resources']) fs.cpSync(path.join(root, dir), path.join(appRoot, dir), { recursive: true });
+  for (const dir of ['out', 'node_modules', 'resources']) fs.cpSync(path.join(root, dir), path.join(appRoot, dir), {
+    recursive: true,
+    // Keep the small SDK for external Copilot connections, but do not bundle its CLI.
+    filter: source => !/^node_modules\/@github\/copilot(?:$|-(?:win32|darwin|linux)-)/.test(path.relative(path.toNamespacedPath(root), path.toNamespacedPath(source)).replaceAll('\\', '/')),
+  });
   // Published dependencies can contain package-maintainer environment files.
   // They are not application resources and must never enter an installer.
   function removeEnvironmentFiles(directory) {
@@ -62,6 +66,10 @@ if (!reuseStage) {
   }, null, 2) + '\n');
 }
 const appRoot = path.join(stage, 'resources/app');
+const githubPackages = path.join(appRoot, 'node_modules/@github');
+if (fs.existsSync(githubPackages) && fs.readdirSync(githubPackages).some(name => /^copilot(?:$|-(?:win32|darwin|linux)-)/.test(name))) {
+  throw new Error('Staged Copilot CLI is excluded from this installer; recreate the stage before packaging.');
+}
 await brandWindowsExecutable(root,path.join(stage,'ShineAI.exe'),metadata.version);
 if (fs.readdirSync(appRoot).sort().join(',') !== 'node_modules,out,package.json,resources') throw new Error('Unexpected staged application content');
 for (const entry of buildManifest.files) {

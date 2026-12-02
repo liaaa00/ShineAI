@@ -36,8 +36,12 @@ if (native.length) {
   let executable = electron;
   let temporaryRuntime;
   try {
-    let abi = probe(executable);
-    if (process.platform === 'win32' && !process.env.SHINEAI_TEST_ELECTRON && abi.status !== 0) {
+    let abi = probe(executable, 30000);
+    if (abi.error?.code === 'ETIMEDOUT') {
+      console.warn(`Workspace Electron ABI probe timed out after 30s (${executable}). Retrying once.`);
+      abi = probe(executable, 30000);
+    }
+    if (process.platform === 'win32' && !process.env.SHINEAI_TEST_ELECTRON && (abi.error || abi.status !== 0)) {
       // A workspace runtime can exit before it reads its ICU data. Use the same
       // verified distribution in a fresh directory, as for an isolated desktop run.
       temporaryRuntime = fs.mkdtempSync(path.join(process.env.FEIBO_TMP || os.tmpdir(), 'shineai-native-'));

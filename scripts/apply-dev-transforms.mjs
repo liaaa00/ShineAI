@@ -116,7 +116,7 @@ if (!preloadCode.includes('exposeInMainWorld("development"')) preloadCode += '\n
 preloadCode = preloadCode.replace('getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info") });', 'getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info"), getServiceAccess: () => electron.ipcRenderer.invoke("dev:service-access") });');
 fs.writeFileSync(preload, preloadCode);
 const html = path.join(root, 'src/renderer/index.html');
-let htmlCode = fs.readFileSync(html, 'utf8').replace('<title>ShineAI</title>', '<title>ShineAI 1.0.6</title>');
+let htmlCode = fs.readFileSync(html, 'utf8').replace(/<title>ShineAI(?: [^<]*)?<\/title>/, '<title>ShineAI ' + JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + '</title>');
 // The edition label used to be painted as a fixed corner badge here. It sat on top of
 // the composer and the sidebar footer, so the shell now stands on its own.
 htmlCode = htmlCode.replace(/\s*<div id="dev-edition-banner"[^>]*>[^<]*<\/div>/, '');
@@ -196,4 +196,7 @@ await import('./patch-conversation-spacing.mjs').then(module => module.patchConv
 await import('./patch-mcp-discovery.mjs').then(module => module.patchMcpDiscoveryFiles());
 await import('./patch-session-agent-menu.mjs').then(module => module.patchSessionAgentMenuFiles());
 await import('./patch-bundled-claude-sdk.mjs').then(module => module.patchBundledClaudeSdkFiles());
+await import('./patch-transient-recovery.mjs').then(module => module.patchTransientRecoveryFiles());
+await import('./patch-session-feedback.mjs').then(module => module.patchSessionFeedbackFiles());
+await import('./patch-codex-thread-owner.mjs').then(module => module.applyThreadOwner());
 

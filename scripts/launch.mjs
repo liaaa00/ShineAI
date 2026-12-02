@@ -14,4 +14,4 @@ env.SHINEAI_SKIP_WORKTREE_CLEANUP = env.SHINEAI_SKIP_WORKTREE_CLEANUP ?? '1';
 const child = spawn(electron, [root], { cwd: root, env, detached: true, stdio: 'ignore', windowsHide: false });
 child.on('error', error => { console.error(error.message); process.exitCode = 1; });
 child.unref();
-console.log('Started ShineAI 1.0.6; data directory: ' + path.join(root, '.data'));
+console.log('Started ShineAI ' + JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + '; data directory: ' + path.join(root, '.data'));

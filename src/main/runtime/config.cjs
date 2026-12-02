@@ -17,8 +17,8 @@ function createConfig(root, env = process.env, runtime = {}) {
     resources: path.join(root, 'resources'),
     localAuthPort: port(env.SHINEAI_LOCAL_AUTH_PORT, 19211),
     meetingPort: port(env.SHINEAI_MEETING_GATEWAY_PORT, 17981),
-    version: '1.0.6',
-    title: 'ShineAI 1.0.6 · 全局外观版 7',
+    version: '1.0.7',
+    title: runtime.isPackaged ? 'ShineAI 1.0.7' : 'ShineAI 1.0.7 · 开发版',
   });
 }
 module.exports = { createConfig, port };

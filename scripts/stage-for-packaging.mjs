@@ -24,7 +24,11 @@ if (fs.existsSync(defaultApp)) fs.renameSync(defaultApp, path.join(root, 'artifa
 const appRoot = path.join(stage, 'resources/app');
 fs.mkdirSync(appRoot, { recursive: true });
 for (const dir of ['out', 'node_modules', 'resources']) {
-  fs.cpSync(path.join(root, dir), path.join(appRoot, dir), { recursive: true });
+  fs.cpSync(path.join(root, dir), path.join(appRoot, dir), {
+    recursive: true,
+    // Keep the SDK so an externally configured Copilot remains possible.
+    filter: source => !/^node_modules\/@github\/copilot(?:$|-(?:win32|darwin|linux)-)/.test(path.relative(root, source).replaceAll('\\', '/')),
+  });
 }
 for (const dir of ['out', 'resources']) {
   if (!fs.statSync(path.join(root, dir)).isDirectory()) throw new Error('Missing ' + dir);
