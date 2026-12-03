@@ -4,6 +4,39 @@ export function pruneWithdrawnNotices(entries,inputs=[]) {
  const next=entries.filter(entry=>!ids.has(entry.inputId));
  return next.length===entries.length?entries:next;
 }
+// Internal lifecycle payloads are transport data, not editable user drafts.
+export function isInternalQueuedMessage(message) {
+ if(message.source && message.source !== 'user')return true;
+ if(message.source === 'user')return false;
+ return Boolean(message.sourceAgentId || /^\[SYSTEM\]\[AGENT_[A-Z_]+\]/.test(String(message.text || '').trimStart()));
+}
+export function describeQueuedMessage(message, chinese=true) {
+ if(!isInternalQueuedMessage(message))return String(message.displayText ?? message.text ?? '');
+ const safe=value=>String(value||'').split(/\r?\n/).map(line=>line.trim()).filter(line=>line && !/\[SYSTEM\]|sourceAgentId|queuedAt|displayText:|^text:|agentId:/.test(line)).join('\n');
+ const preview=String(message.displayText||'');
+ if(preview && !/\[SYSTEM\]|sourceAgentId|queuedAt/.test(preview))return safe(preview);
+ return chinese?'子智能体状态通知，等待主会话处理':'Agent status notification awaiting processing';
+}
+export function queuedMessageSummary(messages, chinese=true) {
+ const internal=messages.filter(isInternalQueuedMessage).reduce((n,m)=>n+Math.max(1,Number(m.coalescedCount)||1),0);
+ const users=messages.filter(m=>!isInternalQueuedMessage(m)).length;
+ return [users?(chinese?`待发送 · ${users} 条`:`Queued · ${users}`):'',internal?(chinese?`子智能体通知 · ${internal} 条待处理`:`Agent notifications · ${internal} pending`):''].filter(Boolean).join(' · ');
+}
+export function createQueueDetailsUI({jsx,language}) {
+ const {jsx:h,jsxs:hs}=jsx;
+ return function QueueMessageDetails({message}) {
+  const chinese=language().startsWith('zh'),internal=isInternalQueuedMessage(message);
+  const text=describeQueuedMessage(message,chinese);
+  const names=internal?String(message.text||'').split(/\r?\n/).filter(line=>/^子 (?:Agent|智能体).*[：:]/.test(line.trim())).map(line=>line.trim()):[];
+  return hs('div',{'data-testid':'queue-message-content',children:[
+   h('div',{className:'shine-queue-readable',children:names.length?[...new Set(names)].join('\n'):text}),
+   internal&&hs('details',{className:'shine-queue-technical',children:[
+    h('summary',{children:chinese?'技术详情':'Technical details'}),
+    h('pre',{children:String(message.text||'')})
+   ]})
+  ]});
+ };
+}
 const queuePreviewSize = 4;
 // Only messages still held in a cancellable local queue belong in the queue tray.
 // Handed-off SDK submissions (canCancel === false) are already in flight or finished

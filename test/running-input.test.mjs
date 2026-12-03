@@ -6,7 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {createRequire} from 'node:module';
 import {patchRunningInputMain,patchRunningInputRenderer,patchRunningInputPreload} from '../scripts/patch-running-input.mjs';
-import {applyPendingDraft,createRetryTracker,pruneWithdrawnNotices,visibleInputFlowItems} from '../src/renderer/assets/dev-running-input.mjs';
+import {applyPendingDraft,createRetryTracker,pruneWithdrawnNotices,visibleInputFlowItems,isInternalQueuedMessage,describeQueuedMessage,queuedMessageSummary} from '../src/renderer/assets/dev-running-input.mjs';
 const require=createRequire(import.meta.url),flow=require('../src/main/extensions/running-input.cjs');
 const root=path.resolve(import.meta.dirname,'..');
 function setup(t,{native=true,hasPlan=true,beforeDispatch,database}={}){
@@ -227,6 +227,22 @@ test('patches remain idempotent on the current source and layout no longer float
  assert.doesNotMatch(renderer,/absolute -top-10 left-0 right-0 flex justify-center/);
 });
 
+test('internal queue notifications show summaries without exposing transport text or user controls',()=>{
+ const internal={id:'notice',source:'agent',coalescedCount:2,text:'[SYSTEM][AGENT_COMPLETION_COALESCED]\nsourceAgentId=private-id',displayText:'已合并 2 条子智能体通知'};
+ const user={id:'user',source:'user',text:'[SYSTEM][AGENT_FAILED] 是我要讨论的文字'};
+ assert.equal(isInternalQueuedMessage(internal),true);
+ assert.equal(isInternalQueuedMessage(user),false);
+ assert.equal(describeQueuedMessage(internal),'已合并 2 条子智能体通知');
+ assert.doesNotMatch(describeQueuedMessage({...internal,displayText:internal.text}),/SYSTEM|sourceAgentId/);
+ assert.equal(describeQueuedMessage(user),user.text);
+ assert.equal(queuedMessageSummary([internal]),'子智能体通知 · 2 条待处理');
+ assert.equal(queuedMessageSummary([internal,user]),'待发送 · 1 条 · 子智能体通知 · 2 条待处理');
+ const renderer=fs.readFileSync(path.join(root,'src/renderer/assets/index-0LVJEr5c.js'),'utf8');
+ const queue=renderer.slice(renderer.indexOf('                queuedMessages.length > 0 && (() => {'),renderer.indexOf('                (sessionExpertSeats.length > 0'));
+ assert.doesNotMatch(queue,/role: "tooltip"|group-hover\/item:block|absolute bottom-full/);
+ assert.match(queue,/data-testid":"queue-inline-details/);
+ assert.match(queue,/const canEditQueueText = !internalNotice/);
+});
 test('withdrawal removes only the exact input from every local queue and preserves other work',async t=>{
  const {manager,session,adapter,calls}=setup(t);
  const first=await manager.sendMessage('s','撤回这一条'),second=await manager.sendMessage('s','保留这一条');

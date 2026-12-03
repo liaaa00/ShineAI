@@ -26,7 +26,7 @@ export function patchRunningInputMain(s){
 }
 export function patchRunningInputRenderer(s){
  s=s.replace(/\r\n/g,'\n');
- if(!s.includes('import { createInputFlowUI }'))s='import { createInputFlowUI } from "./dev-running-input.mjs";\n'+s;
+ if(!s.includes('import { createInputFlowUI'))s='import { createInputFlowUI } from "./dev-running-input.mjs";\n'+s;
  if(s.includes('import { createSendPreviewUI } from "./dev-send-preview.mjs";'))s=s.replace('import { createSendPreviewUI } from "./dev-send-preview.mjs";','import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";');
  if(!s.includes('import { createSendPreviewUI, isRecoverableSendError }'))s='import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";\n'+s;
  // Other conversation modules may add their initializer before ConversationView.
@@ -178,7 +178,41 @@ export function patchRunningInputRenderer(s){
  s=s.replaceAll('已插入当前运行输入流 · AI 会在当前回合接收','消息已排队 · 等待后续模型请求').replaceAll('Inserted into the running input stream · the AI will receive it this turn','Queued · waiting for a subsequent model request');
  // Existing eight-second optimistic notices must not look like delivery proof.
  s=s.replaceAll('已插入当前运行输入流','消息已排队').replaceAll('AI 会在当前回合接收','等待后续模型请求').replaceAll('等待后续模型请求（不是等待下一轮）','等待后续模型请求').replaceAll('Inserted into the current running input stream · the AI receives it this turn (not the next round)','Queued · waiting for a subsequent model request');
- return s;
+ return patchQueueDisclosure(s);
+}
+export function patchQueueDisclosure(s){
+ const marker='// Queue details are explicitly expanded in normal document flow.';
+ if(s.includes(marker))return s;
+ s=once(s,'import { createInputFlowUI } from "./dev-running-input.mjs";', 'import { createInputFlowUI, createQueueDetailsUI, isInternalQueuedMessage, describeQueuedMessage, queuedMessageSummary } from "./dev-running-input.mjs";');
+ s=once(s,'const ConversationView = ({ sessionId,',`${marker}
+const QueueMessageDetails = createQueueDetailsUI({jsx:jsxRuntimeExports,language:()=>instance.language});
+const ConversationView = ({ sessionId,`);
+ const begin=s.indexOf('                queuedMessages.length > 0 && (() => {');
+ const end=s.indexOf('                (sessionExpertSeats.length > 0',begin);
+ if(begin<0||end<begin)throw Error('Queue disclosure boundary changed');
+ let block=s.slice(begin,end);
+ block=block.replace(/                  const queueEffectiveCount[^\n]+\n                  const queueCountLabel[^\n]+/, '                  const queueCountLabel = queuedMessageSummary(queuedMessages, instance.language.startsWith("zh"));');
+ block=once(block,'className: "px-4 pb-1", children:', '"data-testid":"scheduled-queue", className: "px-4 pb-1", children:');
+ block=once(block,'queueHintText || t2("queue.received"),','null,');
+ block=once(block,'                      /* @__PURE__ */ jsxRuntimeExports.jsx(\n                        "button",','                      queuedMessages.every(msg => !isInternalQueuedMessage(msg)) && /* @__PURE__ */ jsxRuntimeExports.jsx(\n                        "button",');
+ block=once(block,'const previewText = msg.displayText ?? msg.text;', 'const internalNotice = isInternalQueuedMessage(msg);\n                      const previewText = describeQueuedMessage(msg, instance.language.startsWith("zh"));');
+ block=once(block,'const canEditQueueItem = isQueueMessageUserEditable(msg);','const canEditQueueItem = !internalNotice && isQueueMessageUserEditable(msg);');
+ block=once(block,'const canEditQueueText = !canEditQueueItem &&','const canEditQueueText = !internalNotice && !canEditQueueItem &&');
+ block=once(block,'                            draggable: canEditQueueItem,','                            "data-testid":"scheduled-queue-row",\n                            "data-internal":internalNotice,\n                            draggable: canEditQueueItem,');
+ block=once(block,'jsxRuntimeExports.jsx(GripVertical,','!internalNotice && jsxRuntimeExports.jsx(GripVertical,');
+ const hoverStart=block.indexOf('                              !isDragging2 && !isExpanded &&');
+ const hoverEnd=block.indexOf('\n                            ]',hoverStart);
+ if(hoverStart<0||hoverEnd<hoverStart)throw Error('Queue hover anchor changed');
+ block=block.slice(0,hoverStart)+block.slice(hoverEnd);
+ // Three actions in the collapsed row: promote, edit and remove.
+ block=block.replaceAll('                              /* @__PURE__ */ jsxRuntimeExports.jsx(\n                                "button",','                              !internalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(\n                                "button",');
+ block=once(block,'className: "mt-1 rounded-md border border-accent-blue/30 bg-bg-primary/70 px-2 py-1.5"', '"data-testid":"queue-inline-details", className: "shine-queue-inline-details"');
+ block=once(block,'isEditingQueueText ? t2("queue.editTextTitle") : t2("queue.fullContent")','isEditingQueueText ? t2("queue.editTextTitle") : internalNotice ? (instance.language.startsWith("zh") ? "通知详情" : "Notification details") : t2("queue.fullContent")');
+ block=once(block,'navigator.clipboard.writeText(msg.text)','navigator.clipboard.writeText(internalNotice ? previewText : msg.text)');
+ block=once(block,'title: t2("queue.copyFull"),','title: internalNotice ? (instance.language.startsWith("zh") ? "复制摘要" : "Copy summary") : t2("queue.copyFull"),');
+ block=once(block,'/* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: "mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words font-sans text-caption leading-5 text-text-secondary", children: msg.text })','/* @__PURE__ */ jsxRuntimeExports.jsx(QueueMessageDetails, { message: msg })');
+ block=once(block,'!canEditQueueItem && !isEditingQueueText &&','!internalNotice && !canEditQueueItem && !isEditingQueueText &&');
+ return s.slice(0,begin)+block+s.slice(end);
 }
 function patchStopButtonLayout(s){
  const centered='"data-testid":"stop-generating-row", className: "flex justify-center px-4 py-2 shrink-0"';

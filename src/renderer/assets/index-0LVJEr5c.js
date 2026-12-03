@@ -23,7 +23,7 @@ import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatComp
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
-import { createInputFlowUI } from "./dev-running-input.mjs";
+import { createInputFlowUI, createQueueDetailsUI, isInternalQueuedMessage, describeQueuedMessage, queuedMessageSummary } from "./dev-running-input.mjs";
 import { mountStartupPanel } from "./dev-startup.js";
 import { activityCounts, operationInfo } from "./dev-execution-model.mjs";
 import { createEditorRuntime } from "./dev-editor-runtime.js";
@@ -253562,6 +253562,8 @@ const { useStreamRecovery, TransientContinueAction } = createStreamRecoveryUI({ 
 const TaskProgressUI = createTaskProgressUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});
 import { createReadingViewport } from './dev-reading-position.mjs';
 const ReadingViewport = createReadingViewport(reactExports);
+// Queue details are explicitly expanded in normal document flow.
+const QueueMessageDetails = createQueueDetailsUI({jsx:jsxRuntimeExports,language:()=>instance.language});
 const ConversationView = ({ sessionId, isFocusMode = false, suppressInlinePrototypeCanvas = false, hideTopBars = false, agentsInHeader = false, jumpRequest, aboveInput }) => {
   const pagingMeta = useSessionStore(state=>state.conversationPagingMeta?.[sessionId] || EMPTY_PAGING_META);
   const { t: t2 } = useTranslation("conversationConversationAgentStatusBar");
@@ -256618,15 +256620,14 @@ return elements;
                   ] }, item.id)) })
                 ] }) }),
                 queuedMessages.length > 0 && (() => {
-                  const queueEffectiveCount = queuedMessages.reduce((total2, msg) => total2 + (msg.coalescedCount ?? 1), 0);
-                  const queueCountLabel = queueEffectiveCount !== queuedMessages.length ? t2("queue.countCoalesced", { total: queueEffectiveCount, shown: queuedMessages.length }) : t2("queue.count", { count: queuedMessages.length });
-                  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-4 pb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-2.5 py-1.5 text-xs rounded-md border border-accent-blue/40 bg-accent-blue/10 text-accent-blue", children: [
+                  const queueCountLabel = queuedMessageSummary(queuedMessages, instance.language.startsWith("zh"));
+                  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-testid":"scheduled-queue", className: "px-4 pb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-2.5 py-1.5 text-xs rounded-md border border-accent-blue/40 bg-accent-blue/10 text-accent-blue", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex-1 font-medium", children: [
-                        queueHintText || t2("queue.received"),
+                        null,
                         queueCountLabel
                       ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      queuedMessages.every(msg => !isInternalQueuedMessage(msg)) && /* @__PURE__ */ jsxRuntimeExports.jsx(
                         "button",
                         {
                           onClick: handleClearQueue,
@@ -256638,18 +256639,21 @@ return elements;
                       )
                     ] }),
                     queuedMessages.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-1 space-y-0.5", children: queuedMessages.map((msg, idx) => {
-                      const previewText = msg.displayText ?? msg.text;
-                      const canEditQueueItem = isQueueMessageUserEditable(msg);
+                      const internalNotice = isInternalQueuedMessage(msg);
+                      const previewText = describeQueuedMessage(msg, instance.language.startsWith("zh"));
+                      const canEditQueueItem = !internalNotice && isQueueMessageUserEditable(msg);
                       const disabledReason = msg.id.startsWith("pending-") ? t2("queue.reasonStarting") : msg.source && msg.source !== "user" ? t2("queue.reasonNonUser") : msg.strategy === "enqueue_while_running" ? t2("queue.reasonLiveInsert") : t2("queue.reasonUnavailable");
                       const isDragging2 = draggingQueueMessageId === msg.id;
                       const isDragOver = dragOverQueueMessageId === msg.id;
                       const isExpanded = expandedQueueMessageId === msg.id;
-                      const canEditQueueText = !canEditQueueItem && !msg.id.startsWith("pending-") && msg.strategy !== "enqueue_while_running";
+                      const canEditQueueText = !internalNotice && !canEditQueueItem && !msg.id.startsWith("pending-") && msg.strategy !== "enqueue_while_running";
                       const isEditingQueueText = editingQueueMessageId === msg.id;
                       return /* @__PURE__ */ jsxRuntimeExports.jsxs(React$1.Fragment, { children: [
                         /* @__PURE__ */ jsxRuntimeExports.jsxs(
                           "div",
                           {
+                            "data-testid":"scheduled-queue-row",
+                            "data-internal":internalNotice,
                             draggable: canEditQueueItem,
                             onDragStart: (event2) => {
                               if (!canEditQueueItem) return;
@@ -256673,7 +256677,7 @@ return elements;
                             },
                             className: `group/item relative flex items-center gap-1 rounded px-1 py-0.5 text-accent-blue/75 ${canEditQueueItem ? "cursor-move hover:bg-accent-blue/10" : "opacity-70"} ${isDragging2 ? "opacity-40" : ""} ${isDragOver ? "ring-1 ring-accent-blue/50 bg-accent-blue/10" : ""}`,
                             children: [
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(GripVertical, { size: 12, className: `flex-shrink-0 ${canEditQueueItem ? "text-accent-blue/50" : "text-accent-blue/25"}` }),
+                              /* @__PURE__ */ !internalNotice && jsxRuntimeExports.jsx(GripVertical, { size: 12, className: `flex-shrink-0 ${canEditQueueItem ? "text-accent-blue/50" : "text-accent-blue/25"}` }),
                               /* @__PURE__ */ jsxRuntimeExports.jsxs(
                                 "button",
                                 {
@@ -256697,7 +256701,7 @@ return elements;
                               ),
                               msg.strategy === "interrupt_now" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-shrink-0 text-tiny px-1 rounded bg-accent-orange/15 text-accent-orange/80", children: t2("queue.promoted") }),
                               msg.coalescedCount && msg.coalescedCount > 1 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-blue/70 shrink-0", children: t2("queue.coalesced", { count: msg.coalescedCount }) }),
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              !internalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(
                                 "button",
                                 {
                                   type: "button",
@@ -256711,7 +256715,7 @@ return elements;
                                   children: /* @__PURE__ */ jsxRuntimeExports.jsx(Zap, { size: 12 })
                                 }
                               ),
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              !internalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(
                                 "button",
                                 {
                                   type: "button",
@@ -256731,7 +256735,7 @@ return elements;
                                   children: /* @__PURE__ */ jsxRuntimeExports.jsx(PencilLine, { size: 12 })
                                 }
                               ),
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              !internalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(
                                 "button",
                                 {
                                   type: "button",
@@ -256745,30 +256749,19 @@ return elements;
                                   children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { size: 12 })
                                 }
                               ),
-                              !isDragging2 && !isExpanded && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                                "div",
-                                {
-                                  role: "tooltip",
-                                  draggable: false,
-                                  className: "absolute bottom-full left-0 right-0 z-40 hidden max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-bg-tertiary px-2 py-1.5 text-caption leading-5 text-text-secondary shadow-v2-card ring-1 ring-border/60 group-hover/item:block",
-                                  children: [
-                                    msg.text,
-                                    !canEditQueueItem && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "mt-1 block border-t border-border/60 pt-1 text-tiny text-text-muted", children: disabledReason })
-                                  ]
-                                }
-                              )
+
                             ]
                           }
                         ),
-                        isExpanded && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-1 rounded-md border border-accent-blue/30 bg-bg-primary/70 px-2 py-1.5", children: [
+                        isExpanded && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid":"queue-inline-details", className: "shine-queue-inline-details", children: [
                           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
                             /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex-1 text-tiny text-text-muted", children: [
-                              isEditingQueueText ? t2("queue.editTextTitle") : t2("queue.fullContent"),
+                              isEditingQueueText ? t2("queue.editTextTitle") : internalNotice ? (instance.language.startsWith("zh") ? "通知详情" : "Notification details") : t2("queue.fullContent"),
                               msg.coalescedCount && msg.coalescedCount > 1 ? t2("queue.coalescedWithCount", { count: msg.coalescedCount }) : "",
                               msg.queuedAt ? ` · ${t2("queue.enqueuedAt", { time: new Date(msg.queuedAt).toLocaleString() })}` : ""
                             ] }),
                             isEditingQueueText ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              !internalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(
                                 "button",
                                 {
                                   type: "button",
@@ -256780,7 +256773,7 @@ return elements;
                                   children: t2("common:actions.save")
                                 }
                               ),
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              !internalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(
                                 "button",
                                 {
                                   type: "button",
@@ -256808,16 +256801,16 @@ return elements;
                                   children: /* @__PURE__ */ jsxRuntimeExports.jsx(PencilLine, { size: 12 })
                                 }
                               ),
-                              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                              !internalNotice && /* @__PURE__ */ jsxRuntimeExports.jsx(
                                 "button",
                                 {
                                   type: "button",
                                   onClick: (event2) => {
                                     event2.stopPropagation();
-                                    void navigator.clipboard.writeText(msg.text).then(() => showToast(t2("queue.copiedFull"), "success")).catch(() => showToast(t2("queue.copyFailed"), "error"));
+                                    void navigator.clipboard.writeText(internalNotice ? previewText : msg.text).then(() => showToast(t2("queue.copiedFull"), "success")).catch(() => showToast(t2("queue.copyFailed"), "error"));
                                   },
                                   className: "p-0.5 rounded hover:bg-accent-blue/20 transition-colors flex-shrink-0 text-accent-blue/80 hover:text-accent-blue",
-                                  title: t2("queue.copyFull"),
+                                  title: internalNotice ? (instance.language.startsWith("zh") ? "复制摘要" : "Copy summary") : t2("queue.copyFull"),
                                   children: /* @__PURE__ */ jsxRuntimeExports.jsx(Copy, { size: 12 })
                                 }
                               )
@@ -256838,8 +256831,8 @@ return elements;
                               spellCheck: false,
                               className: "mt-1 h-40 w-full resize-y overflow-auto rounded border border-border bg-bg-primary px-2 py-1 font-mono text-caption leading-5 text-text-secondary outline-none focus:border-accent-blue/60"
                             }
-                          ) : /* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: "mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words font-sans text-caption leading-5 text-text-secondary", children: msg.text }),
-                          !canEditQueueItem && !isEditingQueueText && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-1 border-t border-border/60 pt-1 text-tiny text-text-muted", children: disabledReason })
+                          ) : /* @__PURE__ */ jsxRuntimeExports.jsx(QueueMessageDetails, { message: msg }),
+                          !internalNotice && !canEditQueueItem && !isEditingQueueText && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-1 border-t border-border/60 pt-1 text-tiny text-text-muted", children: disabledReason })
                         ] })
                       ] }, msg.id);
                     }) })
