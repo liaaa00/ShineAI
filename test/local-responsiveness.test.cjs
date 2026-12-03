@@ -62,6 +62,64 @@ test('async executable probes preserve success, failure and timeout results', as
   assert.equal(timedOut.error.killed, true);
 });
 
+test('process creation never executes on the calling thread', async () => {
+  const childProcess = require('node:child_process');
+  const original = childProcess.execFile;
+  const modulePath = require.resolve('../src/main/extensions/async-process.cjs');
+  let isolated;
+  try {
+    childProcess.execFile = () => { throw Error('Process creation blocked the calling thread'); };
+    delete require.cache[modulePath];
+    isolated = require(modulePath);
+    const result = await isolated.execFileOutput(process.execPath, ['-e', 'process.stdout.write("off-thread")'], { encoding: 'utf8', timeout: 3000 });
+    assert.equal(result, 'off-thread');
+  } finally {
+    childProcess.execFile = original;
+    delete require.cache[modulePath];
+  }
+});
+
+test('worker probes preserve concurrent outputs, current environment, buffers and rejection details', async () => {
+  const options = { encoding: 'utf8', timeout: 3000, windowsHide: true };
+  const values = await Promise.all(['first', 'second'].map(value => execFileOutput(process.execPath,
+    ['-e', 'setTimeout(()=>process.stdout.write(process.env.SHINE_PROBE_FIXTURE),40)'],
+    { ...options, env: { ...process.env, SHINE_PROBE_FIXTURE: value } })));
+  assert.deepEqual(values, ['first', 'second']);
+  const previous = process.env.SHINE_PROBE_FIXTURE;
+  try {
+    process.env.SHINE_PROBE_FIXTURE = 'updated-after-worker-start';
+    assert.equal(await execFileOutput(process.execPath, ['-e', 'process.stdout.write(process.env.SHINE_PROBE_FIXTURE)'], options), process.env.SHINE_PROBE_FIXTURE);
+  } finally {
+    if (previous === undefined) delete process.env.SHINE_PROBE_FIXTURE;
+    else process.env.SHINE_PROBE_FIXTURE = previous;
+  }
+  const bytes = await execFileOutput(process.execPath, ['-e', 'process.stdout.write(Buffer.from([0,255,10]))'], { ...options, encoding: 'buffer' });
+  assert.ok(Buffer.isBuffer(bytes)); assert.deepEqual([...bytes], [0,255,10]);
+  await assert.rejects(execFileOutput('shineai-intentionally-missing-executable', [], options), error => error.code === 'ENOENT');
+  await assert.rejects(execFileOutput(process.execPath, ['-e', 'process.exit(9)'], options), error => error.code === 9);
+});
+
+test('worker failure rejects pending probes and the next call starts a fresh worker', async () => {
+  const { EventEmitter } = require('node:events');
+  const workers = [];
+  class FakeWorker extends EventEmitter {
+    constructor() { super(); workers.push(this); }
+    ref() {} unref() {}
+    postMessage(request) { this.request = request; }
+  }
+  const context = { module: { exports: {} }, __filename: 'fixture.cjs', process, Buffer, Uint8Array,
+    require: name => { assert.equal(name, 'node:worker_threads'); return { Worker: FakeWorker, isMainThread: true }; } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/main/extensions/async-process.cjs'), 'utf8'), context);
+  const api = context.module.exports;
+  const failed = api.spawnResult('fixture', [], {});
+  workers[0].emit('exit', 1);
+  assert.equal((await failed).error.code, 'ERR_PROBE_WORKER_EXIT');
+  const next = api.execFileOutput('fixture', [], {});
+  assert.equal(workers.length, 2);
+  workers[1].emit('message', { id: workers[1].request.id, stdout: 'recovered' });
+  assert.equal(await next, 'recovered');
+});
+
 test('the shipped environment checker yields to the event loop during slow tool detection', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/index.js'), 'utf8');
   const ast = parse(source, { ecmaVersion: 'latest' });
