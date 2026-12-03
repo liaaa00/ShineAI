@@ -194,6 +194,11 @@ try {
   await send.click();
   await until(async () => (await state()).inputs.some(input => input.text === queued && input.canCancel), 'new message is cancellable');
   await composer.fill(draft);
+  const queueCard = page.getByTestId('input-flow-card');
+  await queueCard.waitFor();
+  if (await queueCard.getAttribute('data-expanded') !== 'true') {
+    await queueCard.locator('.shine-queue-card-title').click();
+  }
   await page.getByTestId('input-flow-status').getByRole('button', { name: '撤回', exact: true }).click();
   await until(async () => await composer.inputValue() === `${draft}\n\n${queued}`, 'withdraw restores draft with appended text');
   assert.ok(!requests.some(entry => JSON.stringify(entry.body).includes(queued)));

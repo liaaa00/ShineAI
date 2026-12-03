@@ -63734,6 +63734,37 @@ function persistFavoriteSessionIds(ids2) {
 const createSessionInFlightKeys = /* @__PURE__ */ new Set();
 const resumeSessionInFlight = /* @__PURE__ */ new Map();
 const chatViewTerminalStatuses = /* @__PURE__ */ new Set(["completed", "terminated", "error", "interrupted"]);
+const shineManuallyStoppedSessions = /* @__PURE__ */ new Set();
+function isShineManuallyStopped(sessionId) {
+  return !!sessionId && shineManuallyStoppedSessions.has(sessionId);
+}
+function clearShineManuallyStopped(sessionId) {
+  if (sessionId) shineManuallyStoppedSessions.delete(sessionId);
+}
+function finalizeShineStoppedTurn(sessionId) {
+  if (!sessionId) return;
+  shineManuallyStoppedSessions.add(sessionId);
+  useSessionStore?.setState?.((state2) => {
+    const existing = state2.conversations[sessionId] || [];
+    const stoppedId = `stopped-${sessionId}-${Date.now()}`;
+    _pendingConversationDeltas.delete(sessionId);
+    const messages = existing.flatMap((message2) => {
+      if (message2.id === `delta-${sessionId}`) {
+        const { isDelta, isDraftSnapshot, ...rest } = message2;
+        return [{ ...rest, id: stoppedId, isDelta: false }];
+      }
+      if (message2.id === `thinking-${sessionId}`) {
+        return [];
+      }
+      return [message2];
+    });
+    const streamingSessions = new Set(state2.streamingSessions);
+    streamingSessions.delete(sessionId);
+    const heartbeats = { ...state2.heartbeats };
+    delete heartbeats[sessionId];
+    return { conversations: { ...state2.conversations, [sessionId]: messages }, streamingSessions, heartbeats };
+  });
+}
 function isStreamingDraftMessage$1(msg) {
   return msg.id.startsWith("delta-") || msg.id.startsWith("thinking-");
 }
@@ -64374,6 +64405,7 @@ function flushCoalescedSessionListRefresh(get2, generation) {
   });
 }
 function markStreamingSessionActive(sessionId, set2) {
+  if (isShineManuallyStopped(sessionId)) return;
   if (_streamingLastActiveTimestamps.size >= MAX_MAP_SIZE) {
     const firstKey = _streamingLastActiveTimestamps.keys().next().value;
     if (firstKey) _streamingLastActiveTimestamps.delete(firstKey);
@@ -64915,6 +64947,7 @@ function createListeners(set2, get2) {
         };
       }
       if (msg.isDelta) {
+        if (isShineManuallyStopped(sessionId)) return;
         queueConversationDelta(sessionId, msg);
         return;
       }
@@ -149208,6 +149241,7 @@ function hasTrailingStreamingDraft(messages2) {
 }
 function resolveConversationIsStreaming(input2) {
   const { sessionId, messages: messages2, status: status2, agents, streamingSessions } = input2;
+  if (isShineManuallyStopped(sessionId)) return false;
   if (hasTrailingStreamingDraft(messages2)) return true;
   if (hasSettledFinalAssistant(messages2) && !hasActiveChildAgents(agents)) return false;
   if (streamingSessions.has(sessionId)) return true;
@@ -149393,6 +149427,7 @@ function useConversation(sessionId) {
     let targetSessionId = originalSessionId;
     const store2 = useSessionStore.getState();
     const currentSession = store2.sessions.find((session2) => session2.id === targetSessionId);
+    clearShineManuallyStopped(targetSessionId);
     let alreadyResumed = false;
     if (currentSession && TERMINAL_STATUSES.has(currentSession.status)) {
       const resumeResult = await store2.resumeSession(targetSessionId);
@@ -149478,8 +149513,12 @@ function useConversation(sessionId) {
     try {
       const abortSession2 = window.shineAI.session.abortSession;
       if (!abortSession2) throw new Error("abortSession API unavailable");
-      const result = await abortSession2(sessionIdRef.current);
+      const stoppedSessionId = sessionIdRef.current;
+      const latestUser = () => useSessionStore.getState().conversations[stoppedSessionId]?.findLast(message => message.role === "user")?.id;
+      const stoppedTurn = latestUser();
+      const result = await abortSession2(stoppedSessionId);
       if (result?.success === false) throw new Error(result.error || "Stop request failed");
+      if (latestUser() === stoppedTurn) finalizeShineStoppedTurn(stoppedSessionId);
     } catch (err) {
       console.error("[useConversation] Failed to abort session:", err);
       throw err;
@@ -205475,6 +205514,9 @@ function isPreviewableImagePath(filePath) {
   return PREVIEWABLE_IMAGE_EXT_RE.test(name2);
 }
 function buildReadState(result2, filePath) {
+  if (["binary", "too-large"].includes(result2.kind) && /\.(mp4|webm|m4v|mov|ogv)$/i.test(filePath)) {
+    return { content: "", previewMode: "video", readStatus: result2.status, isEditable: false, size: result2.size, error: void 0, previewMessage: void 0 };
+  }
   if ("kind" in result2) {
     switch (result2.kind) {
       case "text":
@@ -254610,7 +254652,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   const hasPendingInteraction = pendingPermission || pendingAskQuestion || pendingPlanApproval;
   const canSend = !retiredHistory && !isProviderSwitching && !hasPendingInteraction && (status2 === "running" || status2 === "waiting_input" || status2 === "idle" || status2 === "paused" || // 允许在暂停状态（等待权限等）时排队消息
   status2 === "starting" && isResumingSession || isSessionEnded);
-  const canAbortCurrentTurn = (status2 === "running" || isStreaming) && !isSessionEnded;
+  const canAbortCurrentTurn = !isShineManuallyStopped(sessionId) && (status2 === "running" || isStreaming) && !isSessionEnded;
   const handleDerive = reactExports.useCallback(async (anchorMessageId) => {
     if (derivingForMessage) return;
     setDerivingForMessage(anchorMessageId);
@@ -265128,7 +265170,7 @@ function CodeViewer({ tabId }) {
   reactExports.useEffect(() => {
     if (!tab2?.pendingReveal) return;
     const { lineNumber, column: column2 } = tab2.pendingReveal;
-    if (tab2.error || tab2.previewMode === "unsupported" || tab2.previewMode === "image" || tab2.previewMode === "office" || tab2.previewMode === "pdf") {
+    if (tab2.error || tab2.previewMode === "unsupported" || tab2.previewMode === "video" || tab2.previewMode === "image" || tab2.previewMode === "office" || tab2.previewMode === "pdf") {
       clearPendingReveal(tabId);
       return void 0;
     }
@@ -265261,8 +265303,8 @@ function CodeViewer({ tabId }) {
       tab2.error
     ] });
   }
-  if (tab2.previewMode === "image") {
-    return /* @__PURE__ */ jsxRuntimeExports.jsx(ImagePreviewPane, { path: tab2.path, name: tab2.name, size: tab2.size });
+  if (tab2.previewMode === "image" || tab2.previewMode === "video") {
+    return jsxRuntimeExports.jsx(MediaFilePreviewPane, { path: tab2.path, name: tab2.name, size: tab2.size, video: tab2.previewMode === "video" }, tab2.path);
   }
   if (tab2.previewMode === "office") {
     return /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -265439,7 +265481,7 @@ function UnsupportedPreviewPane({ path: path2, message: message2 }) {
     )
   ] }) });
 }
-function ImagePreviewPane({ path: path2, name: name2, size }) {
+function MediaFilePreviewPane({ path: path2, name: name2, size, video }) {
   const { t: t2 } = useTranslation("fileManager");
   const [failed2, setFailed] = reactExports.useState(false);
   const [opening, setOpening] = reactExports.useState(false);
@@ -265479,9 +265521,13 @@ function ImagePreviewPane({ path: path2, name: name2, size }) {
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 flex items-center justify-center p-4 overflow-auto", children: failed2 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "max-w-md text-center space-y-2 px-4", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(ImageOff, { className: "h-8 w-8 mx-auto text-text-muted" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-sm font-medium text-text-primary", children: t2("image.loadFailed") }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-text-secondary", children: t2("image.formatHint") })
-    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-sm font-medium text-text-primary", children: video ? "无法播放此视频" : t2("image.loadFailed") }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-text-secondary", children: video ? "可以尝试用默认应用打开。" : t2("image.formatHint") })
+    ] }) : video ? jsxRuntimeExports.jsx("video", {
+      src: toImageSrc$2(path2).replaceAll("#", "%23").replaceAll("?", "%3F"),
+      controls: true, playsInline: true, preload: "metadata", "aria-label": name2,
+      className: "w-full max-h-full object-contain", onError: () => setFailed(true)
+    }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
       "img",
       {
         src: toImageSrc$2(path2),

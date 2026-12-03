@@ -38,14 +38,15 @@ test('submitted records leave the queue UI independently of streaming, preservin
  const queued={id:'b',state:'submitted',canCancel:true,text:'保留这条待处理消息'};
  const interrupted={id:'c',state:'interrupted',canCancel:false,text:'上次关闭时未确认'};
  const failed={id:'d',state:'failed',text:'发送失败'};
- assert.deepEqual(visibleInputFlowItems([submitted,queued,interrupted,failed]),[submitted,queued,failed]);
- // Submitted SDK handoffs remain visible as "waiting for send confirmation";
- // interrupted rows still stay hidden until the user deliberately resolves them.
+ assert.deepEqual(visibleInputFlowItems([submitted,queued,interrupted,failed]),[queued,failed]);
+ // Handed-off SDK submissions (canCancel:false) and interrupted rows stay hidden
+ // from the queue tray so finished replies never show a stale "waiting" banner.
  assert.deepEqual(visibleInputFlowItems([interrupted]),[]);
- assert.deepEqual(visibleInputFlowItems([submitted,{...submitted,id:'sent',state:'sent',sentAt:new Date().toISOString()}]),[submitted]);
- const many=[queued,...Array.from({length:6},(_,i)=>({...submitted,id:'hidden-'+i}))];
- assert.deepEqual(visibleInputFlowItems(many).map(i=>i.id),['hidden-2','hidden-3','hidden-4','hidden-5']);
- assert.deepEqual(visibleInputFlowItems([{...queued,canCancel:false}]),[{...queued,canCancel:false}]);
+ assert.deepEqual(visibleInputFlowItems([submitted,{...submitted,id:'sent',state:'sent',sentAt:new Date().toISOString()}]),[]);
+ const many=[...Array.from({length:6},(_,i)=>({...queued,id:'queued-'+i}))];
+ assert.deepEqual(visibleInputFlowItems(many).map(i=>i.id),['queued-2','queued-3','queued-4','queued-5']);
+ assert.deepEqual(visibleInputFlowItems(many,true).map(i=>i.id),many.map(i=>i.id));
+ assert.deepEqual(visibleInputFlowItems([{...queued,canCancel:false}]),[]);
 });
 test('duplicate pending sends do not duplicate model input; cancellation is never completion',async t=>{
  const {manager,calls,session}=setup(t);
@@ -571,4 +572,79 @@ test('messages sent during a live Claude turn wait for the next turn boundary', 
 test('the running-input patch is idempotent for the capability change', () => {
   const source = fs.readFileSync(path.join(root, 'src/main/index.js'), 'utf8');
   assert.equal(patchRunningInputMain(source), source);
+});
+
+test('status-change to waiting_input reconciles or settles SDK submitted rows immediately', async t => {
+  const rows = [], database = { getConversationMessages: () => rows };
+  const { manager, session, calls } = setup(t, { native: false, hasPlan: false, database });
+  const first = await manager.sendMessage('s', '你好');
+  assert.equal(flow.snapshot('s').inputs[0].state, 'submitted');
+  // Turn finishes with a saved reply -> status-change reconciles immediately as sent.
+  rows.push({ role: 'user', content: calls[0], timestamp: Date.now() }, { role: 'assistant', content: '你好！', timestamp: Date.now() + 10 });
+  session.status = 'waiting_input';
+  manager.emit('status-change', 's', 'waiting_input');
+  assert.equal(flow.snapshot('s').inputs.find(i => i.id === first.inputId).state, 'sent');
+  // Turn finishes without matching history -> settles immediately without 30s orphan wait.
+  session.status = 'running';
+  const second = await manager.sendMessage('s', '未命中历史的消息');
+  assert.equal(flow.snapshot('s').inputs.find(i => i.id === second.inputId).state, 'submitted');
+  session.status = 'waiting_input';
+  manager.emit('status-change', 's', 'waiting_input');
+  assert.equal(flow.snapshot('s').inputs.find(i => i.id === second.inputId).state, 'interrupted');
+});
+
+test('clearQueue removes only cancellable local queue entries via IPC', async t => {
+  const { manager, session, calls } = setup(t);
+  const first = await manager.sendMessage('s', '第一条待发送');
+  const second = await manager.sendMessage('s', '第二条待发送');
+  session.scheduledMessages = [
+    { id: 'q1', text: calls[0], source: 'user' },
+    { id: 'q2', text: calls[1], source: 'user' },
+  ];
+  const handlers = new Map();
+  flow.register({ handle: (name, fn) => handlers.set(name, fn) });
+  const result = handlers.get('dev:input-flow:clear')({}, 's');
+  assert.equal(result.success, true);
+  assert.equal(result.removed, 2);
+  assert.equal(session.scheduledMessages.length, 0);
+  const states = flow.snapshot('s').inputs.map(i => [i.id, i.state]);
+  assert.deepEqual(states, [[first.inputId, 'cancelled'], [second.inputId, 'cancelled']]);
+});
+
+test('sendNow aborts current turn, waits for agentLoop settle, dispatches the promoted item immediately, and preserves remaining queued items', async t => {
+  const { manager, adapter, session, calls } = setup(t);
+  let abortCount = 0;
+  let settled = false;
+  let resetCalls = 0;
+  adapter.sessions.get('s').agentLoop = {
+    waitForSettled: async () => { await new Promise(resolve => setTimeout(resolve, 15)); settled = true; },
+    resetToIdle: () => { resetCalls++; },
+  };
+  manager.__shineRawAbortSession = async () => { abortCount++; session.status = 'waiting_input'; };
+  const first = await manager.sendMessage('s', '普通排队一');
+  const second = await manager.sendMessage('s', '紧急插队二');
+  const third = await manager.sendMessage('s', '普通排队三');
+  session.scheduledMessages = [
+    { id: 'q1', text: calls[0], source: 'user' },
+    { id: 'q2', text: calls[1], source: 'user' },
+    { id: 'q3', text: calls[2], source: 'user' },
+  ];
+  // Clear adapter.pendingMessages mirrors so scheduledMessages is the sole queue source to inspect cleanly.
+  adapter.sessions.get('s').pendingMessages = [];
+  const handlers = new Map();
+  flow.register({ handle: (name, fn) => handlers.set(name, fn) });
+  const promoted = await handlers.get('dev:input-flow:send-now')({}, 's', second.inputId);
+  assert.equal(promoted.success, true);
+  assert.equal(promoted.promotedFrom, second.inputId);
+  assert.equal(abortCount, 1);
+  assert.equal(settled, true);
+  assert.equal(resetCalls, 1);
+  // The promoted text was sent immediately as the latest adapter call.
+  assert.equal(flow.strip(calls.at(-1)), '紧急插队二');
+  // The other two queued items stay intact in order.
+  assert.deepEqual(session.scheduledMessages.map(m => flow.strip(m.text)), ['普通排队一', '普通排队三']);
+  assert.equal(flow.snapshot('s').inputs.find(i => i.id === second.inputId).state, 'cancelled');
+  // Promoting a non-cancellable or unknown id fails safely.
+  const invalid = await handlers.get('dev:input-flow:send-now')({}, 's', 'missing-id');
+  assert.equal(invalid.success, false);
 });

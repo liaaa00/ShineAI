@@ -19,7 +19,7 @@ html[data-dev-material="on"] #root [data-shine-transcript] {
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
-html[data-dev-material="on"] #root [data-shine-composer] {
+html[data-dev-material="on"] #root :is([data-shine-composer], .shine-queue-card, .shine-queue-notice, .shine-queue-alert, .shine-queue-toast) {
   background-color: color-mix(in srgb, var(--color-bg-primary) calc(var(--dev-material-scale) * 100%), transparent) !important;
   backdrop-filter: var(--dev-panel-filter, blur(10px));
   -webkit-backdrop-filter: var(--dev-panel-filter, blur(10px));

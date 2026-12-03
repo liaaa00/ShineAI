@@ -13,6 +13,7 @@ test('feedback and earlier recovery/noise patches can replay together without re
   assert.equal(patchSessionFeedbackMain(patchTransientRecoveryMain(main)), main);
   assert.equal(patchSessionFeedbackRenderer(patchTransientRecoveryRenderer(patchChatNoiseRenderer(renderer))), renderer);
   assert.equal(patchSessionFeedbackRenderer(renderer), renderer);
+  assert.match(renderer, /const canAbortCurrentTurn = !isShineManuallyStopped\(sessionId\) && \(status2 === "running" \|\| isStreaming\) && !isSessionEnded;/);
 });
 
 test('stop button rejects duplicate clicks and exposes a rejected stop request', async () => {
@@ -39,6 +40,32 @@ test('stop button rejects duplicate clicks and exposes a rejected stop request',
   assert.equal(states[0], false);
   assert.equal(states[1], '停止失败，请重试');
   assert.equal(pendingRef.current, false);
+});
+
+test('agent lifecycle supplies a failure reason and bounds worktree cleanup', async () => {
+  const { normalizeFailure, settleWorktreeCommit, DEFAULT_WORKTREE_SETTLE_TIMEOUT_MS } = await import('../src/main/extensions/agent-lifecycle.cjs');
+  assert.equal(normalizeFailure(0, ''), undefined);
+  assert.equal(normalizeFailure(-1, ''), 'Agent exited with code -1');
+  assert.equal(normalizeFailure(-1, 'provider disconnected'), 'provider disconnected');
+  assert.equal(normalizeFailure(-1, new Error('spawn failed')), 'spawn failed');
+  const started = Date.now();
+  const result = await settleWorktreeCommit(new Promise(() => {}), 15);
+  assert.deepEqual(result, { timedOut: true });
+  assert.ok(Date.now() - started < DEFAULT_WORKTREE_SETTLE_TIMEOUT_MS);
+});
+
+test('Claude stop publishes waiting_input immediately and remains safe for idle sessions', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { markImmediateStop } = await import('../src/main/extensions/claude-stop.cjs');
+  const adapter = new EventEmitter();
+  const events = [];
+  adapter.on('status-change', (...args) => events.push(args));
+  const running = { status: 'running' };
+  assert.equal(markImmediateStop(adapter, 'session-a', running), true);
+  assert.equal(running.status, 'waiting_input');
+  assert.deepEqual(events, [['session-a', 'waiting_input']]);
+  assert.equal(markImmediateStop(adapter, 'session-a', running), false);
+  assert.equal(markImmediateStop(adapter, 'session-b', { status: 'waiting_input' }), false);
 });
 
 test('user stop kills only owned live Claude processes and releases exited references', async () => {

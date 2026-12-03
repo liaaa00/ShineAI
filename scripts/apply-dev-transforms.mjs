@@ -199,4 +199,5 @@ await import('./patch-bundled-claude-sdk.mjs').then(module => module.patchBundle
 await import('./patch-transient-recovery.mjs').then(module => module.patchTransientRecoveryFiles());
 await import('./patch-session-feedback.mjs').then(module => module.patchSessionFeedbackFiles());
 await import('./patch-codex-thread-owner.mjs').then(module => module.applyThreadOwner());
+await import('./patch-tool-round-recovery.mjs').then(module => module.patchToolRoundRecoveryFiles());
 

@@ -57,7 +57,12 @@ export function patchRunningInputRenderer(s){
       Object.keys(sendOptions).length > 0 ? sendOptions : void 0,
       { onRecovering: previewCtx?.markRecovering }
     );`);
- s=once(s,`  const sendMessage = reactExports.useCallback(async (text2, options2) => {
+ const sendMessageWithHooks = `  const sendMessage = reactExports.useCallback(async (text2, options2, hooks2) => {
+    if (!text2.trim()) return void 0;
+    const originalSessionId = sessionIdRef.current;`;
+ if (s.includes('clearShineManuallyStopped(targetSessionId);') && s.includes(sendMessageWithHooks)) {
+   // Session feedback already added the current send lifecycle; keep this patch idempotent.
+ } else s=once(s,`  const sendMessage = reactExports.useCallback(async (text2, options2) => {
     if (!text2.trim()) return void 0;
     let targetSessionId = sessionIdRef.current;
     const store2 = useSessionStore.getState();
@@ -188,10 +193,11 @@ function patchStopButtonLayout(s){
  return once(s,'          jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId }),',moved+'\n          jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId }),');
 }
 export function patchRunningInputPreload(s){
- if(!s.includes('inputFlow: {'))s=once(s,'getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),',`inputFlow: {get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),update:(id,inputId,text)=>electron.ipcRenderer.invoke("dev:input-flow:update",id,inputId,text),move:(id,inputId,direction)=>electron.ipcRenderer.invoke("dev:input-flow:move",id,inputId,direction),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},\n  getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),`);
+ if(!s.includes('inputFlow: {'))s=once(s,'getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),',`inputFlow: {get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),update:(id,inputId,text)=>electron.ipcRenderer.invoke("dev:input-flow:update",id,inputId,text),move:(id,inputId,direction)=>electron.ipcRenderer.invoke("dev:input-flow:move",id,inputId,direction),clear:(id)=>electron.ipcRenderer.invoke("dev:input-flow:clear",id),sendNow:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:send-now",id,inputId),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},\n  getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId),`);
  // Settling must not depend on the resolve flow already being present.
  if(!s.includes('dev:input-flow:settle'))s=once(s,'dev:input-flow:resolve",id,inputId,action),','dev:input-flow:resolve",id,inputId,action),settle:(id)=>electron.ipcRenderer.invoke("dev:input-flow:settle",id),');
  if(!s.includes('dev:input-flow:update'))s=once(s,'dev:input-flow:retry",id,inputId),','dev:input-flow:retry",id,inputId),update:(id,inputId,text)=>electron.ipcRenderer.invoke("dev:input-flow:update",id,inputId,text),move:(id,inputId,direction)=>electron.ipcRenderer.invoke("dev:input-flow:move",id,inputId,direction),');
+ if(!s.includes('dev:input-flow:send-now'))s=once(s,'dev:input-flow:move",id,inputId,direction),','dev:input-flow:move",id,inputId,direction),clear:(id)=>electron.ipcRenderer.invoke("dev:input-flow:clear",id),sendNow:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:send-now",id,inputId),');
  if(s.includes('resolve:(id,inputId,action)'))return s;
  s=once(s,'inputFlow: {get:', 'inputFlow: {cancel:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:cancel",id,inputId),get:');
  return once(s,'dev:input-flow:cancel",id,inputId),get:', 'dev:input-flow:cancel",id,inputId),resolve:(id,inputId,action)=>electron.ipcRenderer.invoke("dev:input-flow:resolve",id,inputId,action),get:');

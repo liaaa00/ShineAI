@@ -12,7 +12,7 @@ const zhDocDir=path.join(workspace,'docs'),zhDoc=path.join(zhDocDir,'中文说�
 fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,'# Skill fixture\nTarget line two\nLast line\n');
 fs.mkdirSync(outDir,{recursive:true});fs.writeFileSync(outPage,'<!doctype html><title>Out Fixture</title>\n');
 fs.mkdirSync(zhDocDir,{recursive:true});fs.writeFileSync(zhDoc,'第一行\n中文第二行定位\n');
-fs.writeFileSync(path.join(workspace,'示例 视频.mp4'),'fixture');
+fs.copyFileSync(path.join(root,'scripts/fixtures/appearance/animated.mp4'),path.join(workspace,'示例 视频.mp4'));
 fs.writeFileSync(path.join(workspace,'sample.cmd'),'DO NOT EXECUTE');
 fs.writeFileSync(path.join(workspace,'sample.html'),'<script>window.chatFileExecuted=true</script>');
 fs.writeFileSync(path.join(workspace,'pixel.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=','base64'));
@@ -127,6 +127,11 @@ try {
   for(const [display,expected] of [['social-multi-upload/SKILL.md',file],['生成页面_20261128.html',outPage],['docs/中文说明.md:2',zhDoc],[path.join(workspace,'示例 视频.mp4'),path.join(workspace,'示例 视频.mp4')]]) {
     await page.getByRole('button',{name:display,exact:true}).click();await expectFile(expected);
   }
+  const video=page.locator('video[aria-label="示例 视频.mp4"]:visible');
+  await video.waitFor();
+  await video.evaluate(element=>{ element.muted=true; return element.play(); });
+  await page.waitForFunction(()=>[...document.querySelectorAll('video[aria-label="示例 视频.mp4"]')].some(element=>element.videoWidth>0 && element.currentTime>0.1));
+  report.checks.chatVideoPlays=true;
   report.checks.inlineRelativeAndAbsolutePaths=true;
   report.checks.nonFullPathMapping=true;
   await page.evaluate(p=>{const s=window.fileLinkTabs.getState(),t=s.tabs.find(t=>t.path.replaceAll('\\','/')===p.replaceAll('\\','/'));s.updateContent(t.id,'Unsaved fixture edit');},file);

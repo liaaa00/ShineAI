@@ -174,7 +174,7 @@ function clearStaleRunning(id) {
 const ORPHAN_GRACE_MS = 30000;
 // Reads and writes the real ledger: callers only pass an id, so a clone can
 // never be mistaken for the persisted state.
-function settleOrphans(id, now = Date.now()) {
+function settleOrphans(id, now = Date.now(), options = {}) {
   const manager = findManager(id), session = manager?.sessions.get(id);
   const status = session?.status;
   // While the owning session still runs, a handed-off input may legitimately be
@@ -182,6 +182,7 @@ function settleOrphans(id, now = Date.now()) {
   // fallen into a terminal/unknown state that will never produce a receipt.
   if (session && ['running', 'starting'].includes(status)) return false;
   const terminal = session && ['error', 'terminated', 'interrupted'].includes(status);
+  const immediate = Boolean(options?.immediate);
   const state = read(id);
   let changed = false;
   for (const item of state.inputs) {
@@ -189,9 +190,9 @@ function settleOrphans(id, now = Date.now()) {
     if (withdrawalStatus(id, item).canCancel) continue;
     const created = messageTime(item.createdAt);
     if (!Number.isFinite(created)) continue;
-    // A failed turn can never deliver the input, so it settles immediately;
-    // an ordinary idle turn gets a short window for a late receipt.
-    if (!terminal && now - created < ORPHAN_GRACE_MS) continue;
+    // A failed turn or an explicit turn-end status transition settles immediately;
+    // passive polling keeps a short grace window for late receipts.
+    if (!terminal && !immediate && now - created < ORPHAN_GRACE_MS) continue;
     item.state = 'interrupted';
     item.orphanedAt = new Date(now).toISOString();
     item.orphanReason = terminal ? 'turn_failed' : 'turn_ended_unconfirmed';
@@ -199,9 +200,38 @@ function settleOrphans(id, now = Date.now()) {
   }
   return changed;
 }
+function liveQueueOrder(id) {
+  const manager = findManager(id), session = manager?.sessions.get(id);
+  if (!session) return new Map();
+  const rank = new Map();
+  const collect = list => {
+    if (!Array.isArray(list)) return;
+    for (const value of list) {
+      for (const token of tokens(inputText(value))) {
+        if (!rank.has(token.id)) rank.set(token.id, rank.size);
+      }
+    }
+  };
+  const adapter = (() => { try { return manager.resolveAdapter?.(session.provider); } catch { return undefined; } })();
+  const native = adapter?.sessions?.get(id);
+  if (typeof adapter?.takeRoundInput === 'function') collect(native?.pendingMessages);
+  for (const key of ['pendingMessages', 'runningInputQueue', 'scheduledMessages']) collect(session[key]);
+  collect(native?.delayedInputQueue);
+  collect(adapter?.inputStreams?.get(id)?.queue);
+  return rank;
+}
 function snapshot(id) {
   const state = read(id);
-  return structuredClone({ ...state, requiredRevision:requiredRevision(state), inputs:state.inputs.map(({envelope,...item}) => ({...item,...withdrawalStatus(id,item)})) });
+  const rank = liveQueueOrder(id);
+  return structuredClone({
+    ...state,
+    requiredRevision: requiredRevision(state),
+    inputs: state.inputs.map(({ envelope, ...item }) => {
+      const ws = withdrawalStatus(id, item);
+      const queuePosition = rank.has(item.id) ? rank.get(item.id) : item.queuePosition;
+      return { ...item, ...ws, ...(Number.isFinite(queuePosition) ? { queuePosition } : {}) };
+    }),
+  });
 }
 function findManager(id) { return managers.get(id)||[...managerSet].find(m=>m.sessions.has(id)); }
 function inputText(value) {
@@ -436,6 +466,34 @@ function installManager(manager) {
     // Handed-off SDK input is not withdrawn by clearing the manager queue.
     return clear.call(this,id);
   };
+  if(typeof manager.on==='function'){
+    manager.on('status-change',(id,status)=>{
+      if(!id||['running','starting'].includes(status))return;
+      if(!ledgers.has(id))return;
+      try{
+        const state=read(id);
+        let changed=reconcileFromHistory(id,state);
+        if(settleOrphans(id,Date.now(),{immediate:true}))changed=true;
+        if(changed)save(state);
+      }catch{}
+    });
+  }
+  const emit=manager.emit;
+  if(typeof emit==='function'&&!manager.__shineStatusHook){
+    manager.__shineStatusHook=true;
+    manager.emit=function(event,id,status,...rest){
+      const result=emit.call(this,event,id,status,...rest);
+      if(event==='status-change'&&id&&!['running','starting'].includes(status)&&ledgers.has(id)){
+        try{
+          const state=read(id);
+          let changed=reconcileFromHistory(id,state);
+          if(settleOrphans(id,Date.now(),{immediate:true}))changed=true;
+          if(changed)save(state);
+        }catch{}
+      }
+      return result;
+    };
+  }
   const abort=manager.abortSession;
   manager.abortSession=async function(id){
     require('./transient-stream-recovery.cjs').cancelSession(id);
@@ -464,6 +522,7 @@ function installManager(manager) {
     this.emit('queue-update',id,this.getScheduledMessages(id));
     return stopping;
   };
+  manager.__shineRawAbortSession=abort;
 }
 function queueValueForItem(value, item) {
   const encoded = envelope(item);
@@ -513,9 +572,100 @@ function moveInput(id, inputId, direction) {
   save(state); findManager(id)?.emit?.('queue-update',id,findManager(id)?.getScheduledMessages?.(id)??[]);
   return {success:true,inputId};
 }
+function clearQueue(id) {
+  validId(id);
+  const state=read(id);
+  const targets=state.inputs.filter(item=>waiting.has(item.state)&&!item.sentAt&&withdrawalStatus(id,item).canCancel);
+  let removed=0;
+  for(const item of targets){
+    const result=cancelInput(id,item.id,false);
+    if(result.removed)removed++;
+  }
+  const manager=findManager(id);
+  manager?.emit?.('queue-update',id,manager.getScheduledMessages?.(id)??[]);
+  return {success:true,removed};
+}
+async function sendNow(id, inputId) {
+  validId(id);
+  if(typeof inputId!=='string'||inputId.length>100)return {success:false,error:'无效的消息编号'};
+  const state=read(id),item=state.inputs.find(value=>value.id===inputId);
+  if(!item||!waiting.has(item.state))return {success:false,error:'这条消息已离开待发送队列'};
+  const status=withdrawalStatus(id,item);
+  if(!status.canCancel)return {success:false,error:status.cancelReason==='sent'?'这条消息已经发出':'这条消息已离开本地队列，无法插队发送'};
+  const manager=findManager(id),session=manager?.sessions.get(id);
+  if(!manager||!session)return {success:false,error:'当前会话不可用'};
+  // Remove only the promoted item from local queues; keep all other queued items intact.
+  const locations=pendingLocations(id,item);
+  for(const {owner,key} of locations)for(let i=owner[key].length-1;i>=0;i--)if(matchesInput(owner[key][i],item))owner[key].splice(i,1);
+  const text=item.text;
+  item.state='cancelled';
+  item.cancelledAt=new Date().toISOString();
+  item.promotedAt=item.cancelledAt;
+  delete item.error;
+  state.cancelledInputIds=[...new Set([...(state.cancelledInputIds||[]),item.id])];
+  const adapter=manager.resolveAdapter?.(session.provider),native=adapter?.sessions?.get(id);
+  for(const owner of [native,native?.adapter])if(Array.isArray(owner?.messages))owner.messages=withoutCancelled(id,owner.messages);
+  save(state);
+  manager.emit?.('queue-update',id,manager.getScheduledMessages?.(id)??[]);
+
+  // Temporarily stash remaining queued entries so aborting the current turn does not
+  // accidentally flush or drop them before the promoted message starts.
+  const stashed=[];
+  const stash=(owner,key)=>{
+    if(!Array.isArray(owner?.[key])||!owner[key].length)return;
+    stashed.push({owner,key,items:owner[key].splice(0)});
+  };
+  for(const key of ['pendingMessages','scheduledMessages','runningInputQueue'])stash(session,key);
+  if(typeof adapter?.takeRoundInput==='function')stash(native,'pendingMessages');
+  stash(native,'delayedInputQueue');
+  stash(adapter?.inputStreams?.get(id),'queue');
+  const restoreStash=()=>{
+    for(const {owner,key,items} of stashed){
+      if(!Array.isArray(owner[key]))owner[key]=[];
+      owner[key].push(...items);
+    }
+    stashed.length=0;
+  };
+
+  try{
+    if(['running','starting'].includes(session.status)){
+      require('./transient-stream-recovery.cjs').cancelSession(id);
+      const rawAbort=manager.__shineRawAbortSession;
+      if(typeof rawAbort==='function')await Promise.resolve(rawAbort.call(manager,id));
+      else if(typeof adapter?.abortCurrentTurn==='function')await Promise.resolve(adapter.abortCurrentTurn(id));
+      if(typeof native?.agentLoop?.waitForSettled==='function'){
+        await Promise.race([
+          Promise.resolve(native.agentLoop.waitForSettled()).catch(()=>{}),
+          new Promise(resolve=>setTimeout(resolve,3000)),
+        ]);
+        await new Promise(resolve=>setImmediate(resolve));
+        native.agentLoop.resetToIdle?.();
+      }
+      if(native){
+        if(native.adapter)native.adapter.status='waiting_input';
+        native.status='waiting_input';
+      }
+      session.status='waiting_input';
+      adapter?.emit?.('status-change',id,'waiting_input');
+    }
+    const result=await manager.sendMessage(id,text,{source:'user'});
+    restoreStash();
+    save(state);
+    manager.emit?.('queue-update',id,manager.getScheduledMessages?.(id)??[]);
+    return {success:true,inputId:result?.inputId||item.id,promotedFrom:item.id,dispatched:result?.dispatched!==false};
+  }catch(error){
+    restoreStash();
+    const failed=create(id,text,'failed');
+    change(id,failed.id,{error:error?.message||'立即插队发送失败，可重试'});
+    manager.emit?.('queue-update',id,manager.getScheduledMessages?.(id)??[]);
+    return {success:false,error:error?.message||'立即插队发送失败，可重试',inputId:failed.id};
+  }
+}
 function register(ipcMain) {
   ipcMain.handle('dev:input-flow:update',(_event,id,inputId,text)=>updateInput(id,inputId,text));
   ipcMain.handle('dev:input-flow:move',(_event,id,inputId,direction)=>moveInput(id,inputId,direction));
+  ipcMain.handle('dev:input-flow:clear',(_event,id)=>clearQueue(id));
+  ipcMain.handle('dev:input-flow:send-now',(_event,id,inputId)=>sendNow(id,inputId));
   ipcMain.handle('dev:input-flow:cancel',(_event,id,inputId)=>cancelInput(id,inputId,true));
   ipcMain.handle('dev:input-flow:resolve',(_event,id,inputId,action)=>{
     validId(id);
@@ -591,7 +741,7 @@ function register(ipcMain) {
     catch {change(id,item.id,{state:'failed',error:'重试失败，请检查会话或网络状态'});return {success:false,error:'重试失败，请检查会话或网络状态'};}
   });
 }
-module.exports={installManager,register,strip,tokens,needsReview,review,beginRequest,requestFailed,snapshot,cancelInput,updateInput,moveInput,
+module.exports={installManager,register,strip,tokens,needsReview,review,beginRequest,requestFailed,snapshot,cancelInput,updateInput,moveInput,clearQueue,sendNow,
   // Isolated state tests use a temporary profile, never the live profile.
   reconcileDelivered, settleOrphans,
   configureForTest(root,options={}){storageRoot=root;ledgers.clear();managers.clear();managerSet.clear();subscribers.clear();dispatchingInputs.clear();historySource=options.history;}};

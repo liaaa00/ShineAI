@@ -5,7 +5,15 @@ export function pruneWithdrawnNotices(entries,inputs=[]) {
  return next.length===entries.length?entries:next;
 }
 const queuePreviewSize = 4;
-const isQueueItem = item => item.state === 'queued' || item.state === 'dispatching' || item.state === 'submitted';
+// Only messages still held in a cancellable local queue belong in the queue tray.
+// Handed-off SDK submissions (canCancel === false) are already in flight or finished
+// and must not masquerade as "queued" or "waiting for send confirmation".
+const isQueueItem = item => (item.state === 'queued' && item.canCancel !== false) || ((item.state === 'submitted' || item.state === 'dispatching') && item.canCancel === true);
+const compareQueueOrder = (a, b) => {
+ const pa = Number.isFinite(a.queuePosition) ? a.queuePosition : Number.MAX_SAFE_INTEGER;
+ const pb = Number.isFinite(b.queuePosition) ? b.queuePosition : Number.MAX_SAFE_INTEGER;
+ return pa !== pb ? pa - pb : (a.revision || 0) - (b.revision || 0);
+};
 export function visibleInputFlowItems(inputs=[], expanded=false) {
  // SDK submission records remain in the ledger for recovery, but leave the
  // queue UI as soon as they are no longer owned by a cancellable local queue.
@@ -105,8 +113,10 @@ export function createInputFlowUI({React,jsx,language}) {
   const [openText,setOpenText]=React.useState(null);
   const expanded=openQueue===sessionId && !!sessionId;
   const inputs=state?.inputs||[],rows=visibleInputFlowItems(inputs,expanded);
-  const queueCount=inputs.filter(isQueueItem).length;
+  const queueItems=inputs.filter(isQueueItem);
+  const queueCount=queueItems.length;
   const [editing,setEditing]=React.useState(null);
+  const [busyAction,setBusyAction]=React.useState(null);
   // Queue ownership changes without a ledger revision when an SDK consumes an
   // iterator, or is briefly unknown before sendMessage enqueues it. Refresh
   // hidden submissions too; UI visibility must not stop queue discovery.
@@ -118,18 +128,29 @@ export function createInputFlowUI({React,jsx,language}) {
   },[sessionId,inputs.some(i=>['queued','submitted','dispatching'].includes(i.state))]);
   React.useEffect(()=>{if(!queueCount){setOpenQueue(null);setOpenText(null);setEditing(null);}},[sessionId,queueCount]);
   if(!rows.length&&!error&&!notice)return null;
-  const labels=zh()?{dispatching:'正在准备发送',queued:'排队中',submitted:'等待发送确认',failed:'发送失败',interrupted:'上次关闭时未确认送达'}:{dispatching:'Preparing to send',queued:'Queued',submitted:'Waiting for send confirmation',failed:'Send failed',interrupted:'Delivery unconfirmed when app closed'};
+  const labels=zh()?{dispatching:'正在准备发送',queued:'待发送',failed:'发送失败',interrupted:'上次关闭时未确认送达'}:{dispatching:'Preparing to send',queued:'Queued',failed:'Send failed',interrupted:'Delivery unconfirmed when app closed'};
   const retry=item=>retries.run(item.id,()=>window.development.inputFlow.retry(sessionId,item.id),zh()?'重试失败':'Retry failed');
   const mutate=async(item,action,...args)=>{
-   const target=sessionId;setCancelling(item.id);setError('');setNotice('');
+   const target=sessionId;setCancelling(item.id);setBusyAction(action);setError('');setNotice('');
    try{
     const result=await window.development.inputFlow[action](target,item.id,...args);
     if(current.current!==target)return;
     if(!result.success)setError(result.error||(zh()?'处理失败':'Could not update message'));
     accept(await window.development.inputFlow.get(target));
    }catch{if(current.current===target)setError(zh()?'处理失败，请检查消息状态':'Could not update message');}
-   finally{if(current.current===target)setCancelling(null);}
+   finally{if(current.current===target){setCancelling(null);setBusyAction(null);}}
   };
+  const clearAll=async()=>{
+   const target=sessionId;setCancelling('__clear__');setBusyAction('clear');setError('');setNotice('');
+   try{
+    const result=await window.development.inputFlow.clear(target);
+    if(current.current!==target)return;
+    if(!result?.success)setError(result?.error||(zh()?'清空失败':'Could not clear queue'));
+    accept(await window.development.inputFlow.get(target));
+   }catch{if(current.current===target)setError(zh()?'清空失败，请检查队列状态':'Could not clear queue');}
+   finally{if(current.current===target){setCancelling(null);setBusyAction(null);}}
+  };
+  const sendNow=item=>mutate(item,'sendNow');
   const cancel=item=>mutate(item,'cancel');
   const move=(item,direction)=>mutate(item,'move',direction);
   const submitEdit=async item=>{
@@ -138,7 +159,7 @@ export function createInputFlowUI({React,jsx,language}) {
    await mutate(item,'update',text.trim());setEditing(null);
   };
   const resolve=async(item,action)=>{
-   const target=sessionId;setCancelling(item.id);setError('');setNotice('');
+   const target=sessionId;setCancelling(item.id);setBusyAction(action);setError('');setNotice('');
    try{
     const result=await window.development.inputFlow.resolve(target,item.id,action);
     if(current.current!==target)return;
@@ -149,40 +170,70 @@ export function createInputFlowUI({React,jsx,language}) {
     }
     accept(await window.development.inputFlow.get(target));
    }catch{if(current.current===target)setError(zh()?'处理失败，请检查消息状态':'Could not resolve message');}
-   finally{if(current.current===target)setCancelling(null);}
+   finally{if(current.current===target){setCancelling(null);setBusyAction(null);}}
   };
   const stoppedRows=rows.filter(item=>item.stoppedWhileQueued);
   const failedRows=rows.filter(item=>item.state==='failed');
-  const activeRows=rows.filter(item=>!item.stoppedWhileQueued&&item.state!=='failed');
-  const renderRow=(item,index)=>jsx.jsxs('div',{'data-input-id':item.id,'data-input-state':item.state,className:'shine-queue-row flex min-w-0 flex-wrap items-center gap-2 py-1',children:[
+  const activeRows=queueItems.slice().sort(compareQueueOrder);
+  const isBusy=cancelling!==null;
+  const renderQueueRow=(item,index,total)=>jsx.jsxs('div',{'data-input-id':item.id,'data-input-state':item.state,className:'shine-queue-row flex min-w-0 items-center gap-2',children:[
    jsx.jsx('span',{className:'shine-queue-index shrink-0',children:`${index+1}.`}),
-   item.state!=='queued'&&jsx.jsx('span',{className:'shrink-0',children:item.stoppedWhileQueued?(zh()?'停止时未发送':'Unsent when stopped'):(labels[item.state]||item.state)}),
    editing?.id===item.id?jsx.jsx('input',{className:'shine-queue-edit min-w-0 flex-1 rounded border px-2 py-1',value:editing.text,onChange:e=>setEditing({id:item.id,text:e.target.value}),onKeyDown:e=>{if(e.key==='Enter')void submitEdit(item);if(e.key==='Escape')setEditing(null)},autoFocus:true}):jsx.jsx('button',{
-    type:'button',className:'shine-input-summary min-w-0 flex-1 text-left text-text-muted',
+    type:'button',className:'shine-input-summary min-w-0 flex-1 text-left',
     'aria-expanded':openText===item.id,
     title:zh()?'展开或收起消息全文':'Expand or collapse full message',
     onClick:()=>setOpenText(previous=>previous===item.id?null:item.id),children:item.text
    }),
-   item.canCancel&&!item.stoppedWhileQueued&&item.state!=='failed'&&jsx.jsx('button',{type:'button',disabled:cancelling!==null,onClick:()=>move(item,'up'),className:'shine-queue-action shrink-0',title:zh()?'上移':'Move up',children:'↑'}),
-   item.canCancel&&!item.stoppedWhileQueued&&item.state!=='failed'&&jsx.jsx('button',{type:'button',disabled:cancelling!==null,onClick:()=>move(item,'down'),className:'shine-queue-action shrink-0',title:zh()?'下移':'Move down',children:'↓'}),
-   item.canCancel&&jsx.jsx('button',{type:'button',disabled:cancelling!==null,onClick:()=>cancel(item),className:'shine-queue-action shrink-0',title:zh()?'撤回并恢复到输入框':'Withdraw and restore',children:zh()?(cancelling===item.id?'撤回中…':'撤回'):'Withdraw'}),
-   item.canCancel&&item.state!=='failed'&&!item.stoppedWhileQueued&&jsx.jsx('button',{type:'button',disabled:cancelling!==null,onClick:()=>setEditing({id:item.id,text:item.text}),className:'shine-queue-action shrink-0',title:zh()?'编辑排队内容':'Edit queued message',children:zh()?'编辑':'Edit'}),
-   editing?.id===item.id&&jsx.jsx('button',{type:'button',disabled:cancelling!==null,onClick:()=>void submitEdit(item),className:'shine-queue-action shrink-0',children:zh()?'保存':'Save'}),
-   item.stoppedWhileQueued&&jsx.jsx('button',{type:'button',disabled:cancelling!==null,onClick:()=>resolve(item,'restore'),className:'shine-queue-action shrink-0',children:zh()?'放回输入框':'Restore'}),
-   item.stoppedWhileQueued&&jsx.jsx('button',{type:'button',disabled:cancelling!==null,onClick:()=>resolve(item,'dismiss'),className:'shine-queue-action shrink-0',children:zh()?'忽略':'Dismiss'}),
-   item.state==='failed'&&jsx.jsx('button',{type:'button',disabled:!!retryStates.get(item.id)?.busy||cancelling!==null,onClick:()=>retry(item),className:'shine-queue-action shrink-0',children:retryStates.get(item.id)?.busy?(zh()?'重试中…':'Retrying…'):(zh()?'重试':'Retry')}),
-   item.state==='failed'&&retryStates.get(item.id)?.error&&jsx.jsx('span',{role:'alert',children:retryStates.get(item.id).error})
+   jsx.jsxs('div',{className:'shine-queue-actions flex shrink-0 items-center gap-1',children:[
+    editing?.id===item.id?jsx.jsxs(React.Fragment,{children:[
+     jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>void submitEdit(item),className:'shine-queue-action shine-queue-action--primary shrink-0',children:zh()?'保存':'Save'}),
+     jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>setEditing(null),className:'shine-queue-action shrink-0',children:zh()?'取消':'Cancel'})
+    ]}):jsx.jsxs(React.Fragment,{children:[
+     jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>void sendNow(item),className:'shine-queue-action shine-queue-action--send-now shrink-0',title:zh()?'中止当前轮次并立即发送此消息':'Stop current turn and send now','aria-label':zh()?'立即插队发送':'Send now',children:cancelling===item.id&&busyAction==='sendNow'?(zh()?'发送中…':'Sending…'):(zh()?'立即插队':'Send now')}),
+     jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>setEditing({id:item.id,text:item.text}),className:'shine-queue-action shine-queue-action--icon shrink-0',title:zh()?'编辑排队内容':'Edit queued message','aria-label':zh()?'编辑':'Edit',children:'✎'}),
+     jsx.jsx('button',{type:'button',disabled:isBusy||index===0,onClick:()=>move(item,'up'),className:'shine-queue-action shine-queue-action--icon shrink-0',title:zh()?'上移':'Move up','aria-label':zh()?'上移':'Move up',children:'↑'}),
+     jsx.jsx('button',{type:'button',disabled:isBusy||index===total-1,onClick:()=>move(item,'down'),className:'shine-queue-action shine-queue-action--icon shrink-0',title:zh()?'下移':'Move down','aria-label':zh()?'下移':'Move down',children:'↓'}),
+     jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>cancel(item),className:'shine-queue-action shrink-0',title:zh()?'撤回并恢复到输入框':'Withdraw and restore','aria-label':zh()?'撤回':'Withdraw',children:cancelling===item.id&&busyAction==='cancel'?(zh()?'撤回中…':'…'):(zh()?'撤回':'Withdraw')})
+    ]})
+   ]})
   ]},item.id);
-  const queuedTitle=zh()?`排队中 · ${queueCount} 条`:`Queued · ${queueCount}`;
-  return jsx.jsxs('div',{'data-testid':'input-flow-status',className:'shine-queue-status px-4 py-2 text-xs text-text-secondary',role:'status','aria-live':'polite',children:[
-   queueCount>0&&jsx.jsxs('div',{'data-testid':'input-flow-card',className:'shine-queue-card',children:[
-    jsx.jsxs('button',{type:'button',className:'shine-queue-card-title','aria-expanded':expanded,title:zh()?'展开管理排队消息；发送时机保持当前引擎规则':'Manage queued messages; delivery follows the current engine',onClick:()=>setOpenQueue(expanded?null:sessionId),children:[jsx.jsx('span',{'aria-hidden':true,className:'shine-queue-chevron',children:expanded?'⌄':'›'}),jsx.jsx('span',{children:queuedTitle})]}),
-    expanded&&jsx.jsx('div',{'data-input-queue':true,className:'shine-queue-list',children:activeRows.map((item,index)=>renderRow(item,index))})
+  const renderNoticeRow=(item,index)=>jsx.jsxs('div',{'data-input-id':item.id,'data-input-state':item.state,className:'shine-queue-row shine-queue-row--notice flex min-w-0 flex-wrap items-center gap-2',children:[
+   jsx.jsx('span',{className:'shine-queue-badge shrink-0',children:item.stoppedWhileQueued?(zh()?'停止时未发送':'Unsent when stopped'):(labels[item.state]||item.state)}),
+   jsx.jsx('button',{
+    type:'button',className:'shine-input-summary min-w-0 flex-1 text-left',
+    'aria-expanded':openText===item.id,
+    title:zh()?'展开或收起消息全文':'Expand or collapse full message',
+    onClick:()=>setOpenText(previous=>previous===item.id?null:item.id),children:item.text
+   }),
+   jsx.jsxs('div',{className:'shine-queue-actions flex shrink-0 items-center gap-1',children:[
+    item.stoppedWhileQueued&&jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>resolve(item,'restore'),className:'shine-queue-action shine-queue-action--primary shrink-0',children:zh()?'放回输入框':'Restore'}),
+    item.stoppedWhileQueued&&jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>resolve(item,'dismiss'),className:'shine-queue-action shrink-0',children:zh()?'忽略':'Dismiss'}),
+    item.state==='failed'&&jsx.jsx('button',{type:'button',disabled:!!retryStates.get(item.id)?.busy||isBusy,onClick:()=>retry(item),className:'shine-queue-action shine-queue-action--primary shrink-0',children:retryStates.get(item.id)?.busy?(zh()?'重试中…':'Retrying…'):(zh()?'重试':'Retry')}),
+    item.state==='failed'&&retryStates.get(item.id)?.error&&jsx.jsx('span',{role:'alert',className:'shine-queue-inline-error',children:retryStates.get(item.id).error})
+   ]})
+  ]},item.id);
+  const queuedTitle=zh()?`待发送 · ${queueCount} 条`:`Queued · ${queueCount}`;
+  const queuedSub=zh()?'本轮结束后自动发送':'Sends after current turn';
+  const collapsedPreview=!expanded&&activeRows.length>0?activeRows[0].text:'';
+  return jsx.jsxs('div',{'data-testid':'input-flow-status',className:'shine-queue-status text-xs text-text-secondary',role:'status','aria-live':'polite',children:[
+   queueCount>0&&jsx.jsxs('div',{'data-testid':'input-flow-card',className:'shine-queue-card','data-expanded':expanded?'true':'false',children:[
+    jsx.jsxs('div',{className:'shine-queue-header',children:[
+     jsx.jsxs('button',{type:'button',className:'shine-queue-card-title','aria-expanded':expanded,title:zh()?'展开或收起待发送队列':'Expand or collapse queued messages',onClick:()=>setOpenQueue(expanded?null:sessionId),children:[
+      jsx.jsx('span',{'aria-hidden':true,className:'shine-queue-dot'}),
+      jsx.jsx('span',{className:'shine-queue-title-main',children:queuedTitle}),
+      jsx.jsx('span',{className:'shine-queue-title-sub',children:expanded?queuedSub:(collapsedPreview||queuedSub)})
+     ]}),
+     jsx.jsxs('div',{className:'shine-queue-header-actions',children:[
+      jsx.jsx('button',{type:'button',disabled:isBusy,className:'shine-queue-clear',title:zh()?'清空全部待发送消息':'Clear all queued messages',onClick:()=>void clearAll(),children:cancelling==='__clear__'?(zh()?'清空中…':'Clearing…'):(zh()?'清空':'Clear')}),
+      jsx.jsx('button',{type:'button',className:'shine-queue-chevron-btn','aria-expanded':expanded,'aria-label':expanded?(zh()?'收起队列':'Collapse queue'):(zh()?'展开队列':'Expand queue'),onClick:()=>setOpenQueue(expanded?null:sessionId),children:expanded?'⌄':'›'})
+     ]})
+    ]}),
+    expanded&&jsx.jsx('div',{'data-input-queue':true,className:'shine-queue-list',children:activeRows.map((item,index)=>renderQueueRow(item,index,activeRows.length))})
    ]}),
-   failedRows.length>0&&jsx.jsx('div',{'data-testid':'input-flow-failed',className:'shine-queue-failed max-h-24 overflow-y-auto',children:failedRows.map((item,index)=>renderRow(item,index))}),
-   stoppedRows.length>0&&jsx.jsx('div',{'data-testid':'input-flow-stopped',className:'max-h-24 overflow-y-auto',children:stoppedRows.map((item,index)=>renderRow(item,index))}),
-   error&&jsx.jsx('div',{role:'alert',children:error}),
-   notice&&jsx.jsxs('div',{children:[notice,jsx.jsx('button',{type:'button',className:'ml-2 text-accent-blue',onClick:()=>setNotice(''),children:zh()?'关闭':'Dismiss'})]})
+   failedRows.length>0&&jsx.jsx('div',{'data-testid':'input-flow-failed',className:'shine-queue-notice shine-queue-failed max-h-24 overflow-y-auto',children:failedRows.map((item,index)=>renderNoticeRow(item,index))}),
+   stoppedRows.length>0&&jsx.jsx('div',{'data-testid':'input-flow-stopped',className:'shine-queue-notice shine-queue-stopped max-h-24 overflow-y-auto',children:stoppedRows.map((item,index)=>renderNoticeRow(item,index))}),
+   error&&jsx.jsx('div',{role:'alert',className:'shine-queue-alert',children:error}),
+   notice&&jsx.jsxs('div',{className:'shine-queue-toast',children:[notice,jsx.jsx('button',{type:'button',className:'ml-2 text-accent-blue',onClick:()=>setNotice(''),children:zh()?'关闭':'Dismiss'})]})
   ]});
  }
  return {InputFlowStatus,useInputFlow,useWithdrawnDraft,pruneWithdrawnNotices};

@@ -10,6 +10,10 @@ export const inject = ['ipc']
 
 /** 该插件拥有的 IPC 通道（与 running-input.cjs 里 handle 的名单一致）。 */
 export const channels = [
+  'dev:input-flow:update',
+  'dev:input-flow:move',
+  'dev:input-flow:clear',
+  'dev:input-flow:send-now',
   'dev:input-flow:cancel',
   'dev:input-flow:resolve',
   'dev:input-flow:get',

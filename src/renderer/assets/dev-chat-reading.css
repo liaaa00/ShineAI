@@ -8,12 +8,26 @@
   --wbr-gutter: clamp(24px, 5%, 52px);
   --wbr-max: 960px;
   /* 默认基准 14px 时：正文 ≈15px / 1.75，过程行 ≈13.5px / 1.65 */
-  --wbr-body-size: 1.0714em;
+  --wbr-body-size: calc(var(--font-size-base, 14px) * 15 / 14);
   --wbr-body-lh: 1.75;
   --wbr-para-gap: 12px;
-  --wbr-process-size: 0.9643em;
+  --wbr-process-size: calc(var(--font-size-base, 14px) * 13.5 / 14);
   --wbr-process-lh: 1.65;
 }
+
+/* 只缩放文字，保留 rem 布局几何。字号类直接取基准，避免嵌套叠乘。 */
+body, .text-sm { font-size: var(--font-size-base, 14px); }
+.text-sm { line-height: 1.43; }
+.text-xs { font-size: calc(var(--font-size-base, 14px) * 12 / 14); line-height: 1.34; }
+.text-base { font-size: calc(var(--font-size-base, 14px) * 16 / 14); line-height: 1.5; }
+.text-lg { font-size: calc(var(--font-size-base, 14px) * 18 / 14); line-height: 1.55; }
+.text-xl { font-size: calc(var(--font-size-base, 14px) * 20 / 14); line-height: 1.4; }
+.text-2xl { font-size: calc(var(--font-size-base, 14px) * 24 / 14); line-height: 1.34; }
+.text-caption { font-size: calc(var(--font-size-base, 14px) * 11 / 14); }
+.text-tiny { font-size: calc(var(--font-size-base, 14px) * 10 / 14); }
+html [data-shine-composer] textarea { font-size: calc(var(--font-size-base, 14px) * 14.5 / 14) !important; }
+html [data-shine-desktop] [data-shine-session-title] { font-size: var(--font-size-base, 14px) !important; }
+[data-shine-transcript] .wb-user-bubble { font-size: var(--wbr-body-size); }
 
 /* ---- 1. 列宽：正文、输入框、附属条共用同一套边距公式，左右边界严格对齐 ---- */
 div.h-full.overflow-y-auto[class*="pl-[max("] {
@@ -116,11 +130,17 @@ div.relative[class*="px-[max(0px,calc((100%_-_1040px"] > * {
   padding-bottom: 0;
 }
 
-/* ---- 6. 输入框上方的附属条（待办 / 停止生成）与正文和输入框同宽对齐 ---- */
+/* ---- 6. 输入框上方的附属条（待办 / 队列 / 停止生成）与正文和输入框同宽对齐 ---- */
 [data-testid="stop-generating-row"],
 [data-testid="session-todo-panel"] {
   padding-left: max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) !important;
   padding-right: max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) !important;
+}
+
+/* 队列抽屉与下方 [data-shine-composer]（位于 px-4 内层）左右严格齐平 */
+[data-testid="input-flow-status"] {
+  padding-left: calc(max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) + 16px) !important;
+  padding-right: calc(max(var(--wbr-gutter), calc((100% - var(--wbr-max)) / 2)) + 16px) !important;
 }
 
 [data-testid="session-todo-panel"] {
