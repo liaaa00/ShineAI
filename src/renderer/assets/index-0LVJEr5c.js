@@ -201224,7 +201224,7 @@ const TRANSLATE_LANGUAGE_OPTIONS = Object.keys(TRANSLATE_LANGUAGES).map((code2) 
   label: TRANSLATE_LANGUAGES[code2].label
 }));
 const EMPTY_AGENTS$1 = [];
-const MessageInput = ({
+const SessionMessageInput = ({
   sessionId,
   draft,
   onSend,
@@ -201267,7 +201267,7 @@ const MessageInput = ({
     window.dispatchEvent(new CustomEvent("open-settings-tab", { detail: "plan" }));
   }, [isAnonymousUser, openLoginOverlay]);
   const { skills: allSkills, fetchAll: fetchSkills } = useSkillStore();
-  const [text2, setText] = reactExports.useState(storedDraft || globalDraft || "");
+  const [text2, setText] = reactExports.useState(storedDraft || (!draftKey ? globalDraft : "") || "");
   const [sending2, setSending] = reactExports.useState(false);
   const [attachments, setAttachments] = reactExports.useState(storedDraftAttachments);
   const [fileRefs, setFileRefs] = reactExports.useState(storedDraftFileRefs);
@@ -201301,6 +201301,29 @@ const MessageInput = ({
   const [prototypePickerOpen, setPrototypePickerOpen] = reactExports.useState(false);
   const textareaRef = reactExports.useRef(null);
   const imeComposingRef = reactExports.useRef(false);
+  const draftMountedRef = reactExports.useRef(false);
+  reactExports.useLayoutEffect(() => {
+    draftMountedRef.current = true;
+    const element = textareaRef.current;
+    const restore = event => {
+      if (event.detail?.key !== draftKey) return;
+      setText(current => current || event.detail.text);
+    };
+    const commitComposition = () => {
+      if (!imeComposingRef.current || !element) return;
+      imeComposingRef.current = false;
+      setText(element.value);
+      if (draftKey) setDraftInput(draftKey, element.value);
+    };
+    element?.addEventListener("blur", commitComposition);
+    window.addEventListener("shine:draft-send-failed", restore);
+    return () => {
+      draftMountedRef.current = false;
+      element?.removeEventListener("blur", commitComposition);
+      window.removeEventListener("shine:draft-send-failed", restore);
+      if (draftKey && imeComposingRef.current && element) setDraftInput(draftKey, element.value);
+    };
+  }, [draftKey, setDraftInput]);
   const revokePreviewUrl = reactExports.useCallback((previewUrl) => {
     if (previewUrl.startsWith("blob:")) {
       URL.revokeObjectURL(previewUrl);
@@ -201588,10 +201611,10 @@ const MessageInput = ({
     }
   }, [fileRefs, draftKey, setDraftFileRefs]);
   reactExports.useEffect(() => {
-    if (globalDraft) {
+    if (!draftKey && globalDraft) {
       setText((prev) => prev || globalDraft);
     }
-  }, [globalDraft]);
+  }, [globalDraft, draftKey]);
   const filteredCommands = reactExports.useMemo(() => {
     if (!text2.startsWith("/")) return [];
     const query = text2.slice(1).toLowerCase();
@@ -201675,7 +201698,7 @@ const MessageInput = ({
     setText(nextText);
     setOriginalText(null);
     if (draftKey) setDraftInput(draftKey, nextText);
-    useSessionStore.getState().setDraftInput(nextText);
+    if (!draftKey) useSessionStore.getState().setDraftInput(nextText);
     requestAnimationFrame(() => {
       const el2 = textareaRef.current;
       if (!el2) return;
@@ -202646,7 +202669,7 @@ ${inserted}` : inserted);
         setText("");
         setOriginalText(null);
         if (draftKey) setDraftInput(draftKey, "");
-        useSessionStore.getState().setDraftInput("");
+        if (!draftKey) useSessionStore.getState().setDraftInput("");
         exitGoalComposeMode();
       } catch (err) {
         setGoalComposeError(err instanceof Error ? err.message : t2("input.setGoalFailed"));
@@ -202675,6 +202698,8 @@ ${inserted}` : inserted);
         setTranslating(false);
       }
     }
+    // Translation may finish after the user has navigated away. Keep the original draft.
+    if (!draftMountedRef.current) return;
     if (sessionId) appendInputHistory(sessionId, trimmed, attachments.map((a2) => ({ filePath: a2.filePath, name: a2.name })));
     setHistoryIndex(-1);
     setDraftBackup("");
@@ -202687,7 +202712,7 @@ ${inserted}` : inserted);
       setDraftAttachments(draftKey, []);
       setDraftFileRefs(draftKey, []);
     }
-    useSessionStore.getState().setDraftInput("");
+    if (!draftKey) useSessionStore.getState().setDraftInput("");
     setShowSlashMenu(false);
     closeAtMenu();
     let fullMessage = trimmed;
@@ -202737,7 +202762,12 @@ ${blocks}` : blocks;
       await onSend(fullMessage, Object.keys(sendOptions).length > 0 ? sendOptions : void 0);
     } catch (err) {
       console.warn("[MessageInput] onSend failed, restoring draft:", err);
-      setText((cur) => cur || fullMessage);
+      if (draftKey) {
+        const currentDraft = useUIStore.getState().draftInputs[draftKey] || "";
+        const restoredDraft = currentDraft || fullMessage;
+        setDraftInput(draftKey, restoredDraft);
+        window.dispatchEvent(new CustomEvent("shine:draft-send-failed", {detail:{key:draftKey,text:restoredDraft}}));
+      } else if (draftMountedRef.current) setText((cur) => cur || fullMessage);
     } finally {
       setSending(false);
       textareaRef.current?.focus();
@@ -204417,6 +204447,8 @@ ${blocks}` : blocks;
     }
   );
 };
+// Draft ownership: one composer instance per session or new-session draft.
+const MessageInput = (props) => jsxRuntimeExports.jsx(SessionMessageInput, props, props.sessionId ?? props.draft?.draftKey ?? "unbound-composer");
 MessageInput.displayName = "MessageInput";
 const LANGUAGE_STORAGE_KEY = "shineai-language";
 function buildCopy(lang) {

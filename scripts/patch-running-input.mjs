@@ -178,7 +178,7 @@ export function patchRunningInputRenderer(s){
  s=s.replaceAll('已插入当前运行输入流 · AI 会在当前回合接收','消息已排队 · 等待后续模型请求').replaceAll('Inserted into the running input stream · the AI will receive it this turn','Queued · waiting for a subsequent model request');
  // Existing eight-second optimistic notices must not look like delivery proof.
  s=s.replaceAll('已插入当前运行输入流','消息已排队').replaceAll('AI 会在当前回合接收','等待后续模型请求').replaceAll('等待后续模型请求（不是等待下一轮）','等待后续模型请求').replaceAll('Inserted into the current running input stream · the AI receives it this turn (not the next round)','Queued · waiting for a subsequent model request');
- return patchQueueDisclosure(s);
+ return patchQueueDisclosure(patchDraftIsolation(s));
 }
 export function patchQueueDisclosure(s){
  const marker='// Queue details are explicitly expanded in normal document flow.';
@@ -213,6 +213,56 @@ const ConversationView = ({ sessionId,`);
  block=once(block,'/* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: "mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words font-sans text-caption leading-5 text-text-secondary", children: msg.text })','/* @__PURE__ */ jsxRuntimeExports.jsx(QueueMessageDetails, { message: msg })');
  block=once(block,'!canEditQueueItem && !isEditingQueueText &&','!internalNotice && !canEditQueueItem && !isEditingQueueText &&');
  return s.slice(0,begin)+block+s.slice(end);
+}
+export function patchDraftIsolation(s){
+ const marker='// Draft ownership: one composer instance per session or new-session draft.';
+ if(s.includes(marker))return s;
+ s=once(s,'const MessageInput = ({','const SessionMessageInput = ({');
+ s=once(s,'MessageInput.displayName = "MessageInput";',`${marker}
+const MessageInput = (props) => jsxRuntimeExports.jsx(SessionMessageInput, props, props.sessionId ?? props.draft?.draftKey ?? "unbound-composer");
+MessageInput.displayName = "MessageInput";`);
+ s=once(s,'reactExports.useState(storedDraft || globalDraft || "")','reactExports.useState(storedDraft || (!draftKey ? globalDraft : "") || "")');
+ s=once(s,'    if (globalDraft) {\n      setText((prev) => prev || globalDraft);','    if (!draftKey && globalDraft) {\n      setText((prev) => prev || globalDraft);');
+ s=once(s,'  }, [globalDraft]);','  }, [globalDraft, draftKey]);');
+ s=once(s,'    useSessionStore.getState().setDraftInput(nextText);','    if (!draftKey) useSessionStore.getState().setDraftInput(nextText);');
+ const start=s.indexOf('const SessionMessageInput = ({'),end=s.indexOf(marker,start);
+ let input=s.slice(start,end);
+ input=input.replaceAll('useSessionStore.getState().setDraftInput("");','if (!draftKey) useSessionStore.getState().setDraftInput("");');
+ input=once(input,'  const imeComposingRef = reactExports.useRef(false);',`  const imeComposingRef = reactExports.useRef(false);
+  const draftMountedRef = reactExports.useRef(false);
+  reactExports.useLayoutEffect(() => {
+    draftMountedRef.current = true;
+    const element = textareaRef.current;
+    const restore = event => {
+      if (event.detail?.key !== draftKey) return;
+      setText(current => current || event.detail.text);
+    };
+    const commitComposition = () => {
+      if (!imeComposingRef.current || !element) return;
+      imeComposingRef.current = false;
+      setText(element.value);
+      if (draftKey) setDraftInput(draftKey, element.value);
+    };
+    element?.addEventListener("blur", commitComposition);
+    window.addEventListener("shine:draft-send-failed", restore);
+    return () => {
+      draftMountedRef.current = false;
+      element?.removeEventListener("blur", commitComposition);
+      window.removeEventListener("shine:draft-send-failed", restore);
+      if (draftKey && imeComposingRef.current && element) setDraftInput(draftKey, element.value);
+    };
+  }, [draftKey, setDraftInput]);`);
+ input=once(input,'    if (sessionId) appendInputHistory(sessionId, trimmed, attachments.map',`    // Translation may finish after the user has navigated away. Keep the original draft.
+    if (!draftMountedRef.current) return;
+    if (sessionId) appendInputHistory(sessionId, trimmed, attachments.map`);
+ input=once(input,'      setText((cur) => cur || fullMessage);',`      if (draftKey) {
+        const currentDraft = useUIStore.getState().draftInputs[draftKey] || "";
+        const restoredDraft = currentDraft || fullMessage;
+        setDraftInput(draftKey, restoredDraft);
+        window.dispatchEvent(new CustomEvent("shine:draft-send-failed", {detail:{key:draftKey,text:restoredDraft}}));
+      } else if (draftMountedRef.current) setText((cur) => cur || fullMessage);`);
+ s=s.slice(0,start)+input+s.slice(end);
+ return s;
 }
 function patchStopButtonLayout(s){
  const centered='"data-testid":"stop-generating-row", className: "flex justify-center px-4 py-2 shrink-0"';

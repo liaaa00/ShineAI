@@ -243,6 +243,29 @@ test('internal queue notifications show summaries without exposing transport tex
  assert.match(queue,/data-testid":"queue-inline-details/);
  assert.match(queue,/const canEditQueueText = !internalNotice/);
 });
+test('composer identity separates existing sessions and new-session drafts',()=>{
+ const source=fs.readFileSync(path.join(root,'src/renderer/assets/index-0LVJEr5c.js'),'utf8');
+ const wrapper=source.match(/const MessageInput = \(props\) => ([^\n]+);/);
+ assert.ok(wrapper,'Composer must bind its internal state to a draft owner');
+ const render=vm.runInNewContext('(props) => '+wrapper[1],{jsxRuntimeExports:{jsx:(type,props,key)=>({type,props,key})},SessionMessageInput:'composer'});
+ assert.notEqual(render({sessionId:'a'}).key,render({sessionId:'b'}).key);
+ assert.equal(render({sessionId:'a',draft:{draftKey:'new'}}).key,'a');
+ assert.notEqual(render({draft:{draftKey:'new-a'}}).key,render({draft:{draftKey:'new-b'}}).key);
+});
+test('late send failure persists to its original owner without overwriting newer text',()=>{
+ const source=fs.readFileSync(path.join(root,'src/renderer/assets/index-0LVJEr5c.js'),'utf8');
+ const start=source.indexOf('      if (draftKey) {',source.indexOf('console.warn("[MessageInput] onSend failed'));
+ const end=source.indexOf('\n    } finally {',start);
+ assert.ok(start>0&&end>start);
+ for(const newer of ['', 'newer A draft']){
+  const drafts={a:newer,b:'B must stay'},events=[];
+  const context={draftKey:'a',fullMessage:'failed A',useUIStore:{getState:()=>({draftInputs:drafts})},setDraftInput:(id,text)=>{drafts[id]=text;},window:{dispatchEvent:e=>events.push(e)},CustomEvent:class{constructor(type,options){this.type=type;Object.assign(this,options);}},draftMountedRef:{current:false},setText:()=>assert.fail('Detached input must not receive state')};
+  vm.runInNewContext(source.slice(start,end),context);
+  assert.equal(drafts.a,newer||'failed A');assert.equal(drafts.b,'B must stay');
+  assert.equal(events[0].detail.key,'a');assert.equal(events[0].detail.text,newer||'failed A');
+ }
+});
+
 test('withdrawal removes only the exact input from every local queue and preserves other work',async t=>{
  const {manager,session,adapter,calls}=setup(t);
  const first=await manager.sendMessage('s','撤回这一条'),second=await manager.sendMessage('s','保留这一条');
