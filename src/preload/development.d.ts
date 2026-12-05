@@ -1,3 +1,19 @@
+export interface InstallerUpdateState {
+  status:'idle'|'checking'|'available'|'not-available'|'downloading'|'downloaded'|'verifying'|'installing'|'error';
+  currentVersion:string; enabled:boolean; isForcedUpgrade:false; canInstall:boolean; installReady:boolean;
+  source:string; message:string; percent:number; latestVersion?:string|null; releaseNotes?:string;
+  size?:number; transferred?:number; checkedAt?:string;
+}
+/** Additional methods on window.shineAI, independent of the removed hosted updater. */
+export interface InstallerUpdateBridge {
+  installerUpdate: {
+    getState():Promise<InstallerUpdateState>;
+    check():Promise<{success:boolean;error?:string;state:InstallerUpdateState}>;
+    download():Promise<{success:boolean;error?:string;state:InstallerUpdateState}>;
+    install():Promise<{success:boolean;error?:string;state:InstallerUpdateState}>;
+    onChanged(callback:(state:InstallerUpdateState)=>void):()=>void;
+  };
+}
 export interface PerformanceSample {tag:'longtask'|'input-delay';durationMs:number;visibility:'visible'|'hidden'}
 export interface ConversationCursor {timestamp:string;id:string}
 export interface ConversationPageOptions {mode?:'raw'|'dialogue';limit?:number;recentToolLimit?:number;beforeTimestamp?:string;beforeId?:string}
@@ -12,6 +28,26 @@ export interface CollaborationSettings {
   maxDepth: number;
   maxActive: number;
   route: { providerId: string; model: string } | null;
+}
+export interface XiangxinaiState {
+  connected: boolean;
+  baseUrl?: string;
+  user?: { id: string|number|null; email: string|null; username: string|null }|null;
+  keyId?: string|number|null;
+  keyName?: string;
+  providerId?: string|null;
+  models: string[];
+  usage?: { mode?: string|null; unit?: string|null; balance?: number|null; limit?: number|null; used?: number|null; remaining?: number|null; isValid?: boolean|null; fetchedAt?: string }|null;
+  connectedAt?: string|null;
+}
+export interface XiangxinaiBridge {
+  xiangxinai: {
+    getState(): Promise<XiangxinaiState>;
+    login(input:{baseUrl?:string;email:string;password:string}): Promise<Record<string,unknown>>;
+    login2FA(input:{baseUrl?:string;tempToken:string;totpCode:string}): Promise<Record<string,unknown>>;
+    refresh(): Promise<Record<string,unknown>>;
+    logout(): Promise<Record<string,unknown>>;
+  };
 }
 
 export interface DevelopmentRuntimeInfo {

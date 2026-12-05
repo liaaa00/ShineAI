@@ -279,3 +279,95 @@ test('cancel persists after adapter cleanup and ignores late errors until a fres
   assert.equal(c.handleClaudeResult(ctx,'late',s,{is_error:true,result:'API Error: 499 status code (no body)'}),'scheduled');
   assert.equal(timers.length,1);c.cancelSession('late');
 });
+
+function codexRecoveryFixture(options = {}) {
+  const timers = [], sent = [], queued = [], events = [];
+  const controller = recovery.createRecoveryController({ delays: [1], maxAttempts: 3,
+    setTimeout(fn, delay) { const timer = { fn, delay }; timers.push(timer); return timer; },
+    clearTimeout(timer) { timer.cancelled = true; }, ...options });
+  const session = { threadId: 'main', activeTurnId: 'old', lastServerEventAt: Date.now(),
+    adapter: { status: 'running', messages: [] } };
+  const adapter = { sessions: new Map([['s', session]]), _userAbortedSessions: new Set(),
+    resetTurnState(id, s) { s.activeTurnId = undefined; },
+    async sendMessage(id, prompt, opts) {
+      // Same gate as the production Codex adapter: running + no turn queues input.
+      if (session.adapter.status === 'running' && !session.activeTurnId) { queued.push(prompt); return; }
+      sent.push({ prompt, opts }); session.adapter.status = 'running'; session.activeTurnId = 'retry';
+    },
+    abortCurrentTurn() { controller.cancelSession('s'); session.activeTurnId = undefined; },
+    emit(...args) { events.push(args); },
+    finalizeTurn() { session.adapter.status = 'waiting_input'; }
+  };
+  return { controller, timers, session, adapter, sent, queued, events };
+}
+test('Codex retry bypasses the running-without-turn queue and reaches the transport', async () => {
+  const f = codexRecoveryFixture();
+  f.controller.handleCodexTurnFailed(f.adapter, 's', f.session, '', { message: 'HTTP 502 Bad Gateway' });
+  await f.timers[0].fn();
+  assert.equal(f.sent.length, 1); assert.equal(f.queued.length, 0);
+  assert.equal(f.sent[0].opts.syntheticMeta.source, 'transient_stream_recovery');
+  f.controller.markProgress('s'); assert.equal(f.controller.snapshot('s').active, false);
+});
+test('Codex dispatch rejection retries transient errors with bounded attempts', async () => {
+  const f = codexRecoveryFixture(); let calls = 0;
+  f.adapter.sendMessage = async () => { calls++; throw Error('HTTP 503 Service Unavailable'); };
+  f.controller.handleCodexTurnFailed(f.adapter, 's', f.session, '', { message: 'HTTP 502' });
+  for (let i = 0; i < 3; i++) {
+    const next = f.timers.find(t => t.delay === 1 && !t.ran && !t.cancelled);
+    assert.ok(next); next.ran = true; await next.fn();
+  }
+  assert.equal(calls, 3); assert.equal(f.controller.snapshot('s').exhausted, true);
+  assert.equal(f.session.adapter.status, 'waiting_input');
+});
+test('Codex retry without progress ends visibly instead of spinning forever', async () => {
+  const f = codexRecoveryFixture({ codexResponseTimeoutMs: 25 });
+  f.controller.handleCodexTurnFailed(f.adapter, 's', f.session, '', { message: 'HTTP 502' });
+  await f.timers[0].fn();
+  const deadline = f.timers.find(t => t.delay === 25); assert.ok(deadline);
+  await deadline.fn();
+  assert.equal(f.controller.snapshot('s').active, false);
+  assert.equal(f.controller.snapshot('s').exhausted, true);
+  assert.equal(f.session.adapter.status, 'waiting_input');
+  assert.match(f.session.adapter.messages.at(-1).content, /未收到有效响应/);
+});
+test('late Codex dispatch failure cannot overwrite a fresh user turn', async () => {
+  const f = codexRecoveryFixture(); let reject;
+  f.adapter.sendMessage = () => new Promise((_, fail) => { reject = fail; });
+  f.controller.handleCodexTurnFailed(f.adapter, 's', f.session, '', { message: 'HTTP 502' });
+  const pending = f.timers[0].fn(); f.controller.resetSession('s');
+  reject(Error('HTTP 503')); await pending;
+  assert.equal(f.controller.snapshot('s').exhausted, false);
+  assert.equal(f.session.adapter.messages.length, 0);
+});
+
+test('Codex progress ignores transport noise and foreign turns, and clears its deadline on output', async () => {
+  const f = codexRecoveryFixture({ codexResponseTimeoutMs: 25 });
+  f.controller.handleCodexTurnFailed(f.adapter, 's', f.session, '', { message: 'HTTP 502' });
+  await f.timers[0].fn();
+  const observe = (method, params) => f.controller.observeCodexProgress('s', f.session, method, params);
+  observe('error', { message: 'Reconnecting 1/5' });
+  observe('keepalive', {});
+  observe('item/agentMessage/delta', { threadId: 'child', delta: 'foreign' });
+  observe('item/agentMessage/delta', { threadId: 'main', turnId: 'old', delta: 'stale' });
+  assert.equal(f.controller.snapshot('s').active, true);
+  observe('item/agentMessage/delta', { threadId: 'main', turnId: 'retry', delta: 'recovered' });
+  assert.equal(f.controller.snapshot('s').active, false);
+  assert.equal(f.timers.find(t => t.delay === 25).cancelled, true);
+});
+test('Codex stopping after dispatch cancels the response deadline', async () => {
+  const f = codexRecoveryFixture({ codexResponseTimeoutMs: 25 });
+  f.controller.handleCodexTurnFailed(f.adapter, 's', f.session, '', { message: 'HTTP 502' });
+  await f.timers[0].fn(); f.controller.cancelSession('s');
+  await f.timers.find(t => t.delay === 25).fn();
+  assert.equal(f.controller.snapshot('s').exhausted, false);
+  assert.equal(f.session.adapter.messages.length, 0);
+});
+test('Codex recovery rebuild patch is idempotent and removes chat heartbeat/fallback claims', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { patchTransientRecoveryMain } = await import('../scripts/patch-transient-recovery.mjs');
+  const source = await readFile(new URL('../src/main/index.js', import.meta.url), 'utf8');
+  assert.equal(patchTransientRecoveryMain(source), source);
+  assert.ok(source.includes('observeCodexProgress(a02,a05,a03,a04)'));
+  assert.ok(!source.includes('Codex 仍在工作中……'));
+  assert.ok(!source.includes('Codex WebSocket 连接受限，正在自动切换为 HTTP 协议'));
+});

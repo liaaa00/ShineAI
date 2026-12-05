@@ -1,0 +1,100 @@
+[data-testid="xiangxinai-connection-slot"] {
+  padding-bottom: 12px;
+}
+.shine-xiangxinai-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--color-border, #d9dee7) 82%, #7c9dff 18%);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--color-bg-primary, #fff) 92%, #eef4ff 8%);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .06);
+}
+.shine-xiangxinai-card__header,
+.shine-xiangxinai-card__balance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.shine-xiangxinai-card__muted,
+.shine-xiangxinai-card__hint,
+.shine-xiangxinai-card__balance span {
+  color: var(--color-text-muted, #7b8492);
+  font-size: 12px;
+}
+.shine-xiangxinai-card__badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: #2f5db7;
+  background: #e6efff;
+  font-size: 11px;
+}
+.shine-xiangxinai-card input {
+  width: 100%;
+  min-height: 32px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border, #d9dee7);
+  border-radius: 8px;
+  color: var(--color-text-primary, #20242b);
+  background: var(--color-bg-primary, #fff);
+  outline: none;
+}
+.shine-xiangxinai-card input:focus {
+  border-color: #6b8ee8;
+  box-shadow: 0 0 0 3px rgba(107, 142, 232, .14);
+}
+.shine-xiangxinai-card button {
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-border, #d9dee7);
+  border-radius: 8px;
+  color: var(--color-text-primary, #20242b);
+  background: var(--color-bg-primary, #fff);
+  cursor: pointer;
+}
+.shine-xiangxinai-card button:disabled { opacity: .55; cursor: default; }
+.shine-xiangxinai-card__primary {
+  border-color: #4d74d8 !important;
+  color: #fff !important;
+  background: #4d74d8 !important;
+}
+.shine-xiangxinai-card__balance {
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: var(--color-text-primary, #20242b);
+  background: color-mix(in srgb, #dce8ff 56%, var(--color-bg-primary, #fff));
+}
+.shine-xiangxinai-card__models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-muted, #7b8492);
+  font-size: 12px;
+}
+.shine-xiangxinai-card__models span {
+  padding: 3px 7px;
+  border-radius: 6px;
+  color: var(--color-text-primary, #20242b);
+  background: color-mix(in srgb, var(--color-bg-secondary, #f5f7fa) 80%, #dce8ff 20%);
+}
+.shine-xiangxinai-card__error {
+  padding: 7px 9px;
+  border-radius: 8px;
+  color: #a33b3b;
+  background: #fff0f0;
+  font-size: 12px;
+}
+.shine-xiangxinai-card__logout {
+  justify-self: start;
+  color: var(--color-text-muted, #7b8492) !important;
+  background: transparent !important;
+}
+html.dark .shine-xiangxinai-card,
+[data-theme="dark"] .shine-xiangxinai-card {
+  border-color: #39445a;
+  background: color-mix(in srgb, var(--color-bg-primary, #1b1d22) 88%, #283c72 12%);
+}
+html.dark .shine-xiangxinai-card__error,
+[data-theme="dark"] .shine-xiangxinai-card__error { color: #ffb1b1; background: rgba(160, 42, 42, .18); }

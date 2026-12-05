@@ -38,7 +38,10 @@ try {
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.getByText('全部设置',{exact:true}).click();
   const body=await page.locator('body').innerText();
-  report.checks.noCloudSettingsButtons=await page.getByRole('button',{name:/^(账号|会员|订阅|推广|云中继|我的设备|意见反馈|检查更新)$/}).count()===0;
+  report.checks.noCloudSettingsButtons=await page.getByRole('button',{name:/^(账号|会员|订阅|推广|云中继|我的设备|意见反馈)$/}).count()===0;
+  const updateBoundary=await page.evaluate(async()=>({legacy:await window.shineAI.update.getState(),local:await window.shineAI.installerUpdate.getState()}));
+  report.checks.independentUpdaterKeepsHostedUpdaterDisabled=updateBoundary.legacy.enabled===false&&updateBoundary.local.enabled===true&&updateBoundary.local.isForcedUpgrade===false;
+  report.checks.independentUpdateEntryVisible=await page.locator('[data-installer-update]').getByRole('button',{name:'检查更新',exact:true}).count()===1;
   report.checks.localEditionLabel=body.includes('ShineAI 本地开发版')&&!body.includes('ShineAI Pro');
   await page.screenshot({path:path.join(root,'artifacts/local-settings.png')});
   assert.ok(Object.values(report.checks).every(Boolean),JSON.stringify(report.checks));

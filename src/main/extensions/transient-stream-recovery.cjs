@@ -201,6 +201,7 @@ function createRecoveryController(options = {}) {
         exhausted: false,
         version: 0,
         timer: null,
+        responseTimer: null,
         suppressedError: null,
         pendingDispatch: false,
         lastUpdatedAt: null,
@@ -264,6 +265,10 @@ function createRecoveryController(options = {}) {
     if (entry.timer) {
       try { cancelTimer(entry.timer); } catch {}
       entry.timer = null;
+    }
+    if (entry.responseTimer) {
+      cancelTimer(entry.responseTimer);
+      entry.responseTimer = null;
     }
     entry.retryAt = null;
     entry.pendingDispatch = false;
@@ -544,7 +549,11 @@ function createRecoveryController(options = {}) {
     const entry = ensure(sessionId);
     entry.maxAttempts = maxAttempts;
 
-    if (entry.timer || entry.pendingDispatch) return true;
+    if (entry.exhausted || entry.timer || entry.pendingDispatch) return true;
+    if (entry.responseTimer) {
+      cancelTimer(entry.responseTimer);
+      entry.responseTimer = null;
+    }
 
     if (entry.attempt >= maxAttempts) {
       clearScheduledTimer(entry);
@@ -575,6 +584,12 @@ function createRecoveryController(options = {}) {
     entry.version += 1;
     entry.lastUpdatedAt = new Date().toISOString();
 
+    // Quarantine late notifications from the failed turn before starting another.
+    if (codexSession.activeTurnId) {
+      const retired = codexSession._recoveryRetiredTurns ??= new Set();
+      retired.add(codexSession.activeTurnId);
+      if (retired.size > 32) retired.delete(retired.values().next().value);
+    }
     // Clear stuck activeTurnId without emitting waiting_input so UI stays live.
     if (typeof adapter.resetTurnState === 'function') {
       adapter.resetTurnState(sessionId, codexSession);
@@ -586,7 +601,9 @@ function createRecoveryController(options = {}) {
     broadcast(sessionId);
 
     const attemptNumber = entry.attempt;
+    const generation = entry.version;
     entry.timer = scheduleTimer(async () => {
+      if (entry.version !== generation) return;
       entry.timer = null;
       entry.retryAt = null;
       if (!entry.pendingDispatch) return;
@@ -600,6 +617,39 @@ function createRecoveryController(options = {}) {
         cancelSession(sessionId);
         return;
       }
+      if (live !== codexSession) { cancelSession(sessionId); return; }
+      // resetTurnState removed the old turn. Do not let sendMessage interpret
+      // running + no activeTurnId as an in-flight start and enqueue forever.
+      if (live.activeTurnId) { resetSession(sessionId); return; }
+      if (live.adapter) live.adapter.status = 'waiting_input';
+      const timeoutMs = options.codexResponseTimeoutMs ?? 120000;
+      entry.responseTimer = scheduleTimer(() => {
+        if (entry.version !== generation || !entry.active || cancelledSessions.has(sessionId)) return;
+        entry.responseTimer = null;
+        if (live.activeTurnId) (live._recoveryRetiredTurns ??= new Set()).add(live.activeTurnId);
+        // Acceptance is ambiguous: interrupt, never blindly replay side effects.
+        try { adapter.abortCurrentTurn?.(sessionId); } catch {}
+        clearScheduledTimer(entry);
+        entry.active = false;
+        entry.exhausted = true;
+        entry.attempt = attemptNumber;
+        entry.code = info.code;
+        entry.zhReason = info.zhReason;
+        entry.version += 1;
+        broadcast(sessionId);
+        if (live.activeTurnId) (live._recoveryRetiredTurns ??= new Set()).add(live.activeTurnId);
+        adapter.resetTurnState?.(sessionId, live);
+        const message = emitExhaustedSystemMessage(adapter, sessionId, live, info, attemptNumber, {
+          pushMessage(target, message) {
+            message.content = `${EXHAUSTED_PREFIX_ZH}：续接请求在 ${Math.round(timeoutMs / 1000)} 秒内未收到有效响应，已停止自动等待。已有记录保留，请点击「继续执行」重试。`;
+            target.adapter?.messages?.push(message);
+          },
+        });
+        if (live.adapter) live.adapter.status = 'waiting_input';
+        adapter.emit?.('status-change', sessionId, 'waiting_input');
+        adapter.emitEvent?.(sessionId, { type: 'turn_complete', sessionId, timestamp: message.timestamp, data: { exitCode: 1, final: true } });
+      }, timeoutMs);
+      entry.responseTimer?.unref?.();
       try {
         await adapter.sendMessage(sessionId, buildRecoveryPrompt(info), {
           syntheticMeta: {
@@ -609,7 +659,12 @@ function createRecoveryController(options = {}) {
           },
         });
       } catch (err) {
-        if (cancelledSessions.has(sessionId)) return;
+        if (cancelledSessions.has(sessionId) || entry.version !== generation || adapter.sessions?.get?.(sessionId) !== live) return;
+        clearScheduledTimer(entry);
+        if (classifyTransientStreamError(err)) {
+          handleCodexTurnFailed(adapter, sessionId, live, new Date().toISOString(), err);
+          return;
+        }
         console.warn(`[TransientRecovery] Codex auto-continue failed for ${sessionId} (attempt ${attemptNumber}/${maxAttempts}):`, err?.message || err);
         entry.active = false;
         entry.exhausted = true;
@@ -623,6 +678,22 @@ function createRecoveryController(options = {}) {
     }, delayMs);
 
     return true;
+  }
+
+  function observeCodexProgress(sessionId, session, method, params = {}) {
+    const threadId = params.threadId || params.thread_id || params.thread?.id;
+    const turnId = params.turnId || params.turn_id;
+    if (threadId && session.threadId && threadId !== session.threadId) return;
+    if (turnId && session.activeTurnId && turnId !== session.activeTurnId) return;
+    const delta = /^(item\/agentMessage\/delta|agent\/messageDelta|item\/reasoning\/(summaryTextDelta|textDelta))$/.test(method)
+      && Boolean(params.delta || params.text);
+    const item = /^(item\/started|item\/completed)$/.test(method)
+      && (['commandExecution', 'mcpToolCall', 'fileChange', 'webSearch', 'imageGeneration'].includes(params.item?.type)
+        || method === 'item/completed' && params.item?.type === 'agentMessage' && Boolean(params.item.text));
+    if (delta || item) {
+      session.lastSubstantiveEventAt = Date.now();
+      markProgress(sessionId);
+    }
   }
 
   function installManager(manager) {
@@ -732,6 +803,7 @@ function createRecoveryController(options = {}) {
     handleClaudeStreamException,
     handleClaudePrematureClose,
     handleCodexTurnFailed,
+    observeCodexProgress,
     installManager,
     continueInterruptedSession,
     subscribe,

@@ -118,6 +118,45 @@ export function patchTransientRecoveryMain(source) {
     'codex user message resets recovery'
   );
 
+  return patchCodexRecoveryDispatch(source);
+}
+
+export function patchCodexRecoveryDispatch(source) {
+  source = once(source,
+    'this["pushSessionMessage"](a02,a05,a0n),this["emit"]("conversation-message",a02,a0n);const a0o=this["resolveTurnId"](a0m);',
+    'if(!String(a06?.source||"").startsWith("transient_stream_recovery")){this["pushSessionMessage"](a02,a05,a0n);this["emit"]("conversation-message",a02,a0n);}const a0o=this["resolveTurnId"](a0m);',
+    'codex recovery input stays internal');
+  source = once(source,
+    'a04["lastServerEventAt"]=Date["now"](),"thread/tokenUsage/updated"===a05["method"]||"codex/event/token_count"===a05["method"]||"keepalive"===a05["method"]||"codex/event/keepalive"===a05[\'method\']||(a04["lastSubstantiveEventAt"]=Date[\'now\']())',
+    'a04["lastServerEventAt"]=Date["now"](),/* transport events are not model progress */0',
+    'codex transport clock');
+  source = once(source,
+    'const a08=this["notificationHandlers"][a03];a08?a08(a02,a05,a07,a04)',
+    `const __recoveryTurn=a04.turnId||a04.turn_id||a04.turn?.id;if(__recoveryTurn&&a05._recoveryRetiredTurns?.has(__recoveryTurn))return;${recoveryMod}.observeCodexProgress(a02,a05,a03,a04);const a08=this["notificationHandlers"][a03];a08?a08(a02,a05,a07,a04)`,
+    'codex substantive recovery progress');
+  // The endpoint path does not prove a WebSocket fallback. Preserve the normal
+  // reconnect limit and report only the actual connection state.
+  const fallbackStart = 'if(n["includes"]("/v1/responses")||i["includes"]("/v1/responses"))';
+  const fallbackEnd = "const c=n||i,l=Boolean";
+  if (source.includes(fallbackStart)) {
+    const start = source.indexOf(fallbackStart), end = source.indexOf(fallbackEnd, start);
+    if (end < start) throw Error('Codex reconnect fallback anchor changed');
+    source = source.slice(0, start) + '/* reconnect uses real retry counts, not endpoint inference */' + source.slice(end);
+  }
+  source = once(source,
+    '["finalizeReconnectFailureTurn"](a02,a03,a04,a05){const aWB=a7z;',
+    `["finalizeReconnectFailureTurn"](a02,a03,a04,a05){if(${recoveryMod}.handleCodexTurnFailed(this,a02,a03,a04,{message:a05||"Error: stream closed prematurely"}))return;const aWB=a7z;`,
+    'codex exhausted reconnect enters bounded recovery');
+  source = once(source,
+    'const a08=qN(a07,a03["lastUpstreamError"]),a09={',
+    `if(${recoveryMod}.handleCodexTurnFailed(this,a02,a03,a04,{message:a07}))return;const a08=qN(a07,a03["lastUpstreamError"]),a09={`,
+    'codex terminal error recovery');
+  const hintStart = 'if(a05["turnHeartbeatHints"]+=0x1,';
+  if (source.includes(hintStart)) {
+    const start = source.indexOf(hintStart), end = source.indexOf('},0x7530);this["heartbeatTimers"]', start);
+    if (end < start) throw Error('Codex heartbeat hint anchor changed');
+    source = source.slice(0, start) + '/* heartbeat stays in the live status, never chat history */' + source.slice(end);
+  }
   return source;
 }
 

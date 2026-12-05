@@ -48,9 +48,18 @@ test('video relay preserves audio selection on the wire in multipart and JSON', 
   });
   let id = 0;
   async function call(method, params) {
-    const response = once(lines, 'line', { signal: AbortSignal.timeout(10000) });
+    // Initialization includes cold Node/SDK startup under the parallel test runner.
+    // Keep the create-request deadline separate: this test checks wire values,
+    // not whether Windows can cold-start an MCP process within ten seconds.
+    const timeoutMs = method === 'initialize' ? 30000 : 10000;
+    const response = once(lines, 'line', { signal: AbortSignal.timeout(timeoutMs) });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\n');
-    const [line] = await response;
+    let line;
+    try {
+      [line] = await response;
+    } catch (error) {
+      throw new Error(`Video relay ${method} did not respond within ${timeoutMs}ms; captured HTTP requests=${received.length}; child exit=${child.exitCode}; signal=${child.signalCode}`, { cause: error });
+    }
     const reply = JSON.parse(line);
     assert.equal(reply.id, id);
     assert.ok(reply.result, line);

@@ -1,3 +1,5 @@
+import { createXiangxinaiConnection } from "./dev-xiangxinai-connection.mjs";
+import { renderInstallerUpdateCard } from "./dev-installer-update.mjs";
 import { createStreamRecoveryUI, formatTransientRecoveryLabel, formatTransientRecoveryHint, isTransientExhaustedMessage } from "./dev-stream-recovery.mjs";
 import { createSplitPaneUI, pickSecondaryCandidates, extractLatestAssistantSummary, formatSideChatHandoffText, toggleSplitPaneState, invokeContextSideChat } from "./dev-split-pane.mjs";
 import { createBrandIcons } from "./dev-brand-icons.mjs";
@@ -401,6 +403,8 @@ reactJsxRuntime_production_min.jsxs = q$4;
   jsxRuntime.exports = reactJsxRuntime_production_min;
 }
 var jsxRuntimeExports = jsxRuntime.exports;
+let __shineXiangxinaiCard;
+function getXiangxinaiCard() { return __shineXiangxinaiCard || (__shineXiangxinaiCard = createXiangxinaiConnection({ React: reactExports, jsx: jsxRuntimeExports.jsx, jsxs: jsxRuntimeExports.jsxs, Fragment: reactExports.Fragment }).Card); }
 let __shineBrandIconsCache = null;
 function getShineBrandIcons() { return __shineBrandIconsCache || (__shineBrandIconsCache = createBrandIcons(jsxRuntimeExports)); }
 let __shineSplitPaneUICache = null;
@@ -397812,6 +397816,7 @@ function ProviderManagerShell({
         }
       )
     ] }),
+    jsxRuntimeExports.jsx("div", { className: "px-4 pt-3", "data-testid":"xiangxinai-connection-slot", children: jsxRuntimeExports.jsx(getXiangxinaiCard(), {}) }),
     jsxRuntimeExports.jsxs("div", { className: "px-4 py-2 text-caption text-text-muted flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border flex-shrink-0", "data-testid":"provider-setup-guide", children: [
       jsxRuntimeExports.jsx("span", { children: instance.language.startsWith("zh") ? "使用自己的服务商：接入服务 → 测试连接 → 在会话中选择模型。标题、整理和翻译等辅助功能在「模型分配」中单独配置。" : "Connect your provider → test the connection → select a model in chat. Configure optional title, organization and translation models under Model assignments." }),
       jsxRuntimeExports.jsx("button", {type:"button",onClick:onCreate,className:"text-accent-blue hover:underline",children:instance.language.startsWith("zh")?"接入服务":"Connect provider"}),
@@ -410930,6 +410935,7 @@ function GeneralContent({ isNoviceMode = false } = {}) {
   };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-8", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(SectionHeader, { title: t2("general.sectionTitle") }),
+    renderInstallerUpdateCard(reactExports),
     /* @__PURE__ */ jsxRuntimeExports.jsxs(SettingCard, { children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         SettingRow,

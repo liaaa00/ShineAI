@@ -379,6 +379,11 @@ const IPC = {
   PROVIDER_REORDER: "provider:reorder",
   /** 主进程 → 渲染层：Provider 列表已变更（渲染层刷新 useProviders 缓存） */
   PROVIDER_CHANGED: "provider:changed",
+  XIANGXINAI_STATE: "xiangxinai:state",
+  XIANGXINAI_LOGIN: "xiangxinai:login",
+  XIANGXINAI_LOGIN_2FA: "xiangxinai:login-2fa",
+  XIANGXINAI_REFRESH: "xiangxinai:refresh",
+  XIANGXINAI_LOGOUT: "xiangxinai:logout",
   RELAY_TEMPLATE_GET_ALL: "relay-template:get-all",
   RELAY_TEMPLATE_GET_ALL_ADMIN: "relay-template:get-all-admin",
   RELAY_TEMPLATE_GET: "relay-template:get",
@@ -1913,6 +1918,18 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
   util: {
     openExternal: (url) => electron.ipcRenderer.invoke(IPC.OPEN_EXTERNAL, url)
   },
+  // Independent project installer updates; legacy hosted updater stays disabled.
+  installerUpdate: {
+    getState: () => electron.ipcRenderer.invoke('dev:installer-update:state'),
+    check: () => electron.ipcRenderer.invoke('dev:installer-update:check'),
+    download: () => electron.ipcRenderer.invoke('dev:installer-update:download'),
+    install: () => electron.ipcRenderer.invoke('dev:installer-update:install'),
+    onChanged: (callback) => {
+      const listener = (_event, state) => callback(state);
+      electron.ipcRenderer.on('dev:installer-update:changed', listener);
+      return () => electron.ipcRenderer.removeListener('dev:installer-update:changed', listener);
+    }
+  },
   // ==================== Update API ====================
   update: {
     getState: () => electron.ipcRenderer.invoke(IPC.UPDATE_GET_STATE),
@@ -3324,6 +3341,13 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     getSavedCredentials: () => electron.ipcRenderer.invoke(IPC.AUTH_GET_SAVED_CREDENTIALS),
     saveCredentials: (email, password) => electron.ipcRenderer.invoke(IPC.AUTH_SAVE_CREDENTIALS, email, password),
     clearSavedPassword: () => electron.ipcRenderer.invoke(IPC.AUTH_CLEAR_SAVED_PASSWORD)
+  },
+  xiangxinai: {
+    getState: () => electron.ipcRenderer.invoke(IPC.XIANGXINAI_STATE),
+    login: (input) => electron.ipcRenderer.invoke(IPC.XIANGXINAI_LOGIN, input),
+    login2FA: (input) => electron.ipcRenderer.invoke(IPC.XIANGXINAI_LOGIN_2FA, input),
+    refresh: () => electron.ipcRenderer.invoke(IPC.XIANGXINAI_REFRESH),
+    logout: () => electron.ipcRenderer.invoke(IPC.XIANGXINAI_LOGOUT)
   },
   // ==================== Prototype Project API（原型设计项目）====================
   prototypeProject: {

@@ -46,6 +46,7 @@ installIpcPolicy(ipcMain, path.join(root, 'out/renderer'));
 installCloudIpcPolicy(ipcMain);
 installCloudNetworkPolicy(app);
 registerRuntimeInfo({ ipcMain, config });
+require('./extensions/installer-update.cjs').registerInstallerUpdate({ app, ipcMain, BrowserWindow: require('electron').BrowserWindow });
 require('./extensions/performance-diagnostics.cjs').registerPerformanceDiagnostics(ipcMain,config.userData);
 registerServiceAccess(ipcMain, config);
 require('./extensions/appearance.cjs').registerAppearance({app,ipcMain,config,...require('electron')});
