@@ -7,7 +7,6 @@ import { patchLocalResponsiveness, patchRuntimePorts } from './patch-local-respo
 import { patchSkillMarketMain, patchSkillMarketRenderer } from './patch-skill-market.mjs';
 import { patchReliabilityMain, patchReliabilityRenderer } from './patch-reliability.mjs';
 import { patchFileLinksMain, patchFileLinksRenderer, patchFileLinksPreload } from './patch-file-links.mjs';
-import { patchXiangxinaiMain, patchXiangxinaiPreload, patchXiangxinaiRenderer } from './patch-xiangxinai-connection.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mainFile = path.join(root, 'src/main/index.js');
 const fileLinksPreload = path.join(root, 'src/preload/index.js');
@@ -72,7 +71,7 @@ main = once(main, 'async["_handleRequest"](a02,a03){const hJw=a7z,', 'async["_ha
 main = once(main, "'path':\"/meeting/events\"}", "'path':\"/meeting/events\",'verifyClient':require(\"./security/service-access.cjs\").verifyMeetingSocket}", 'meeting websocket protection');
 // Sandboxed preloads use only Electron and the supported os module.
 main = main.replace(/(["']sandbox["']\s*:\s*)!0x1/g, '$1!0x0');
-fs.writeFileSync(mainFile, patchXiangxinaiMain(patchFileLinksMain(patchReliabilityMain(patchSkillMarketMain(patchRuntimePorts(patchLocalResponsiveness(patchClaudeEffort(main))))))));
+fs.writeFileSync(mainFile, patchFileLinksMain(patchReliabilityMain(patchSkillMarketMain(patchRuntimePorts(patchLocalResponsiveness(patchClaudeEffort(main)))))));
 const rendererFile = path.join(root, 'src/renderer/assets/index-0LVJEr5c.js');
 let renderer = fs.readFileSync(rendererFile, 'utf8');
 renderer = once(renderer, 'const TEST_WATCHDOG_MS = 12e3;', 'const TEST_WATCHDOG_MS = 12e3;\nconst CODEX_TEST_WATCHDOG_MS = 45e3;', 'Codex UI probe timeout');
@@ -115,7 +114,7 @@ if (!preloadCode.includes('const __devPreloadInfo')) preloadCode = preloadCode.r
 preloadCode = preloadCode.replace('getCwd: () => process.cwd()', 'getCwd: () => __devPreloadInfo.cwd').replace('getHomePath: () => require("os").homedir()', 'getHomePath: () => __devPreloadInfo.home');
 if (!preloadCode.includes('exposeInMainWorld("development"')) preloadCode += '\nelectron.contextBridge.exposeInMainWorld("development", { getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info"), getServiceAccess: () => electron.ipcRenderer.invoke("dev:service-access") });\n';
 preloadCode = preloadCode.replace('getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info") });', 'getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info"), getServiceAccess: () => electron.ipcRenderer.invoke("dev:service-access") });');
-fs.writeFileSync(preload, patchXiangxinaiPreload(preloadCode));
+fs.writeFileSync(preload, preloadCode);
 const html = path.join(root, 'src/renderer/index.html');
 let htmlCode = fs.readFileSync(html, 'utf8').replace(/<title>ShineAI(?: [^<]*)?<\/title>/, '<title>ShineAI ' + JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + '</title>');
 // The edition label used to be painted as a fixed corner badge here. It sat on top of
@@ -131,7 +130,7 @@ await import('./patch-editor-runtime.mjs').then(module => module.patchEditorRunt
 await import('./patch-task-notifications.mjs').then(module => module.patchTaskNotificationFiles());
 const usability = await import('./patch-usability.mjs');
 fs.writeFileSync(mainFile, usability.patchUsabilityMain(fs.readFileSync(mainFile,'utf8')));
-fs.writeFileSync(rendererFile, patchXiangxinaiRenderer(usability.patchUsabilityRenderer(fs.readFileSync(rendererFile,'utf8'))));
+fs.writeFileSync(rendererFile, usability.patchUsabilityRenderer(fs.readFileSync(rendererFile,'utf8')));
 fs.writeFileSync(preload, usability.patchUsabilityPreload(fs.readFileSync(preload,'utf8')));
 await import('./patch-webapp-testing.mjs').then(module => module.patchWebappTestingFiles());
 await import('./patch-execution-experience.mjs').then(module => module.patchExecutionFiles());

@@ -29,27 +29,6 @@ export interface CollaborationSettings {
   maxActive: number;
   route: { providerId: string; model: string } | null;
 }
-export interface XiangxinaiState {
-  connected: boolean;
-  baseUrl?: string;
-  user?: { id: string|number|null; email: string|null; username: string|null }|null;
-  keyId?: string|number|null;
-  keyName?: string;
-  providerId?: string|null;
-  models: string[];
-  usage?: { mode?: string|null; unit?: string|null; balance?: number|null; limit?: number|null; used?: number|null; remaining?: number|null; isValid?: boolean|null; fetchedAt?: string }|null;
-  connectedAt?: string|null;
-}
-export interface XiangxinaiBridge {
-  xiangxinai: {
-    getState(): Promise<XiangxinaiState>;
-    login(input:{baseUrl?:string;email:string;password:string}): Promise<Record<string,unknown>>;
-    login2FA(input:{baseUrl?:string;tempToken:string;totpCode:string}): Promise<Record<string,unknown>>;
-    refresh(): Promise<Record<string,unknown>>;
-    logout(): Promise<Record<string,unknown>>;
-  };
-}
-
 export interface DevelopmentRuntimeInfo {
   version: string;
   release: string;
