@@ -30,7 +30,7 @@ async function open(){({app,page}=await openTestApp(data,{auth:19779,meeting:185
 async function revealCard(){
  await until(async()=>{
   if(await page.locator('[data-testid=background-tool-status]:visible').count())return true;
-  const collapsed=page.locator('button[aria-expanded="false"]:visible').filter({hasText:/已处理|处理中|执行|操作/}).first();
+  const collapsed=page.locator('button[aria-expanded="false"]:visible').filter({hasText:/用时|已处理|处理中|已完成|运行命令|处理相关步骤|执行|操作/}).first();
   if(await collapsed.count())await collapsed.click();
   return false;
  },'expand existing turn and command group');
