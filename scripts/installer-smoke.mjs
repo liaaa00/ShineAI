@@ -111,7 +111,7 @@ try {
   await page.getByText('全部设置', { exact: true }).click();
   await page.getByRole('button', { name: '能力', exact: true }).click();
   await page.getByRole('button', { name: '技能', exact: true }).click();
-  await page.getByRole('button', { name: /技能市场/ }).click();
+  await page.getByTestId('skills-tab-market').click();
   await page.getByText('Code Review', { exact: true }).first().waitFor({ timeout: 35000 });
   passed('packagedSkillMarketAndBuiltinMcpCatalog');
   await page.screenshot({ path: path.join(root, 'artifacts/installer/installed-market.png') });
