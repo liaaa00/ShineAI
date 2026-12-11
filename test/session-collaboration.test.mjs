@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createRequire } from 'node:module';
 import { patchCollaborationMain, patchCollaborationRenderer, patchCollaborationAgent } from '../scripts/patch-session-collaboration.mjs';
 
@@ -23,7 +25,7 @@ test('legacy Supervisor maps to enabled; default is off and other modes are unch
 });
 
 test('tree settings apply to the next attempt and count cousins and reservations together', t => {
-  const profile = fs.mkdtempSync(new URL('../.test-data/collaboration-unit-', import.meta.url));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'shine-collaboration-unit-'));
   const handlers = new Map();
   const register = () => registerCollaborationSettings({ handle: (key, fn) => handlers.set(key, fn) }, profile);
   t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
