@@ -64,10 +64,11 @@ try{
   assert.equal(await summary.getByTestId('background-result-row').count(),scenario==='two-failures'?2:1);
   assert.equal(await summary.locator('pre,.font-mono').count(),0,'late hint does not repeat the command or logs');
   assert.equal(await page.locator(':text-is(\"后台任务已结束 (exited) · exit 3\"):visible').count(),0);
-  await summary.getByRole('button',{name:'查看详情'}).first().click();
+  const jobsByTool=new Map((await page.evaluate(id=>window.shineAI.session.listBackgroundShells(id),id)).map(j=>[j.toolUseId,j.id]));
+  await summary.locator(`[data-background-job-id="${jobsByTool.get('background-tool-1')}"]`).click();
   await page.locator('[data-tool-use-id=\"background-tool-1\"]:visible [data-testid=background-tool-details]').waitFor();
   if(scenario==='two-failures'){
-   await summary.getByRole('button',{name:'查看详情'}).nth(1).click();
+   await summary.locator(`[data-background-job-id="${jobsByTool.get('background-tool-2')}"]`).click();
    await page.locator('[data-tool-use-id=\"background-tool-2\"]:visible [data-testid=background-tool-details]').waitFor();
   }
  }
