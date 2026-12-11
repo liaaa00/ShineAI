@@ -15,6 +15,75 @@ const LOCAL_CLI_ADAPTER_TYPES = new Set([
   'gemini-headless', 'gemini-core',
 ]);
 const DEFAULT_CLI_COMMANDS = { 'claude-sdk': 'claude', 'codex-appserver': 'codex' };
+// Bundled platform target mapping for @openai/codex-<platform> native binaries.
+const CODEX_PLATFORM_TARGETS = {
+  'win32-x64': { pkg: '@openai/codex-win32-x64', target: 'x86_64-pc-windows-msvc', exe: 'codex.exe' },
+  'win32-arm64': { pkg: '@openai/codex-win32-arm64', target: 'aarch64-pc-windows-msvc', exe: 'codex.exe' },
+  'darwin-x64': { pkg: '@openai/codex-darwin-x64', target: 'x86_64-apple-darwin', exe: 'codex' },
+  'darwin-arm64': { pkg: '@openai/codex-darwin-arm64', target: 'aarch64-apple-darwin', exe: 'codex' },
+  'linux-x64': { pkg: '@openai/codex-linux-x64', target: 'x86_64-unknown-linux-musl', exe: 'codex' },
+  'linux-arm64': { pkg: '@openai/codex-linux-arm64', target: 'aarch64-unknown-linux-musl', exe: 'codex' },
+};
+
+function candidateSearchRoots() {
+  const roots = [];
+  const add = dir => {
+    if (!dir) return;
+    const resolved = path.resolve(dir);
+    if (!roots.includes(resolved)) roots.push(resolved);
+  };
+  add(path.resolve(__dirname, '..'));
+  add(path.resolve(__dirname, '../..'));
+  add(path.resolve(__dirname, '../../..'));
+  if (process.resourcesPath) {
+    add(path.join(process.resourcesPath, 'app.asar.unpacked'));
+    add(path.join(process.resourcesPath, 'app'));
+    add(process.resourcesPath);
+  }
+  add(process.cwd());
+  return roots;
+}
+
+function resolveCodexBundledCliPath() {
+  const info = CODEX_PLATFORM_TARGETS[`${process.platform}-${process.arch}`];
+  for (const base of candidateSearchRoots()) {
+    if (info) {
+      const nativeHit = existingExecutable(path.join(base, 'node_modules', ...info.pkg.split('/'), 'vendor', info.target, 'bin', info.exe));
+      if (nativeHit) return nativeHit;
+    }
+    const jsHit = existingExecutable(path.join(base, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+    if (jsHit) return jsHit;
+  }
+  return null;
+}
+
+function resolveBundledCli(adapterType) {
+  if (adapterType === 'claude-sdk') {
+    try {
+      const { resolveSdkBundledCliPath } = require('./claude-bundled-cli.cjs');
+      const hit = typeof resolveSdkBundledCliPath === 'function' ? resolveSdkBundledCliPath({ dirname: __dirname }) : null;
+      return hit ? existingExecutable(hit) : null;
+    } catch { return null; }
+  }
+  if (adapterType === 'codex-appserver') {
+    return resolveCodexBundledCliPath();
+  }
+  return null;
+}
+
+function decodeProcessOutput(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+  if (!buf.length) return '';
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch {}
+  if (process.platform === 'win32') {
+    for (const encoding of ['gbk', 'gb18030']) {
+      try { return new TextDecoder(encoding, { fatal: true }).decode(buf); } catch {}
+    }
+  }
+  return buf.toString('utf8');
+}
 // A status is reused for five minutes unless the provider configuration that
 // affects it changes, or the renderer asks for a forced recheck.
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -92,10 +161,11 @@ function probeExecutable(executable) {
   const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/.test(lower);
   const command = isScript ? process.execPath : needsShell ? `"${executable}"` : executable;
   const args = isScript ? [executable, '--version'] : ['--version'];
+  const env = isScript ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env;
   return new Promise(resolve => {
-    execFile(command, args, { timeout: VERSION_TIMEOUT_MS, windowsHide: true, shell: needsShell }, (error, stdout, stderr) => {
-      const outText = String(stdout || '');
-      const errText = String(stderr || '');
+    execFile(command, args, { encoding: 'buffer', timeout: VERSION_TIMEOUT_MS, windowsHide: true, shell: needsShell, env }, (error, stdout, stderr) => {
+      const outText = decodeProcessOutput(stdout);
+      const errText = decodeProcessOutput(stderr);
       const output = outText + '\n' + errText;
       const match = output.match(VERSION_PATTERN);
       const version = match ? match[0] : null;
@@ -132,24 +202,33 @@ async function buildStatus(provider) {
     command: cliCommand(provider) || null,
   };
   try {
+    const explicit = typeof provider.command === 'string' ? provider.command.trim() : '';
     const command = cliCommand(provider);
-    if (!manual && !command) {
+    const defaultCommand = DEFAULT_CLI_COMMANDS[provider.adapterType] || '';
+    const useBundledFirst = !manual && (!explicit || explicit === defaultCommand);
+    const bundled = useBundledFirst ? resolveBundledCli(provider.adapterType) : null;
+    if (!manual && !command && !bundled) {
       // No command and no manual path: nothing can be on PATH to look for.
       return { ...base, state: 'missing', resolvedPath: null, version: null };
     }
-    const candidate = manual ? (path.isAbsolute(manual) ? existingExecutable(manual) : searchPath(manual)) : searchPath(command);
+    const candidate = manual
+      ? (path.isAbsolute(manual) ? existingExecutable(manual) : searchPath(manual))
+      : (bundled || (command ? searchPath(command) : null));
+    const source = manual ? 'manual' : (bundled && candidate === bundled ? 'bundled' : 'auto');
     if (!candidate) {
       return {
         ...base,
+        source,
         state: manual ? 'invalid' : 'missing',
         resolvedPath: manual || null,
         version: null,
       };
     }
+    const statusBase = { ...base, source, bundled: source === 'bundled' };
     const probe = await probeExecutable(candidate);
     if (probe.timedOut) {
       return {
-        ...base,
+        ...statusBase,
         state: 'timeout',
         resolvedPath: candidate,
         version: null,
@@ -160,7 +239,7 @@ async function buildStatus(provider) {
     }
     if (probe.version) {
       return {
-        ...base,
+        ...statusBase,
         state: 'available',
         resolvedPath: candidate,
         version: probe.version,
@@ -170,7 +249,7 @@ async function buildStatus(provider) {
     }
     if (!probe.spawnErrorCode && (probe.exitCode === 0 || probe.unsupportedFlag)) {
       return {
-        ...base,
+        ...statusBase,
         state: 'available',
         resolvedPath: candidate,
         version: null,
@@ -189,7 +268,7 @@ async function buildStatus(provider) {
       ? `CLI 启动失败（${codeLabel}）：${probe.detail}`
       : `CLI 启动失败（${codeLabel}）`;
     return {
-      ...base,
+      ...statusBase,
       state: 'error',
       resolvedPath: candidate,
       version: null,
@@ -290,6 +369,7 @@ module.exports = {
   signatureOf,
   searchPath,
   existingExecutable,
+  resolveBundledCli,
   probeExecutable,
   probeVersion,
   buildStatus,

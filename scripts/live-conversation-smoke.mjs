@@ -122,7 +122,8 @@ try {
   }, { profile, root, ids, historySize });
   const row = id => page.locator(`[data-tour="session-list"] [data-session-id="${id}"]`).first();
   const transcript = page.locator('[data-shine-transcript]:visible').first();
-  const composer = page.locator('[data-shine-composer] textarea:visible').first();
+  const composer = page.locator('[data-shine-composer] [data-shine-composer-editor]:visible').first();
+  const readComposer = () => composer.evaluate(el => el.value ?? el.textContent ?? '');
   const stop = page.locator('[data-testid="stop-generating-row"] button:visible').first();
   const send = page.locator('[data-shine-composer] [data-composer-send]:visible').first();
   const state = () => page.evaluate(id => window.development.inputFlow.get(id), liveId);
@@ -161,7 +162,7 @@ try {
   const draft = 'typing through streaming output';
   await page.keyboard.type(draft, { delay: 25 });
   await until(() => chunks >= beforeChunks + 20, 'SSE continues while typing');
-  assert.equal(await composer.inputValue(), draft);
+  assert.equal(await readComposer(), draft);
   await until(async () => await page.evaluate(() => window.__liveInputFrames.length) >= draft.length, 'input event frame samples');
   report.timings.inputEventToFrame = stats(await page.evaluate(() => window.__liveInputFrames));
   assert.ok(report.timings.inputEventToFrame.p95Ms <= 120, `input event to frame is too slow: ${JSON.stringify(report.timings.inputEventToFrame)}`);
@@ -176,12 +177,12 @@ try {
   await transcript.getByText('独立会话记录 1', { exact: true }).waitFor();
   report.timings.switchAwayMs = Math.round(performance.now() - started);
   const otherDraft = '独立会话的新草稿';
-  assert.equal(await composer.inputValue(), '');
+  assert.equal(await readComposer(), '');
   await composer.fill(otherDraft);
   started = performance.now();
   await row(liveId).click();
   await stop.waitFor();
-  await until(async () => await composer.inputValue() === draft, 'return restores draft');
+  await until(async () => await readComposer() === draft, 'return restores draft');
   report.timings.switchBackMs = Math.round(performance.now() - started);
   const returned = await readAnchor();
   report.reading.returned = returned;
@@ -200,7 +201,7 @@ try {
     await queueCard.locator('.shine-queue-card-title').click();
   }
   await page.getByTestId('input-flow-status').getByRole('button', { name: '撤回', exact: true }).click();
-  await until(async () => await composer.inputValue() === `${draft}\n\n${queued}`, 'withdraw restores draft with appended text');
+  await until(async () => await readComposer() === `${draft}\n\n${queued}`, 'withdraw restores draft with appended text');
   assert.ok(!requests.some(entry => JSON.stringify(entry.body).includes(queued)));
   report.checks.queueWithdrawRestoresDraft = true;
   const stoppedText = '停止后取回这条尚未发送的消息';
@@ -222,19 +223,19 @@ try {
   const stoppedNotice = page.getByTestId('input-flow-stopped').filter({ hasText: stoppedText });
   await stoppedNotice.getByText('停止时未发送', { exact: true }).waitFor();
   assert.equal((await stoppedInput()).stoppedWhileQueued, true);
-  assert.equal(await composer.inputValue(), existingDraft);
+  assert.equal(await readComposer(), existingDraft);
   await stoppedNotice.getByRole('button', { name: '放回输入框', exact: true }).click();
-  await until(async () => await composer.inputValue() === `${existingDraft}\n\n${stoppedText}`, 'stopped input is appended to the draft');
+  await until(async () => await readComposer() === `${existingDraft}\n\n${stoppedText}`, 'stopped input is appended to the draft');
   await stoppedNotice.waitFor({ state: 'hidden' });
   assert.equal(requests.length, 4, 'stopping or restoring must not send another request');
   assert.ok(![...requests.map(entry => entry.body), ...auxiliaryRequests].some(body => JSON.stringify(body).includes(stoppedText)));
   report.checks.stopRecoversUnsentInputWithoutReplay = true;
   await row(otherId).click();
-  await until(async () => await composer.inputValue() === otherDraft, 'independent draft is restored');
+  await until(async () => await readComposer() === otherDraft, 'independent draft is restored');
   report.checks.stopAndIndependentDraft = true;
   await row(liveId).click();
   const recoveredDraft = `${existingDraft}\n\n${stoppedText}`;
-  await until(async () => await composer.inputValue() === recoveredDraft, 'recovered draft survives switching again');
+  await until(async () => await readComposer() === recoveredDraft, 'recovered draft survives switching again');
   await send.click();
   await until(() => requests.length >= 5, 'manual send after stop reaches the fixture');
   assert.equal(requests.length, 5);

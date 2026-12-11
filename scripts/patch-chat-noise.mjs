@@ -248,14 +248,18 @@ export function patchChatNoiseRenderer(source) {
       'wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
       'tool line failed flag');
   }
-  source = replaceOnce(source,
-    '/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/60 flex-shrink-0 opacity-70 group-hover:opacity-100", children: expanded ? "▼" : "▶" }),',
-    '!effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),',
-    'tool line icon');
-  source = replaceOnce(source,
-    '          hasError && !isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-red/80 flex-shrink-0", children: "ERROR" }),\n          isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-yellow/80 flex-shrink-0", children: "MIXED" })',
-    '          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` })',
-    'tool line failure mark');
+  if (!source.includes('wb-tool-icon')) {
+    source = replaceOnce(source,
+      '/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/60 flex-shrink-0 opacity-70 group-hover:opacity-100", children: expanded ? "▼" : "▶" }),',
+      '!effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),',
+      'tool line icon');
+  }
+  if (!source.includes('wb-tool-failed')) {
+    source = replaceOnce(source,
+      '          hasError && !isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-red/80 flex-shrink-0", children: "ERROR" }),\n          isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-yellow/80 flex-shrink-0", children: "MIXED" })',
+      '          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` })',
+      'tool line failure mark');
+  }
 
   if (!source.includes('wb-tool-active-spinner') && !source.includes('function ShineStopButton(')) {
     source = replaceOnce(source,

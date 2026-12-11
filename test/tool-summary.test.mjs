@@ -110,7 +110,8 @@ test('the bundle renders one grey line per tool run with a red failure mark', ()
   assert.ok(!bundle.includes('t2("toolGroup.ranOperations", { count: toolCount })'), 'no operation count');
   assert.ok(bundle.includes('if (effectiveActive) return runningToolSummary(toolSegment.text);'));
   assert.ok(bundle.includes('"data-failed": toolSegment.failed > 0 ? "true" : "false"'));
-  assert.ok(bundle.includes('wb-tool-failed text-tiny text-accent-red'));
+  assert.ok(bundle.includes('"data-all-failed": allFailed ? "true" : "false"'));
+  assert.ok(bundle.includes('wb-tool-failed text-tiny ${allFailed ? "text-accent-red" : "text-text-muted"}'));
   assert.ok(!bundle.includes('children: "MIXED" })'), 'the MIXED badge is replaced');
 });
 

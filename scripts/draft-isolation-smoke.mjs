@@ -28,13 +28,14 @@ try{
   return ids;
  },{workspace,aliases});
  const [a,b]=ids;
- const composer=page.locator('[data-shine-composer] textarea:visible').first();
+ const composer=page.locator('[data-shine-composer] [data-shine-composer-editor]:visible').first();
  const row=id=>page.locator(`[data-tour="session-list"] [data-session-id="${id}"]`).first();
  const select=async id=>{await row(id).click();await composer.waitFor();};
- const expectText=async text=>{await until(async()=>await composer.inputValue()===text,'composer '+text);};
+ const readComposer=()=>composer.evaluate(el=>el.value??el.textContent??'');
+ const expectText=async text=>{await until(async()=>await readComposer()===text,'composer '+text);};
  const drafts=()=>page.evaluate(()=>{const s=window.__draftUI.getState();return {text:s.draftInputs,attachments:s.draftAttachments,refs:s.draftFileRefs};});
  await select(a);await composer.fill('A 未发送的中文草稿');
- await select(b);assert.equal(await composer.inputValue(),'','A draft leaked into empty B');
+ await select(b);assert.equal(await readComposer(),'','A draft leaked into empty B');
  await composer.fill('B 独立草稿');await select(a);await expectText('A 未发送的中文草稿');await select(b);await expectText('B 独立草稿');
  report.checks.idleSessionTextIsolation=true;
  for(let i=0;i<8;i++){await select(a);await expectText('A 未发送的中文草稿');await select(b);await expectText('B 独立草稿');}
@@ -50,11 +51,11 @@ try{
  // Simulate the legacy global value written when an existing draft was restored.
  await composer.fill('');await select(a);await composer.fill('');
  await page.evaluate(()=>window.__draftSessions.getState().setDraftInput('A 撤回恢复的旧全局草稿'));
- await select(a);await select(b);assert.equal(await composer.inputValue(),'','Legacy global draft leaked into a different session');
+ await select(a);await select(b);assert.equal(await readComposer(),'','Legacy global draft leaked into a different session');
  report.checks.legacyGlobalDraftCannotPopulateOtherSession=true;
  await composer.fill('B 仍然保留');await select(a);await composer.fill('A 最后一个字');
  // IME may not have emitted compositionend when navigation unmounts the editor.
- await composer.evaluate(el=>{el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;set.call(el,'A 中文输入法末尾');el.dispatchEvent(new Event('input',{bubbles:true}));});
+ await composer.evaluate(el=>{el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));el.value='A 中文输入法末尾';el.dispatchEvent(new Event('input',{bubbles:true}));});
  await select(b);await expectText('B 仍然保留');await select(a);await expectText('A 中文输入法末尾');
  report.checks.imeDraftSurvivesNavigation=true;
  saved=await drafts();assert.equal(saved.text[a],'A 中文输入法末尾');assert.equal(saved.text[b],'B 仍然保留');
@@ -65,7 +66,7 @@ try{
  await select(b);await expectText('B 仍然保留');
  await page.evaluate(()=>window.__rejectDraftSend());
  await until(async()=>((await drafts()).text[a]||'').includes('A 延迟失败消息'),'failed send restores original owner');
- await expectText('B 仍然保留');await select(a);await until(async()=>(await composer.inputValue()).includes('A 延迟失败消息'),'failed draft restored visibly');
+ await expectText('B 仍然保留');await select(a);await until(async()=>(await readComposer()).includes('A 延迟失败消息'),'failed draft restored visibly');
  report.checks.lateSendFailureRestoresOnlyOriginalSession=true;
  await page.evaluate(()=>window.__draftSessions.setState({sendMessage:window.__originalDraftSend}));
  await page.screenshot({path:path.join(output,'draft-a.png')});

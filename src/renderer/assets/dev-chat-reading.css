@@ -5,28 +5,38 @@
 
 :root {
   /* 正文两侧对称留白：窄栏自动收敛至 24px，宽栏跟随 --wbr-max 居中呼吸 */
-  --wbr-gutter: clamp(24px, 5%, 52px);
-  --wbr-max: 960px;
-  /* 默认基准 14px 时：正文 ≈15px / 1.75，过程行 ≈13.5px / 1.65 */
-  --wbr-body-size: calc(var(--font-size-base, 14px) * 15 / 14);
-  --wbr-body-lh: 1.75;
+  --wbr-gutter: clamp(24px, 5%, 56px);
+  --wbr-max: 840px;
+  --shine-font-sans: "PingFang SC", "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* 默认基准 14px 时：正文 14.5px / 1.72，过程行 13px / 1.6，桌面阅读清晰而不臃肿 */
+  --wbr-body-size: calc(var(--font-size-base, 14px) * 14.5 / 14);
+  --wbr-body-lh: 1.72;
   --wbr-para-gap: 12px;
-  --wbr-process-size: calc(var(--font-size-base, 14px) * 13.5 / 14);
-  --wbr-process-lh: 1.65;
+  --wbr-process-size: calc(var(--font-size-base, 14px) * 13 / 14);
+  --wbr-process-lh: 1.6;
 }
 
-/* 只缩放文字，保留 rem 布局几何。字号类直接取基准，避免嵌套叠乘。 */
-body, .text-sm { font-size: var(--font-size-base, 14px); }
-.text-sm { line-height: 1.43; }
-.text-xs { font-size: calc(var(--font-size-base, 14px) * 12 / 14); line-height: 1.34; }
-.text-base { font-size: calc(var(--font-size-base, 14px) * 16 / 14); line-height: 1.5; }
-.text-lg { font-size: calc(var(--font-size-base, 14px) * 18 / 14); line-height: 1.55; }
-.text-xl { font-size: calc(var(--font-size-base, 14px) * 20 / 14); line-height: 1.4; }
-.text-2xl { font-size: calc(var(--font-size-base, 14px) * 24 / 14); line-height: 1.34; }
-.text-caption { font-size: calc(var(--font-size-base, 14px) * 11 / 14); }
-.text-tiny { font-size: calc(var(--font-size-base, 14px) * 10 / 14); }
-html [data-shine-composer] textarea { font-size: calc(var(--font-size-base, 14px) * 14.5 / 14) !important; }
-html [data-shine-desktop] [data-shine-session-title] { font-size: var(--font-size-base, 14px) !important; }
+/* 只缩放文字，保留 rem 布局几何。字号类直接按基准等比放大，避免嵌套叠乘。 */
+body {
+  font-family: var(--shine-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+body, .text-sm { font-size: calc(var(--font-size-base, 14px) * 13.5 / 14); }
+.text-sm { line-height: 1.48; }
+.text-ui { font-size: calc(var(--font-size-base, 14px) * 13.5 / 14); line-height: 1.45; }
+.text-xs { font-size: calc(var(--font-size-base, 14px) * 12.5 / 14); line-height: 1.42; }
+.text-base { font-size: calc(var(--font-size-base, 14px) * 15 / 14); line-height: 1.52; }
+.text-lg { font-size: calc(var(--font-size-base, 14px) * 17 / 14); line-height: 1.48; }
+.text-xl { font-size: calc(var(--font-size-base, 14px) * 19.5 / 14); line-height: 1.38; }
+.text-2xl { font-size: calc(var(--font-size-base, 14px) * 23 / 14); line-height: 1.3; }
+.text-caption { font-size: calc(var(--font-size-base, 14px) * 11.5 / 14); line-height: 1.38; }
+.text-tiny { font-size: calc(var(--font-size-base, 14px) * 11 / 14); line-height: 1.35; }
+.text-micro { font-size: max(10.5px, calc(var(--font-size-base, 14px) * 10.5 / 14)); line-height: 1.25; }
+html [data-shine-composer] :is(textarea, [data-shine-composer-editor]) {
+  font-size: calc(var(--font-size-base, 14px) * 14 / 14) !important;
+  line-height: 1.58 !important;
+}
+html [data-shine-desktop] [data-shine-session-title] { font-size: calc(var(--font-size-base, 14px) * 14.5 / 14) !important; }
 [data-shine-transcript] .wb-user-bubble { font-size: var(--wbr-body-size); }
 
 /* ---- 1. 列宽：正文、输入框、附属条共用同一套边距公式，左右边界严格对齐 ---- */

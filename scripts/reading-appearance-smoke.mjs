@@ -36,7 +36,7 @@ try {
     await page.evaluate(value=>window.setReadingSize(value),size);
     await page.waitForFunction(size=>parseFloat(document.documentElement.style.getPropertyValue('--font-size-base'))===size,size);
     const style=await sample(chat);
-    sizes.push({...style,composer:await page.locator('[data-shine-composer] textarea').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize)),root:await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize)});
+    sizes.push({...style,composer:await page.locator('[data-shine-composer] [data-shine-composer-editor]').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize)),root:await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize)});
   }
   console.log('chat',JSON.stringify(sizes));
   assert.ok(sizes[1].body>sizes[0].body+3);assert.ok(sizes[1].composer>sizes[0].composer+3);assert.equal(sizes[0].root,sizes[1].root);

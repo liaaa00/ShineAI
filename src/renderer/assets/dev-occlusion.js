@@ -1,13 +1,19 @@
 // Transparent floating UI must reveal the wallpaper, not another UI's text.
 // Clip only lower sibling branches: the floating panel and its children keep
 // their original layout, focus, and stacking order. No second media decoder.
-const candidates = '[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],.fixed[class*="z-"],.absolute[class*="z-40"],.absolute[class*="z-50"],.fixed[class*="z-"] > :is([class*="bg-bg-"],[class*="bg-v2-"])';
-const semantic = '[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"]';
+const candidates = '[data-shine-floating],[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.shine-split-switcher-menu,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],.fixed[class*="z-"],.absolute[class*="z-"],body > :not(#root):not(#dev-background):not(#dev-edition-banner):not(#shine-startup)';
+const semantic = '[data-shine-floating],[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.shine-split-switcher-menu,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"]';
 let registered = false, pending = false;
 const clipped = new Set();
 const raised = new Set();
 const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
+function hasOpaqueColor(value) {
+  const v = (value || '').trim().toLowerCase();
+  if (!v || v === 'transparent' || v === 'none') return false;
+  const rgba = v.match(/^rgba?\([^)]+[,/]\s*([\d.]+)\s*\)$/);
+  return rgba ? Number.parseFloat(rgba[1]) > 0 : true;
+}
 function visible(element) {
   const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
   return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
@@ -16,10 +22,18 @@ function visible(element) {
 }
 function isPanel(element) {
   if (!visible(element)) return false;
+  const style = getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  if (element.parentElement === document.body && !['fixed', 'absolute'].includes(style.position)) return false;
+  // Ignore full-screen dimming backdrops when an inner dialog or empty dismissal layer exists.
+  if (rect.width >= innerWidth - 4 && rect.height >= innerHeight - 4 &&
+      !element.matches('[data-workbench-goals],[data-canvas-drawer],[data-shine-floating]')) return false;
   if (element.matches(semantic)) return true;
-  // Ignore empty portal/dismissal wrappers and full-screen dimming backdrops.
-  return /\bbg-(?:bg-|v2-|white\b)/.test(element.className) ||
-    /var\(--(?:color-bg|v2-bg)/.test(element.style.background + element.style.backgroundColor);
+  if (element.classList.contains('absolute') && !element.matches('[class*="z-40"],[class*="z-50"]') &&
+      !(Number.parseInt(style.zIndex) >= 20)) return false;
+  return /\bbg-(?:bg-|v2-|white\b)|bg-\[/.test(String(element.className)) ||
+    /var\(--(?:color-bg|v2-bg|shine-bg)/.test(element.style.background + element.style.backgroundColor) ||
+    hasOpaqueColor(style.backgroundColor);
 }
 function isBelow(sibling, branch, level) {
   const a = getComputedStyle(sibling), b = getComputedStyle(branch);
@@ -39,13 +53,85 @@ function subtract(rect, hole) {
     {left: right, top, right: rect.right, bottom}
   ].filter(r => r.right > r.left && r.bottom > r.top);
 }
+function cornerRadii(element) {
+  const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+  const minSide = Math.min(rect.width, rect.height);
+  return ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => {
+    const value = style['border' + corner + 'Radius'];
+    if (value.endsWith('px')) return Number.parseFloat(value) || 0;
+    if (value.endsWith('%')) return ((Number.parseFloat(value) || 0) / 100) * minSide;
+    return 0;
+  });
+}
+function cutoutRadii(panel) {
+  // A portal wrapper often has no radius of its own; the visible surface is its single child.
+  let radii = cornerRadii(panel);
+  if (!radii.some(r => r > 0) && panel.children.length === 1) radii = cornerRadii(panel.firstElementChild);
+  return radii;
+}
+function radiiOf(cutout) {
+  if (Array.isArray(cutout.radii) && cutout.radii.length === 4) return cutout.radii;
+  const r = cutout.radius || 0;
+  return [r, r, r, r];
+}
+// A rectangular cutout under a rounded panel leaves four empty notches: the
+// panel does not paint its corners and the lower UI there is already clipped
+// away, so the wallpaper shows through. Follow each panel corner's radius.
+export function occlusionClipPath(width, height, cutouts) {
+  const n = value => Math.round(value * 1000) / 1000;
+  const rectangular = () => {
+    let remaining = [{left: 0, top: 0, right: width, bottom: height}];
+    for (const cutout of cutouts) remaining = remaining.flatMap(rect => subtract(rect, cutout));
+    const path = remaining.map(r => `M${n(r.left)} ${n(r.top)}H${n(r.right)}V${n(r.bottom)}H${n(r.left)}Z`).join('');
+    return `path("${path || 'M0 0Z'}")`;
+  };
+  if (!cutouts.length || !cutouts.some(cutout => radiiOf(cutout).some(r => r > 0)) ||
+      cutouts.some((a, i) => cutouts.slice(i + 1).some(b => intersects(a, b)))) return rectangular();
+  const rounded = cutouts.map(cutout => {
+    const maxR = Math.min((cutout.right - cutout.left) / 2, (cutout.bottom - cutout.top) / 2);
+    const [tl, tr, br, bl] = radiiOf(cutout).map(r => Math.max(0, Math.min(r || 0, maxR)));
+    let seg = `M${n(cutout.left + tl)} ${n(cutout.top)}H${n(cutout.right - tr)}`;
+    if (tr > 0) seg += `A${n(tr)} ${n(tr)} 0 0 1 ${n(cutout.right)} ${n(cutout.top + tr)}`;
+    seg += `V${n(cutout.bottom - br)}`;
+    if (br > 0) seg += `A${n(br)} ${n(br)} 0 0 1 ${n(cutout.right - br)} ${n(cutout.bottom)}`;
+    seg += `H${n(cutout.left + bl)}`;
+    if (bl > 0) seg += `A${n(bl)} ${n(bl)} 0 0 1 ${n(cutout.left)} ${n(cutout.bottom - bl)}`;
+    seg += `V${n(cutout.top + tl)}`;
+    if (tl > 0) seg += `A${n(tl)} ${n(tl)} 0 0 1 ${n(cutout.left + tl)} ${n(cutout.top)}`;
+    return seg + 'Z';
+  }).join('');
+  return `path(evenodd, "M0 0H${n(width)}V${n(height)}H0Z${rounded}")`;
+}
 function refresh() {
   pending = false;
   const holes = new Map();
   const fronts = new Map();
   if (document.documentElement.dataset.devMaterial === 'on') {
-    for (const panel of document.querySelectorAll(candidates)) {
-      if (!(panel instanceof HTMLElement) || panel.closest('#dev-background,.dev-preview') || !isPanel(panel)) continue;
+    const rawPanels = [];
+    for (const candidate of document.querySelectorAll(candidates)) {
+      if (!(candidate instanceof HTMLElement) || candidate.closest('#dev-background,.dev-preview')) continue;
+      let panel = candidate;
+      const rect = panel.getBoundingClientRect();
+      // Full-screen modal backdrop (e.g. .fixed.inset-0.bg-black/60) holding a single centered card:
+      // occlude behind that inner card rather than skipping the dialog or clipping the whole viewport.
+      if (rect.width >= innerWidth - 4 && rect.height >= innerHeight - 4 &&
+          !panel.matches('[data-workbench-goals],[data-canvas-drawer],[data-shine-floating]') &&
+          panel.children.length === 1 && panel.firstElementChild instanceof HTMLElement) {
+        const inner = panel.firstElementChild;
+        const innerRect = inner.getBoundingClientRect();
+        if (innerRect.width < innerWidth - 4 || innerRect.height < innerHeight - 4) panel = inner;
+      }
+      if (!isPanel(panel) || rawPanels.includes(panel)) continue;
+      rawPanels.push(panel);
+    }
+    const activePanels = rawPanels.filter((panel, index) => {
+      // Skip wrapper elements whose single surface child is also matched (prevents false overlap).
+      if (panel.children.length === 1 && rawPanels.includes(panel.firstElementChild)) return false;
+      return !rawPanels.some((other, otherIndex) => otherIndex !== index && panel.contains(other) &&
+        !cutoutRadii(panel).some(r => r > 0) && cutoutRadii(other).some(r => r > 0));
+    });
+    for (const panel of activePanels) {
+      const radii = cutoutRadii(panel);
       const hole = panel.getBoundingClientRect();
       let level = 0;
       for (let branch = panel; branch.parentElement && branch !== document.body; branch = branch.parentElement) {
@@ -61,7 +147,7 @@ function refresh() {
           if (!(sibling instanceof HTMLElement) || sibling === branch || sibling.matches('#dev-background,#dev-edition-banner') || !isBelow(sibling, branch, level) || !visible(sibling)) continue;
           if (!intersects(sibling.getBoundingClientRect(), hole)) continue;
           if (!holes.has(sibling)) holes.set(sibling, []);
-          holes.get(sibling).push(hole);
+          holes.get(sibling).push({left: hole.left, top: hole.top, right: hole.right, bottom: hole.bottom, radii});
           // clip-path creates a stacking context on the lower sibling. Keep
           // positioned overlay hosts above it (including their close buttons).
           if (style.position !== 'static') fronts.set(branch, Math.max(fronts.get(branch) || 1, level));
@@ -75,17 +161,13 @@ function refresh() {
     const box = element.getBoundingClientRect();
     const width = element.offsetWidth, height = element.offsetHeight;
     if (!width || !height) continue;
-    let remaining = [{left: 0, top: 0, right: width, bottom: height}];
-    for (const cutout of cutouts) {
-      const local = {left: (cutout.left - box.left) * width / box.width,
-        right: (cutout.right - box.left) * width / box.width,
-        top: (cutout.top - box.top) * height / box.height,
-        bottom: (cutout.bottom - box.top) * height / box.height};
-      remaining = remaining.flatMap(rect => subtract(rect, local));
-    }
-    const n = value => Math.round(value * 1000) / 1000;
-    const path = remaining.map(r => `M${n(r.left)} ${n(r.top)}H${n(r.right)}V${n(r.bottom)}H${n(r.left)}Z`).join('');
-    paths.set(element, `path("${path || 'M0 0Z'}")`);
+    const scale = Math.min(width / box.width, height / box.height);
+    const local = cutouts.map(cutout => ({left: (cutout.left - box.left) * width / box.width,
+      right: (cutout.right - box.left) * width / box.width,
+      top: (cutout.top - box.top) * height / box.height,
+      bottom: (cutout.bottom - box.top) * height / box.height,
+      radii: cutout.radii.map(r => r * scale)}));
+    paths.set(element, occlusionClipPath(width, height, local));
   }
   for (const element of clipped) {
     if (!paths.has(element)) {

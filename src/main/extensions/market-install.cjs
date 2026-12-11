@@ -3,6 +3,10 @@ const { downloadBytes, requireSkillText } = require('./market-download.cjs');
 
 async function installRegistrySkill(item, { database, fetchFile, parseBody }) {
   if (!item || typeof item.id !== 'string' || !item.id.trim() || typeof item.name !== 'string' || !item.name.trim()) throw new Error('技能缺少名称或标识，未安装');
+  const matched = require('./skill-dedupe.cjs').findMatchingInstalledSkill(database.getAllSkills?.() || [], item);
+  if (matched && (matched.source === 'builtin' || matched.id !== item.id)) {
+    return { success: true, skill: matched, alreadyInstalled: true, matchedBuiltin: matched.source === 'builtin' };
+  }
   let body = item.promptTemplate;
   if (!body?.trim() && item.contentUrl) {
     let url;

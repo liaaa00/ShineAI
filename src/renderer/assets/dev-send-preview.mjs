@@ -167,6 +167,7 @@ export function createSendPreviewUI({React,jsx,language}) {
   const check=async()=>{const current=guard.current;if(!current.live||current.pending)return;const token={};current.pending=token;const active=()=>guard.current===current&&current.live&&current.pending===token;setChecking(true);setNotice('');try{await flow.check();if(active())setNotice(zh?'已核对；仍显示的消息尚无确认依据，请查看会话，勿直接重发':'Checked; remaining messages are unconfirmed. Inspect the conversation before resending.');}catch{if(active())setNotice(zh?'核对失败，请检查会话；不要直接重发':'Check failed; inspect the conversation before resending.');}finally{if(active()){current.pending=null;setChecking(false);}}};
   const retry=async item=>{if(typeof onRetry!=='function'||retryingId)return;const current=guard.current;setRetryingId(item.id);try{const savedOptions=flow.getRetryOptions?.(item.id);await onRetry(item.text,savedOptions);}catch{}finally{if(guard.current===current&&current.live)setRetryingId(null);}};
   return flow.items.map(item=>{
+   if(item.state==='queued'&&typeof window!=='undefined'&&window.development?.inputFlow)return null;
    if(item.state==='failed'){
     const reason=formatSendError(item.error,zh);
     return jsx.jsx('div',{'data-testid':'send-preview','data-send-state':'failed',className:'shine-send-failed-row my-2 flex justify-end px-4 text-xs',children:jsx.jsxs('div',{className:'shine-send-failed-bar',role:'alert',children:[

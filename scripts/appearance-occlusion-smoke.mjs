@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {root,openTestApp,completeOnboarding} from './electron-test-helper.mjs';
+import {root,openTestApp,openIsolatedDevApp,completeOnboarding} from './electron-test-helper.mjs';
 import {screenshotDifference} from './appearance-pixel-helper.mjs';
 
 const executable=process.argv.find(a=>a.startsWith('--executable='))?.slice(13);
@@ -21,28 +21,49 @@ async function underlayCheck(name,panel){
   await frames();
   const count=await page.locator('[data-dev-occluded]').count();assert.ok(count>0,name+' has lower UI to occlude');
   const box=await panel.boundingBox();assert.ok(box);
-  const rect=[Math.ceil(box.x+4),Math.ceil(box.y+4),Math.floor(Math.min(innerViewport.width,box.x+box.width-4)),Math.floor(Math.min(innerViewport.height,box.y+box.height-4))];
+  const radius=await panel.evaluate(el=>{
+    const radii=node=>{const s=getComputedStyle(node);return['TopLeft','TopRight','BottomRight','BottomLeft'].map(c=>{const v=s['border'+c+'Radius'];return v.endsWith('px')?parseFloat(v):0;});};
+    let r=Math.min(...radii(el));
+    if(!r&&el.children.length===1)r=Math.min(...radii(el.firstElementChild));
+    return r;
+  });
+  const x1=Math.ceil(box.x+4),y1=Math.ceil(box.y+4);
+  const x2=Math.floor(Math.min(innerViewport.width,box.x+box.width-4));
+  const y2=Math.floor(Math.min(innerViewport.height,box.y+box.height-4));
+  const rect=[x1,y1,x2,y2];
+  const cornerPad=radius>0?Math.min(Math.ceil(radius)+2,Math.floor((x2-x1)/2)-1,Math.floor((y2-y1)/2)-1):0;
+  // Rounded panels deliberately leave the outer corner notches unclipped so lower UI stays visible outside the rounded border.
+  const checkRects=cornerPad>4?[[x1+cornerPad,y1,x2-cornerPad,y2],[x1,y1+cornerPad,x2,y2-cornerPad]]:[rect];
   const actual=await capture(name+'-normal');
   if(name.startsWith('goals-')){
     await page.evaluate(()=>{const s=document.createElement('style');s.id='occlusion-disabled-reference';s.textContent='html[data-dev-material="on"] [data-dev-occluded]{clip-path:none!important}';document.head.append(s);});
     const unfixed=await capture(name+'-without-fix');
     await page.evaluate(()=>document.querySelector('#occlusion-disabled-reference').remove());
-    const before=screenshotDifference(actual,unfixed,rect,viewport);report.pixels[name+'OriginalOverlap']=before;
+    const beforeSamples=checkRects.map(r=>screenshotDifference(actual,unfixed,r,viewport));
+    const before=beforeSamples.reduce((best,cur)=>cur.changedFraction>best.changedFraction?cur:best);
+    report.pixels[name+'OriginalOverlap']=before;
     assert.ok(before.changedFraction>.01,'Fixture must reproduce the original text overlap when occlusion is disabled');
   }
-  // Removing already covered content must not change any pixel in the panel.
+  // Removing already covered content must not change any pixel inside the panel's rounded shape.
   // This checks text and controls, not just whether a surface is transparent.
   await panel.evaluate(target=>{document.querySelectorAll('[data-dev-occluded]').forEach(e=>{if(!e.contains(target))e.setAttribute('data-occlusion-reference','');});const s=document.createElement('style');s.id='occlusion-reference';s.textContent='[data-occlusion-reference]{opacity:0!important}';document.head.append(s);});
   const reference=await capture(name+'-underlay-hidden');
   await page.evaluate(()=>{document.querySelector('#occlusion-reference').remove();document.querySelectorAll('[data-occlusion-reference]').forEach(e=>e.removeAttribute('data-occlusion-reference'));window.dispatchEvent(new Event('resize'));});await frames();
-  const pixels=screenshotDifference(actual,reference,rect,viewport);report.pixels[name]=pixels;
-  assert.ok(pixels.changedFraction<.002,name+' must not reveal lower UI: '+JSON.stringify(pixels));
+  const samples=checkRects.map(r=>screenshotDifference(actual,reference,r,viewport));
+  const pixels=samples.reduce((worst,cur)=>cur.changedFraction>worst.changedFraction?cur:worst);
+  report.pixels[name]={...pixels,radius,cornerPad,rects:samples.length};
+  assert.ok(pixels.changedFraction<.002,name+' must not reveal lower UI: '+JSON.stringify(report.pixels[name]));
   report.checks[name+'NoUnderlayText']=true;
 }
 let innerViewport;
 try{
-  for(const scheme of ['shineai-dev','claudeops-dev']){const key='HKCU\\Software\\Classes\\'+scheme,file=path.join(artifacts,scheme+'.reg');try{execFileSync('reg.exe',['export',key,file,'/y'],{stdio:'ignore',windowsHide:true});backups.push({key,file});}catch{backups.push({key,file:null});}}
-  ({app,page}=await openTestApp(data,{auth:19473,meeting:18243},executable));page.on('pageerror',e=>report.errors.push(e.message));await completeOnboarding(page);
+  if(executable){
+    for(const scheme of ['shineai-dev','claudeops-dev']){const key='HKCU\\Software\\Classes\\'+scheme,file=path.join(artifacts,scheme+'.reg');try{execFileSync('reg.exe',['export',key,file,'/y'],{stdio:'ignore',windowsHide:true});backups.push({key,file});}catch{backups.push({key,file:null});}}
+    ({app,page}=await openTestApp(data,{auth:19473,meeting:18243},executable));
+  }else{
+    ({app,page}=await openIsolatedDevApp(data,{auth:19473,meeting:18243},{SHINEAI_TEST_LANGUAGE:'zh-CN'}));
+  }
+  page.on('pageerror',e=>report.errors.push(e.message));await completeOnboarding(page);
   innerViewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
   config=(await page.evaluate(()=>window.development.appearance.get())).config;config.enabled=true;
   for(const mode of ['light','dark'])Object.assign(config[mode],{strength:100,mask:0,transparency:100,blur:0,panelBlur:0});

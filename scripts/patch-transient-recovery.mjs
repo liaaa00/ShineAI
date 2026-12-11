@@ -197,18 +197,20 @@ export function patchTransientRecoveryRenderer(source) {
   }
 
   // Integrate streamRecovery into bottom live spinner bar
-  source = once(
-    source,
-    '    const liveFooterActive = Boolean((isStreaming || statusLive || sessionLive && status2 === "running") && status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted" && !pendingAskQuestion && !pendingPlanApproval);',
-    '    const recoveringActive = Boolean(streamRecovery?.active);\n    const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || sessionLive && status2 === "running") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);',
-    'liveFooterActive with recovery'
-  );
-  source = once(
-    source,
-    '    const tipIndex = Math.floor(effectiveSeconds / 8);\n    if (liveStatus.waitingFirstReply) {',
-    '    const tipIndex = Math.floor(effectiveSeconds / 8);\n    if (recoveringActive) {\n      const recLabel = formatTransientRecoveryLabel(streamRecovery, zh2);\n      const recHint = formatTransientRecoveryHint(streamRecovery, zh2);\n      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip wb-live-tip--recovering", "data-testid": "live-process-tip", "data-live-phase": "recovering", "data-recovery-attempt": String(streamRecovery.attempt || 0), children: [\n        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [\n          wbRenderLiveSpinner(13.5),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: recLabel }),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })\n        ] }),\n        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),\n        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: recHint })\n      ] }, "live-process-tip");\n    }\n    if (liveStatus.waitingFirstReply) {',
-    'live footer recovering banner'
-  );
+  if (!source.includes('LiveStatusUI.LiveTurnStatusBlock')) {
+    source = once(
+      source,
+      '    const liveFooterActive = Boolean((isStreaming || statusLive || sessionLive && status2 === "running") && status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted" && !pendingAskQuestion && !pendingPlanApproval);',
+      '    const recoveringActive = Boolean(streamRecovery?.active);\n    const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || sessionLive && status2 === "running") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);',
+      'liveFooterActive with recovery'
+    );
+    source = once(
+      source,
+      '    const tipIndex = Math.floor(effectiveSeconds / 8);\n    if (liveStatus.waitingFirstReply) {',
+      '    const tipIndex = Math.floor(effectiveSeconds / 8);\n    if (recoveringActive) {\n      const recLabel = formatTransientRecoveryLabel(streamRecovery, zh2);\n      const recHint = formatTransientRecoveryHint(streamRecovery, zh2);\n      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip wb-live-tip--recovering", "data-testid": "live-process-tip", "data-live-phase": "recovering", "data-recovery-attempt": String(streamRecovery.attempt || 0), children: [\n        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [\n          wbRenderLiveSpinner(13.5),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: recLabel }),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })\n        ] }),\n        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),\n        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: recHint })\n      ] }, "live-process-tip");\n    }\n    if (liveStatus.waitingFirstReply) {',
+      'live footer recovering banner'
+    );
+  }
 
   // Render clean one-click "继续执行" button on circuit-breaker exhausted system notice
   source = once(

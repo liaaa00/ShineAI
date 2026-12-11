@@ -1460,7 +1460,12 @@ const useWebLlmUiStore = create$5((set2, get2) => ({
     }
   },
   apply: (res) => {
-    if (res?.snapshot) set2({ snapshot: res.snapshot, loadState: "ready" });
+    if (res?.snapshot) {
+      set2({ snapshot: res.snapshot, loadState: "ready" });
+      try {
+        window.dispatchEvent(new CustomEvent("shineai:providers-refresh"));
+      } catch {}
+    }
     return res;
   },
   runTest: async (siteId) => {
@@ -2749,6 +2754,17 @@ function WebLlmSettingsSection() {
         }
       )
     ] }) }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "web-llm-usage-guide", className: "rounded-xl border border-accent-blue/20 bg-accent-blue/5 px-4 py-3.5 text-xs leading-relaxed text-text-secondary space-y-1.5", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "font-medium text-text-primary", children: "配置后如何使用" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "text-text-primary", children: "直接作为模型使用：" }),
+        "开启总开关并登录站点后，系统自动注册「网页大模型」服务，可在新建会话、专家、AI 团队的模型下拉框中直接选择各站点（有工作目录的会话里，它可以通过本地工具读写文件、搜索、执行命令；写入工作目录外、危险命令会弹窗让你确认，疑似密钥文件一律拒绝。工具结果会发送给所选网站）。"
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "text-text-primary", children: "配合本地智能体使用（MCP）：" }),
+        "开启总开关后，「能力 → MCP」中的「网页大模型」也会同步启用，本地模型可在任务中按需调用 web_llm_ask 向网页端提问。"
+      ] })
+    ] }),
     loadState === "error" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-3 rounded-lg border border-accent-yellow/30 bg-accent-yellow/8 px-4 py-3 text-xs text-accent-yellow", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-2", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx(TriangleAlert, { className: "h-3.5 w-3.5 shrink-0" }),

@@ -34,7 +34,6 @@ function InstallerUpdateCard({ React }) {
     h('div', { className: 'flex items-center justify-between gap-3' },
       h('h3', { className: 'text-sm font-medium text-text-primary' }, '软件更新'),
       h('span', { className: 'text-xs text-text-muted' }, state?.currentVersion ? `当前版本 ${state.currentVersion}` : '正在读取版本…')),
-    h('p', { className: 'text-xs text-text-muted' }, state?.source || 'GitHub · liaaa00/ShineAI'),
     h('p', { role: 'status', 'aria-live': 'polite', className: 'text-sm text-text-primary', style: { overflowWrap: 'anywhere' } }, state?.message || '正在读取更新状态…'),
     state?.latestVersion && h('p', { className: 'text-xs text-text-muted' }, `新版 ${state.latestVersion} · 完整安装包 ${size(state.size || 0)}`),
     state?.status === 'downloading' && h('div', null,
@@ -46,7 +45,7 @@ function InstallerUpdateCard({ React }) {
       button(state?.status === 'checking' ? '正在检查…' : '检查更新', 'check', !state),
       state?.latestVersion && !['downloaded', 'installing'].includes(state.status) && button(state.status === 'downloading' ? '正在下载…' : '下载更新', 'download'),
       (state?.status === 'downloaded' || state?.status === 'error' && state?.installReady) && button('退出并安装', 'install', !state.canInstall)),
-    h('p', { className: 'text-xs text-text-muted' }, state?.canInstall
+    (state?.latestVersion || state?.status === 'downloaded' || state?.installReady) && h('p', { className: 'text-xs text-text-muted' }, state?.canInstall
       ? '下载不会中断当前任务。点击退出并安装后，将更新原安装位置，完成后重新打开；会话与配置保留。'
       : '开发版可检查和下载，安装操作仅在 Windows x64 安装版启用。'),
     state?.checkedAt && h('p', { className: 'text-xs text-text-muted' }, `上次检查：${new Date(state.checkedAt).toLocaleString()}`)

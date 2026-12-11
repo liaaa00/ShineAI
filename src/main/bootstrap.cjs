@@ -65,7 +65,8 @@ app.on('web-contents-created', (_event, contents) => {
   });
 });
 if (!app.requestSingleInstanceLock()) { app.quit(); } else {
-  app.on('second-instance', () => { const window = require('electron').BrowserWindow.getAllWindows().find(w => w.isVisible()); window?.show(); window?.focus(); });
+  const { pickMainWindow, bringWindowToFront } = require('./extensions/window-focus.cjs');
+  app.on('second-instance', () => { bringWindowToFront(pickMainWindow(require('electron').BrowserWindow.getAllWindows())); });
   require('./extensions/retired-features.cjs').installRetiredFeaturePolicy(ipcMain);
   require('./extensions/session-collaboration.cjs').registerCollaborationSettings(ipcMain, config.userData);
   require('./extensions/transient-stream-recovery.cjs').register(ipcMain);

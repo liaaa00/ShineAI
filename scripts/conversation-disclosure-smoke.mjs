@@ -166,7 +166,7 @@ try {
   assert.match(await failStep.innerText(), /失败/);
   await failStep.click();
   assert.match(await failedGroup.locator('[data-shine-tool-detail]').innerText(), /EACCES/);
-  await transcript.locator('[data-shine-turn-marker] [data-live]').waitFor();
+  await transcript.locator('[data-testid="live-process-tip"], [data-testid="waiting-model-placeholder"]').waitFor();
   await tool.scrollIntoViewIfNeeded();
   await transcript.screenshot({ path: path.join(output, 'failure-detail.png') });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/renderer/index.html')).setSize(1000, 800));

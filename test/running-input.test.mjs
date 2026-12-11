@@ -687,3 +687,78 @@ test('sendNow aborts current turn, waits for agentLoop settle, dispatches the pr
   const invalid = await handlers.get('dev:input-flow:send-now')({}, 's', 'missing-id');
   assert.equal(invalid.success, false);
 });
+
+test('auto-recall prefixed dispatches stay cancellable, movable, editable, and notify subscribers after push', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shine-input-prefix-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  flow.configureForTest(dir);
+  const calls = [];
+  const session = {
+    status: 'running',
+    provider: {},
+    latestTodos: { items: [] },
+    runningInputQueue: [],
+    scheduledMessages: [],
+    pendingMessages: [],
+  };
+  const adapter = {
+    sessions: new Map([['s', { pendingMessages: [] }]]),
+    takeRoundInput() {},
+    sendMessage: async (id, text) => {
+      calls.push(text);
+      adapter.sessions.get(id).pendingMessages.push(text);
+    },
+  };
+  const manager = {
+    sessions: new Map([['s', session]]),
+    resolveAdapter: () => adapter,
+    dispatchMessageToAdapter: async (id, _session, rawText) => {
+      const outbound = `[MEMORY]\n用户偏好\n\n${rawText}`;
+      await manager.resolveAdapter().sendMessage(id, outbound);
+    },
+    sendMessage: async (id, text) => {
+      await manager.dispatchMessageToAdapter(id, session, text);
+      return { dispatched: false, scheduled: true, strategy: 'enqueue_while_running' };
+    },
+    getScheduledMessages: () => session.scheduledMessages,
+    emit() {},
+  };
+  flow.installManager(manager);
+
+  const pushedSnapshots = [];
+  const handlers = new Map();
+  flow.register({ handle: (name, fn) => handlers.set(name, fn) });
+  handlers.get('dev:input-flow:get')(
+    { sender: { isDestroyed: () => false, once: () => {}, send: (ch, val) => { if (ch === 'dev:input-flow:changed') pushedSnapshots.push(val); } } },
+    's',
+  );
+
+  const first = await manager.sendMessage('s', '你是谁');
+  const second = await manager.sendMessage('s', '你你好');
+  const third = await manager.sendMessage('s', '第三条');
+  const snap = flow.snapshot('s');
+  assert.equal(snap.inputs.length, 3);
+  assert.equal(snap.inputs[0].canCancel, true);
+  assert.equal(snap.inputs[1].canCancel, true);
+  assert.equal(snap.inputs[2].canCancel, true);
+  assert.ok(pushedSnapshots.some(s => s.inputs.some(i => i.id === first.inputId && i.canCancel === true)));
+
+  assert.equal(flow.moveInput('s', second.inputId, 'up').success, true);
+  assert.equal(flow.updateInput('s', third.inputId, '第三条改写').success, true);
+  assert.equal(flow.cancelInput('s', first.inputId).success, true);
+
+  let aborted = 0;
+  manager.__shineRawAbortSession = async () => { aborted++; session.status = 'waiting_input'; };
+  const promoted = await handlers.get('dev:input-flow:send-now')({}, 's', second.inputId);
+  assert.equal(promoted.success, true);
+  assert.equal(aborted, 1);
+  assert.equal(flow.strip(calls.at(-1)), '[MEMORY]\n用户偏好\n\n你你好');
+
+  // Manually merged recovery prompts (never dispatched as a single tracked input) stay non-cancellable.
+  session.status = 'running';
+  const fourth = await manager.sendMessage('s', '第四条');
+  const pending = adapter.sessions.get('s').pendingMessages;
+  const idx = pending.findIndex(v => v.includes(fourth.inputId));
+  pending[idx] = 'rebuild context\n' + pending[idx];
+  assert.equal(flow.snapshot('s').inputs.find(i => i.id === fourth.inputId).canCancel, false);
+});

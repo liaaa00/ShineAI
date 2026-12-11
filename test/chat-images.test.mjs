@@ -10,7 +10,7 @@ import {extractChatImagePaths,chatImageError} from '../src/renderer/assets/dev-c
 import {patchChatImagesMain,patchChatImagesPreload,patchChatImagesRenderer,patchChatImagesHtml} from '../scripts/patch-chat-images.mjs';
 import {patchFileLinksMain,patchFileLinksPreload} from '../scripts/patch-file-links.mjs';
 const require=createRequire(import.meta.url);
-const {wrapReadFile,removeSessionCopies}=require('../src/main/extensions/chat-image-cache.cjs');
+const {wrapReadFile,removeSessionCopies,saveUserImageCopy,cacheUserImagesFromMessage}=require('../src/main/extensions/chat-image-cache.cjs');
 
 test('actual incident extracts the screenshot without project and commit prose',()=>{
   const raw='- 产出：`d:/AI/中转站/_toonflow`（提交 `0375042`，前有 `3d91c16`、`8cede57`）；截图 `d:/AI/中转站/_login_shot.png`';
@@ -91,4 +91,28 @@ test('tool output only becomes a picture when the file actually reads back',asyn
   assert.match(layout,/if \(!loaded\.length\) return null;/);
   // 读成功的才传 data URL，避免 ChatImage 二次读盘。
   assert.match(layout,/src: item\.src/);
+});
+
+test('user-attached images save session copy at send time even outside workspace while still honoring blacklists and deleting with session',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'shineai-user-img-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const desktop=path.join(root,'desktop'),data=path.join(root,'profile');
+  fs.mkdirSync(desktop);fs.mkdirSync(data);
+  const shot=path.join(desktop,'屏幕截图.png'),secret=path.join(desktop,'.env.png');
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=','base64');
+  fs.writeFileSync(shot,png);fs.writeFileSync(secret,png);
+  const guard={readSession:id=>id==='s-1',validate:()=>({allowed:false,error:'outside scope'}),checkBlacklist:p=>p.includes('.env')?'blacklisted':null};
+  const original=async()=>({kind:'error',error:'outside scope'});
+  const read=wrapReadFile(guard,{getPath:()=>data},original);
+  const saved=await cacheUserImagesFromMessage(guard,{getPath:()=>data},'s-1',`先看 [图片: ${shot}] 再看 [图片: ${secret}]`);
+  assert.equal(saved,1);
+  const loaded=await read({},{path:shot,context:{sessionId:'s-1'},includeImageData:true,cacheChatImage:true});
+  assert.equal(loaded.kind,'image');
+  assert.equal(loaded.fromCache,true);
+  fs.unlinkSync(shot);
+  const afterDelete=await read({},{path:shot,context:{sessionId:'s-1'},includeImageData:true,cacheChatImage:true});
+  assert.equal(afterDelete.kind,'image');
+  assert.equal(afterDelete.fromCache,true);
+  const deniedSecret=await read({},{path:secret,context:{sessionId:'s-1'},includeImageData:true,cacheChatImage:true});
+  assert.equal(deniedSecret.kind,'error');
+  assert.equal(await saveUserImageCopy(guard,data,'other',shot),false);
 });

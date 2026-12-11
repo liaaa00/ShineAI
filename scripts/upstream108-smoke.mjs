@@ -46,13 +46,12 @@ try{
  const entry=await invoke('dailyBoard','addEntry',{date,laneKey:'other',title:'本地回归事项',summary:'手动记录测试。',status:'done',startAt:null,endAt:null});console.log('ENTRY',JSON.stringify(entry).slice(0,1000));assert.equal(entry.ok,true);assert.ok(entry.data.items.some(i=>i.title==='本地回归事项'));checked('manualReportEntrySaved');
  await page.getByRole('button',{name:'设置',exact:true}).click();
  
- await page.getByRole('button',{name:'工作工具',exact:true}).click();await page.getByRole('button',{name:'工作日报',exact:true}).click();await page.getByTestId('daily-board-entry').waitFor();await screen('daily-entry');
- await page.getByRole('button',{name:'打开工作日报',exact:true}).click();await page.getByText('本地回归事项',{exact:true}).first().waitFor({timeout:10000});await screen('daily-modal');checked('dailyReportSettingsAndModalRender');
+ await page.getByRole('button',{name:'工作工具',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'工作日报',exact:true}).count(),0,'daily report subtab removed from work tools');
+ checked('dailyReportRemovedFromSettings');
  
  // Native save dialogs are replaced only inside this isolated test process.
  for(const format of ['html','pdf','png']){const target=path.join(dir,'report.'+format);await app.evaluate(({dialog},target)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:target});},target);const result=await invoke('dailyBoard','export',{date,format,hideLocalPaths:true});assert.equal(result.ok,true,JSON.stringify(result));const bytes=fs.readFileSync(target);assert.ok(bytes.length>100);if(format==='pdf')assert.equal(bytes.subarray(0,4).toString(),'%PDF');if(format==='png')assert.equal(bytes.subarray(1,4).toString(),'PNG');}checked('reportHtmlPdfPngExport');
- // Close the day modal via Escape, then inspect web model settings.
- await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'网页大模型',exact:true}).click();await page.getByText('启用网页大模型',{exact:true}).waitFor({timeout:10000});await screen('web-models');checked('webModelSettingsRender');
  const added=await invoke('webLlm','saveSite',{name:'Local fixture',url:base+'/web-model',source:'custom',enabled:true,overrides:{input:'#prompt',send:'#send',message:'.assistant'}});assert.equal(added.ok,true,JSON.stringify(added));report.siteId=added.site.id;
  const enabled=await invoke('webLlm','setEnabled',{enabled:true,riskAcknowledged:true});assert.equal(enabled.ok,true);assert.equal((await invoke('webLlm','list')).enabled,true);checked('webModelSiteSaveAndEnable');

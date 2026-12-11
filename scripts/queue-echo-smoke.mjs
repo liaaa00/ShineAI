@@ -35,7 +35,7 @@ try{
  await page.evaluate(async({aliases,id})=>{
   const m=await import('./assets/index-0LVJEr5c.js'),s=m[aliases.useSessionStore];await s.getState().fetchSessions();s.setState({selectedSessionId:id});m[aliases.useUIStore].getState().setActiveWorkspace('project');m[aliases.useUIStore].setState({newSessionEntryActive:false});await s.getState().openSessionForChat(id);
  },{aliases,id});
- const composer=page.locator('textarea').first();
+ const composer=page.locator('[data-shine-composer] [data-shine-composer-editor]:visible').first();
  await composer.fill('先检查当前工程');await composer.press('Enter');
  await until(()=>requests.length===1,'actual request held');
  await composer.fill('继续');await composer.press('Enter');

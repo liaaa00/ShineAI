@@ -91,7 +91,7 @@ if (process.argv.includes('--serve')) {
       await until(read, s => ['waiting_input', 'idle'].includes(s.status));
       await page.evaluate(() => window.__recoverySessions.getState().fetchSessions());
       await page.locator(`[data-tour="session-list"] [data-session-id="${id}"]`).first().click();
-      await page.locator('[data-shine-composer] textarea:visible').first().waitFor();
+      await page.locator('[data-shine-composer] [data-shine-composer-editor]:visible').first().waitFor();
       const sent = await page.evaluate(({ id, scenario }) => window.shineAI.session.sendMessage(id, `RECOVERY_${scenario}`), { id, scenario });
       assert.equal(sent.success, true, JSON.stringify(sent));
       await until(read, s => s.recovery?.active);

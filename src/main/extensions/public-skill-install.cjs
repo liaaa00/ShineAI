@@ -49,6 +49,11 @@ async function installDirectory({ source, skillId, detail, tree, skillsRoot, fet
   if (!plan) throw new Error('未找到可安装的技能目录');
   const files = selectFiles(tree, plan.directory);
   const marker = 'mk:' + source + '/' + skillId;
+  const deduped = require('./skill-dedupe.cjs').findMatchingInstalledSkill(database.getAllSkills(), { id: skillId, slashCommand: skillId, skillId, tags: [marker] });
+  if (deduped && deduped.source === 'builtin') {
+    onLog('已存在同名内置技能「' + deduped.name + '」，无需重复安装', 'info');
+    return { method: 'repository', skill: deduped, files: 0, alreadyInstalled: true, matchedBuiltin: true };
+  }
   const existing = database.getAllSkills().find(skill => skill.tags?.includes(marker));
   const id = existing?.id || 'skillsh-' + source.replace('/', '-') + '-' + skillId;
   const destination = path.join(skillsRoot, id.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'));

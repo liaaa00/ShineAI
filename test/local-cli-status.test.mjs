@@ -127,3 +127,15 @@ test('a CLI that rejects --version with an unknown-option message is not falsely
   assert.equal(status.versionStatus, 'unknown');
   assert.equal(status.exitCode, 2);
 });
+
+test('bundled CLI resolution detects claude-sdk and codex-appserver without relying on system PATH', async () => {
+  for (const adapterType of ['claude-sdk', 'codex-appserver']) {
+    const resolved = cli.resolveBundledCli(adapterType);
+    assert.ok(resolved, `${adapterType} bundled CLI resolves on disk`);
+    const status = await cli.buildStatus({ id: `bundled-${adapterType}`, adapterType });
+    assert.equal(status.state, 'available');
+    assert.equal(status.source, 'bundled');
+    assert.equal(status.bundled, true);
+    assert.ok(status.version, `${adapterType} reports detected version`);
+  }
+});

@@ -1,15 +1,22 @@
 /* The existing composer stays in the conversation flow. Its controls wrap at
    the actual pane width, including when a sidebar is open. */
 [data-shine-composer]:not([data-composer-dragging]) {
-  border-radius: 18px !important;
-  border: 1px solid var(--shine-border-composer, color-mix(in srgb, var(--color-border) 65%, transparent)) !important;
+  border-radius: 20px !important;
+  border: 1px solid color-mix(in srgb, var(--color-text-primary) 11%, transparent) !important;
   --tw-ring-shadow: 0 0 #0000 !important;
-  box-shadow: var(--shine-shadow-composer,
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 8px 24px -6px rgba(15, 23, 42, 0.06),
-    0 20px 44px -16px rgba(15, 23, 42, 0.05)) !important;
-  padding: 13px 13px 10px 15px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    0 10px 28px -8px rgba(15, 23, 42, 0.08) !important;
+  padding: 11px 12px 9px 14px;
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.dark [data-shine-composer]:not([data-composer-dragging]) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    0 14px 32px -8px rgba(0, 0, 0, 0.4) !important;
 }
 
 html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-dragging]) {
@@ -17,11 +24,19 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
 }
 
 [data-shine-composer]:not([data-composer-dragging]):focus-within {
-  border-color: var(--shine-border-composer, rgba(15, 23, 42, 0.16)) !important;
+  border-color: color-mix(in srgb, var(--color-text-primary) 20%, transparent) !important;
   --tw-ring-shadow: 0 0 #0000 !important;
-  box-shadow: var(--shine-shadow-composer-focus,
-    0 1px 3px rgba(15, 23, 42, 0.06),
-    0 12px 32px -6px rgba(15, 23, 42, 0.10)) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 2px 8px rgba(15, 23, 42, 0.06),
+    0 12px 32px -6px rgba(15, 23, 42, 0.12) !important;
+}
+
+.dark [data-shine-composer]:not([data-composer-dragging]):focus-within {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 12px rgba(0, 0, 0, 0.35),
+    0 16px 38px -8px rgba(0, 0, 0, 0.48) !important;
 }
 
 /* A canvas drawer is already inset; avoid spending another full-page gutter
@@ -36,161 +51,301 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   container-type: inline-size;
   container-name: shine-composer;
   min-width: 0;
-}
-
-@container shine-composer (max-width: 600px) {
-  [data-shine-composer] > div:has(> textarea) {
-    flex-wrap: wrap;
-    align-items: center !important;
-    column-gap: 4px;
-    row-gap: 4px;
-  }
-
-  [data-shine-composer] > div > textarea {
-    flex: 1 0 100%;
-    width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
-    min-height: 64px;
-  }
-
-  /* Translation remains accessible, below the full-width writing area. */
-  [data-shine-composer] > div:has(> textarea) > div {
-    min-width: 0;
-    max-width: 100%;
-    flex-wrap: wrap;
-    margin-right: auto;
-  }
-
-  [data-shine-composer] [data-composer-toolbar] {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-  }
-
-  [data-shine-composer] [data-composer-tools] {
-    flex: 0 1 auto;
-    width: 100%;
-    min-width: 0;
-  }
-
-  [data-shine-composer] [data-composer-tools] > div {
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  [data-shine-composer] [data-composer-tools] button {
-    max-width: 100%;
-  }
-
-  [data-shine-composer] [data-composer-tools] button[data-shine-model-menu] {
-    min-width: 0;
-    max-width: min(100%, 220px);
-  }
-
-  [data-shine-composer] [data-composer-tools] button[data-shine-model-menu] > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  [data-shine-composer] [data-composer-toolbar] [data-composer-actions] {
-    align-self: stretch;
-    margin-left: 0;
-    flex-wrap: nowrap;
-    justify-content: flex-end;
-    min-height: 32px;
-  }
+  max-width: 100%;
 }
 
 /* Align input row at the top so polish/image buttons sit cleanly top-right and placeholder aligns with bottom controls. */
-[data-shine-composer] > div:has(> textarea) {
+[data-shine-composer] > div:has(> :is(textarea, [data-shine-composer-editor])) {
   align-items: flex-start !important;
   gap: 6px;
 }
 
-[data-shine-composer] textarea {
+[data-shine-composer] :is(textarea, [data-shine-composer-editor]) {
   min-width: 0;
-  min-height: 52px;
-  padding: 2px 4px 6px 3px !important;
-  font-size: 14.5px;
+  min-height: 36px;
+  padding: 1px 4px 4px 2px !important;
+  font-size: calc(var(--font-size-base, 14px) * 14 / 14);
   line-height: 1.55;
 }
 
-/* Keep top-right auxiliary icons (prompt polish / image library) low-key at rest like the v2 demo wand. */
-[data-shine-composer] > div:has(> textarea) button:not([data-composer-send]) {
-  opacity: 0.48;
-  margin-bottom: 0;
+.shine-rich-composer-editor {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 200px;
+  outline: none;
+  cursor: text;
+}
+
+.shine-rich-composer-editor[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+
+.shine-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(300px, 100%);
+  padding: 2px 10px 2px 8px;
+  margin: 1px 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.45;
+  vertical-align: -2px;
+  user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.shine-inline-pill--file {
+  background: color-mix(in srgb, #2563eb 13%, var(--color-bg-secondary));
+  border-color: color-mix(in srgb, #2563eb 14%, transparent);
+}
+
+.shine-inline-pill--image {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+.dark .shine-inline-pill--file {
+  background: color-mix(in srgb, #60a5fa 18%, var(--color-bg-secondary));
+  border-color: color-mix(in srgb, #60a5fa 24%, transparent);
+}
+
+.dark .shine-inline-pill--image {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.11);
+}
+
+.shine-inline-pill-icon {
+  flex-shrink: 0;
+  color: #1a73e8;
+}
+
+.dark .shine-inline-pill-icon {
+  color: #60a5fa;
+}
+
+.shine-inline-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shine-inline-pill-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 1px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.28;
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
-[data-shine-composer] > div:has(> textarea) button:not([data-composer-send]):hover {
+.shine-inline-pill:hover .shine-inline-pill-remove,
+.shine-inline-pill-remove:focus-visible {
+  opacity: 0.92;
+}
+
+.shine-inline-pill-remove:hover {
   opacity: 1;
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+  color: var(--color-text-primary);
+}
+
+button.shine-inline-pill--bubble {
+  cursor: pointer;
+  text-decoration: none;
+  margin: 1px 3px 1px 0;
+}
+
+button.shine-inline-pill--bubble.shine-inline-pill--file:hover {
+  background: color-mix(in srgb, #2563eb 20%, var(--color-bg-secondary));
+  border-color: color-mix(in srgb, #2563eb 34%, transparent);
+}
+
+button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
+  background: #ffffff;
+  border-color: color-mix(in srgb, #2563eb 30%, transparent);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.dark button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+/* Keep top-right auxiliary icons (prompt polish / image library) very quiet at rest. */
+[data-shine-composer] > div:has(> :is(textarea, [data-shine-composer-editor])) button:not([data-composer-send]):not(.shine-inline-pill-remove) {
+  opacity: 0.28;
+  margin-bottom: 0;
+  transition: opacity 140ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+[data-shine-composer]:is(:hover, :focus-within) > div:has(> :is(textarea, [data-shine-composer-editor])) button:not([data-composer-send]):not(.shine-inline-pill-remove) {
+  opacity: 0.72;
+}
+
+[data-shine-composer] > div:has(> :is(textarea, [data-shine-composer-editor])) button:not([data-composer-send]):not(.shine-inline-pill-remove):hover {
+  opacity: 1 !important;
   background-color: var(--shine-bg-hover, var(--color-bg-hover)) !important;
   color: var(--color-text-primary) !important;
 }
 
 [data-shine-composer] [data-composer-toolbar] {
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 6px 6px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
   margin-bottom: 0;
   padding: 6px 0 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 [data-composer-toolbar] [data-composer-tools] {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex: 1 1 0%;
+  flex-wrap: nowrap;
   align-items: center;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   gap: 2px;
 }
 
-/* Borderless ghost controls inside the elevated composer surface: clean at rest, soft pill on hover/open. */
-[data-composer-toolbar] [data-composer-tools] :is(
-  button[data-testid="workspace-picker"],
-  button[data-dir-access],
-  button[data-shine-session-mode-menu],
-  button[data-shine-model-menu],
-  button[class*="rounded-lg"][class*="text-caption"]
-):not([class*="accent-red"]) {
+/* Icon-only attach button keeps the single-row toolbar compact and scannable. */
+[data-composer-toolbar] button[data-testid="composer-attach-file"] {
   box-sizing: border-box;
+  width: 28px;
+  height: 28px;
   min-height: 28px;
-  padding: 2px 7px;
+  padding: 0;
+  justify-content: center;
   border: 1px solid transparent !important;
   border-radius: 8px;
   background-color: transparent !important;
   color: var(--color-text-secondary) !important;
-  font-size: 12.5px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+[data-composer-toolbar] button[data-testid="composer-attach-file"] > span {
+  display: none;
+}
+
+/* Primary controls: clean, legible pills at comfortable desktop sizing. */
+[data-composer-toolbar] [data-composer-tools] :is(
+  button[data-testid="workspace-picker"],
+  button[data-shine-model-menu],
+  button[class*="rounded-lg"][class*="text-caption"]:not([data-dir-access]):not([data-shine-session-mode-menu]):not([aria-label^="记忆"]):not([aria-label^="Memory"])
+):not([class*="accent-red"]) {
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent !important;
+  border-radius: 8px;
+  background-color: transparent !important;
+  color: var(--color-text-secondary) !important;
+  font-size: 12px;
   font-weight: 500;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-/* Prevent overly long workspace folder labels from pushing the model selector onto a second line on standard widths. */
-[data-composer-toolbar] [data-composer-tools] button[data-testid="workspace-picker"] > span {
-  max-width: 128px;
+/* Anchored soft pill for active model switcher in crisp sans-serif. */
+[data-composer-toolbar] [data-composer-tools] button[data-shine-model-menu] {
+  font-family: var(--shine-font-sans) !important;
+  font-size: 12.5px;
+  font-weight: 550;
+  padding: 0 8px;
+  max-width: 175px;
+  background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent) !important;
+  color: var(--color-text-primary) !important;
 }
 
-[data-composer-toolbar] [data-composer-tools] .shine-provider-chip-mark {
-  width: 16px;
-  height: 16px;
-  border-radius: 5px;
-  background-color: var(--shine-accent-soft, rgba(37, 99, 235, 0.1));
-  color: var(--shine-accent, var(--color-accent-blue));
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
+[data-composer-toolbar] [data-composer-tools] button[data-shine-model-menu] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Secondary / expert controls stay subtle ghost links until hovered or active. */
+[data-composer-toolbar] [data-composer-tools] :is(
+  button[data-dir-access],
+  button[data-shine-session-mode-menu],
+  button[aria-label^="记忆"],
+  button[aria-label^="Memory"]
+):not([class*="accent-red"]) {
+  box-sizing: border-box;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent !important;
+  border-radius: 7px;
+  background-color: transparent !important;
+  color: var(--color-text-muted) !important;
+  font-size: 11.5px;
+  font-weight: 450;
+  opacity: 0.62;
+  transition: opacity 140ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+[data-composer-toolbar] [data-composer-tools] :is(button[aria-label^="记忆"], button[aria-label^="Memory"]) > svg {
+  display: none;
+}
+
+[data-composer-toolbar]:hover [data-composer-tools] :is(
+  button[data-dir-access],
+  button[data-shine-session-mode-menu],
+  button[aria-label^="记忆"],
+  button[aria-label^="Memory"],
+  [data-shine-collaboration-chip="off"]
+):not([class*="accent-red"]) {
+  opacity: 0.78;
 }
 
 [data-composer-toolbar] [data-composer-tools] :is(
-  button[data-testid="workspace-picker"],
   button[data-dir-access],
   button[data-shine-session-mode-menu],
-  button[data-shine-model-menu],
-  button[class*="rounded-lg"][class*="text-caption"]
+  button[aria-label^="记忆"],
+  button[aria-label^="Memory"]
+):is(:hover, :focus-visible, [aria-expanded="true"], [data-dir-access="full"]):not([class*="accent-red"]) {
+  opacity: 1 !important;
+  color: var(--color-text-secondary) !important;
+}
+
+/* Prevent overly long workspace folder labels from pushing controls out of single-row alignment. */
+[data-composer-toolbar] [data-composer-tools] button[data-testid="workspace-picker"] > span {
+  max-width: 110px;
+}
+
+[data-composer-toolbar] [data-composer-tools] .shine-provider-chip-mark {
+  display: none;
+}
+
+[data-composer-toolbar] :is(
+  button[data-testid="composer-attach-file"],
+  [data-composer-tools] button[data-testid="workspace-picker"],
+  [data-composer-tools] button[data-dir-access],
+  [data-composer-tools] button[data-shine-session-mode-menu],
+  [data-composer-tools] button[data-shine-model-menu],
+  [data-composer-tools] button[class*="rounded-lg"][class*="text-caption"]
 ):not([class*="accent-red"]):not([aria-expanded="true"]):not([class*="bg-accent-blue/15"]):hover:not(:disabled) {
   border-color: transparent !important;
   background-color: var(--shine-bg-hover, var(--color-bg-hover)) !important;
@@ -205,6 +360,7 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   border-color: transparent !important;
   background-color: var(--shine-accent-soft, color-mix(in srgb, var(--color-accent-blue) 12%, transparent)) !important;
   color: var(--shine-accent, var(--color-accent-blue)) !important;
+  opacity: 1 !important;
 }
 
 /* Keep the '+' trigger visually balanced with the ghost toolbar row. */
@@ -223,11 +379,30 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
 }
 
 /* Primary send action: crisp circular charcoal/inverted CTA matching desktop flagship design. */
+[data-composer-actions] > *:not([data-composer-send]):not([data-testid="stop-generating-row"]) {
+  opacity: 0.48;
+  transition: opacity 140ms ease;
+}
+
+[data-shine-composer]:is(:hover, :focus-within) [data-composer-actions] > *:not([data-composer-send]):not([data-testid="stop-generating-row"]) {
+  opacity: 0.82;
+}
+
+[data-composer-actions] > *:not([data-composer-send]):not([data-testid="stop-generating-row"]):hover {
+  opacity: 1 !important;
+}
+
 [data-composer-actions] [data-composer-send] {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 9999px !important;
   transition: transform 100ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+[data-composer-actions] [data-composer-send]:disabled {
+  background-color: color-mix(in srgb, var(--color-text-primary) 7%, transparent) !important;
+  color: color-mix(in srgb, var(--color-text-primary) 34%, transparent) !important;
+  opacity: 1 !important;
 }
 
 [data-composer-actions] [data-composer-send]:not(:disabled) {
@@ -246,9 +421,12 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
 
 [data-composer-toolbar] [data-composer-actions] {
   max-width: 100%;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 [data-composer-actions] [data-testid="stop-generating-row"] {
@@ -263,11 +441,11 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   position: relative;
   display: grid;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
+  width: 30px;
+  height: 30px;
   border-radius: 9999px;
-  border: 1px solid color-mix(in srgb, var(--color-accent-red) 24%, transparent);
-  background: color-mix(in srgb, var(--color-accent-red) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent-red) 28%, transparent);
+  background: color-mix(in srgb, var(--color-accent-red) 12%, transparent);
   color: var(--color-accent-red);
   transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease, box-shadow 160ms ease;
 }
@@ -323,8 +501,8 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
 }
 
 [data-composer-actions] [data-testid="stop-generating-row"] .shine-stop-square {
-  width: 0.625rem;
-  height: 0.625rem;
+  width: 0.5625rem;
+  height: 0.5625rem;
   border-radius: 2.5px;
   background: currentColor;
   transition: transform 120ms ease;
@@ -334,13 +512,9 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   transform: scale(1.06);
 }
 
-/* Running state composer micro-feedback: subtle calm border accent while AI executes */
-[data-shine-composer]:not([data-composer-dragging]):has([data-testid="stop-generating-row"]) {
-  border-color: color-mix(in srgb, var(--color-accent-blue) 28%, var(--shine-border-composer, var(--color-border))) !important;
-}
-
+/* While running with an empty draft, keep the disabled send button softly dimmed beside Stop so controls never shift. */
 [data-shine-composer]:not([data-composer-dragging]):has([data-testid="stop-generating-row"]) [data-composer-send]:disabled {
-  opacity: 0.42;
+  opacity: 0.45 !important;
 }
 
 @keyframes shine-stop-enter {
@@ -366,6 +540,102 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   outline-offset: 1px;
 }
 
+/* Narrow / split-pane adaptation: placed after desktop toolbar rules so container queries always win the cascade. */
+@container shine-composer (max-width: 680px) {
+  [data-shine-composer] > div:has(> :is(textarea, [data-shine-composer-editor])) {
+    flex-wrap: nowrap;
+    align-items: flex-start !important;
+    column-gap: 4px;
+  }
+
+  [data-shine-composer] > div > :is(textarea, [data-shine-composer-editor]) {
+    flex: 1 1 0%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    min-height: 36px;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 4px;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] > button[data-testid="composer-attach-file"] {
+    align-self: flex-start;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] {
+    flex: 1 1 0%;
+    flex-wrap: wrap;
+    overflow: visible;
+    min-width: 0;
+    gap: 3px 2px;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] button {
+    max-width: 100%;
+    min-height: 26px !important;
+    height: 26px !important;
+    padding: 2px 6px !important;
+    font-size: 12px !important;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] > div:first-child > button.w-7.h-7 {
+    width: 26px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 !important;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] button[data-testid="workspace-picker"] > span {
+    max-width: 78px;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] button[data-shine-model-menu] {
+    min-width: 0;
+    max-width: min(100%, 155px);
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] button[data-shine-model-menu] > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-actions] {
+    margin-left: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    align-self: flex-end;
+    min-height: 28px;
+  }
+}
+
+@container shine-composer (max-width: 460px) {
+  [data-shine-composer]:not([data-composer-dragging]) {
+    padding: 10px 10px 8px 12px;
+    border-radius: 15px !important;
+  }
+
+  [data-shine-composer] :is(textarea, [data-shine-composer-editor]) {
+    min-height: 36px;
+  }
+
+  [data-shine-composer] [data-composer-toolbar] [data-composer-tools] button[data-shine-model-menu] {
+    max-width: min(100%, 135px);
+  }
+}
+
 [data-shine-composer-popover] {
   box-sizing: border-box;
   max-width: calc(100vw - 16px);
@@ -387,9 +657,10 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
 [data-shine-composer-popover="model"] summary,
 [data-shine-composer-popover="model"] [data-shine-collaboration] {
   box-sizing: border-box;
-  min-height: 36px;
+  min-height: 38px;
   margin: 0;
-  padding: 6px 10px;
+  padding: 7px 12px;
+  font-size: 14px;
   line-height: 1.35;
 }
 
@@ -456,26 +727,35 @@ html:not([data-dev-material="on"]) [data-shine-composer]:not([data-composer-drag
   align-items: center;
   gap: 5px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 7px;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 450;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--color-text-secondary);
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  color: var(--color-text-muted);
+  opacity: 0.62;
+  transition: opacity 140ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-[data-shine-composer] [data-shine-collaboration-chip]:hover:not(:disabled) {
+[data-shine-composer] [data-shine-collaboration-chip="off"] > svg {
+  display: none;
+}
+
+[data-shine-composer] [data-shine-collaboration-chip]:hover:not(:disabled),
+[data-shine-composer] [data-shine-collaboration-chip]:focus-visible {
+  opacity: 1 !important;
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
 [data-shine-composer] [data-shine-collaboration-chip="on"] {
+  opacity: 1;
+  font-weight: 550;
   background: color-mix(in srgb, var(--color-accent-blue) 12%, transparent);
   border-color: color-mix(in srgb, var(--color-accent-blue) 28%, transparent);
   color: var(--color-accent-blue);

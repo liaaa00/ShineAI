@@ -1,3 +1,6 @@
+import { createRichComposerEditor } from "./dev-rich-composer.mjs";
+import { createLiveStatusUI } from "./dev-live-status-card.mjs";
+import { deriveTaskProgress, displayRuntimeActivity, turnEndedWithError } from "./dev-task-progress.mjs";
 import { renderInstallerUpdateCard } from "./dev-installer-update.mjs";
 import { createStreamRecoveryUI, formatTransientRecoveryLabel, formatTransientRecoveryHint, isTransientExhaustedMessage } from "./dev-stream-recovery.mjs";
 import { createSplitPaneUI, pickSecondaryCandidates, extractLatestAssistantSummary, formatSideChatHandoffText, toggleSplitPaneState, invokeContextSideChat } from "./dev-split-pane.mjs";
@@ -10,7 +13,7 @@ import { createCollaborationSettings } from "./dev-collaboration-settings.mjs";
 import { createResidentUI } from "./dev-resident.mjs";
 import { createLocalCliStatusUI } from "./dev-local-cli.mjs";
 import { getButlerOverviewCopy } from "./dev-butler-overview.mjs";
-import { createTaskProgressUI, displayRuntimeActivity } from "./dev-task-progress.mjs";
+import { createTaskProgressUI } from "./dev-task-progress.mjs";
 import { createChatImagePresentation } from "./dev-chat-image-layout.mjs";
 import { createUpstream108UI } from "./upstream108.js";
 import { createLocal108Controls } from "./upstream108-controls.js";
@@ -46693,7 +46696,7 @@ const sessionMenu = {
 const sessionFilters = {
   exitSelection: "退出多选",
   batchSelect: "批量选择",
-  searchPlaceholder: "搜索会话、路径或内容...",
+  searchPlaceholder: "搜索会话...",
   statusFilter: "状态筛选",
   clear: "清除",
   moreActions: "更多操作",
@@ -83091,6 +83094,8 @@ function ActivityBar({ onOpenSettings }) {
             "div",
             {
               ref: morePanelRef,
+              role: "menu",
+              "data-shine-floating": "true",
               className: "fixed z-[90] w-[228px] overflow-hidden rounded-lg border border-border bg-bg-secondary py-1 shadow-2xl",
               style: {
                 left: moreBtnRef.current.getBoundingClientRect().right + 8,
@@ -83163,6 +83168,8 @@ function ActivityBar({ onOpenSettings }) {
             "div",
             {
               ref: railMenuRef,
+              role: "menu",
+              "data-shine-floating": "true",
               className: "fixed z-[90] min-w-[148px] overflow-hidden rounded-lg border border-border bg-bg-secondary py-1 shadow-2xl",
               style: { left: railMenu.x, top: railMenu.y },
               children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -101303,7 +101310,7 @@ function chatImageUrlTransform(url, key2) {
   if (key2 === "href" && (/^[A-Za-z]:(?:[\\/]|%5c|%2f)/i.test(url) || /^file:\/\/\//i.test(url) && /^(?:[A-Za-z]:\/|\/(?!\/))/.test(fileUrlToPath(url) ?? ""))) return url;
   return defaultUrlTransform(url);
 }
-function ChatImage({ src = "", alt = "", ...props }) {
+function ChatImage({ src = "", alt = "", fallbackMode = "error", ...props }) {
   const { t: t2 } = useTranslation("commandPalette");
   const sessionId = useSessionStore((s2) => s2.selectedSessionId);
   const [result2, setResult] = reactExports.useState({ source: "", src: "", error: "" });
@@ -101331,10 +101338,19 @@ function ChatImage({ src = "", alt = "", ...props }) {
     };
   }, [src, path2, sessionId]);
   const error2 = failedSource === src || path2 && result2.source === src && result2.error;
-  if (error2) return /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { role: "status", title: result2.error || src, className: "p-3 text-sm text-text-muted", children: [
-    chatImageError(result2.error, !instance.language?.startsWith("en")) + "：",
-    alt || t2("chatImage.imageFallback")
-  ] });
+  if (error2) {
+    if (fallbackMode === "filename") {
+      const nameLabel = alt || (path2 ? path2.split(/[\\/]/).pop() : "") || t2("chatImage.imageFallback");
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { role: "status", "data-testid": "chat-image-filename-fallback", title: result2.error ? `${nameLabel} (${result2.error})` : nameLabel, className: "inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-bg-secondary/60 px-2.5 py-1 text-xs text-text-muted max-w-full", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(FileImage, { size: 13, className: "flex-shrink-0" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: nameLabel })
+      ] });
+    }
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { role: "status", title: result2.error || src, className: "p-3 text-sm text-text-muted", children: [
+      chatImageError(result2.error, !instance.language?.startsWith("en")) + "：",
+      alt || t2("chatImage.imageFallback")
+    ] });
+  }
   const resolved = path2 ? result2.source === src ? result2.src : "" : src;
   if (!resolved) return /* @__PURE__ */ jsxRuntimeExports.jsx("span", { role: "status", className: "p-3 text-sm text-text-muted", children: t2("chatImage.loading") });
   return /* @__PURE__ */ jsxRuntimeExports.jsx("img", { ...props, src: resolved, alt, onError: (event2) => {
@@ -153090,9 +153106,25 @@ async function openChatLocation(filePath, line, col, directory = false, reveal =
 }
 const fileLinkModifier = event => !!event && (event.ctrlKey || event.metaKey);
 const fileLinkModifierLabel = () => /Mac/i.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
-const FilePathLink = ({ display, filePath, line: line2, col }) => {
+const FilePathLink = ({ display, filePath, line: line2, col, inlinePill = false, pillKind = "file", pillLabel = "" }) => {
   const handleClick = reactExports.useCallback(event => { setClickContextFromEvent(event, filePath); return openChatLocation(filePath, line2, col, false, fileLinkModifier(event)); }, [filePath, line2, col]);
   const resolved = resolvePathWithSession(filePath);
+  if (inlinePill) {
+    const rawLabel = String(display || "").replace(/^(?:🖼️|📎)\s*/, "");
+    const cleanLabel = pillLabel || (pillKind === "image" ? "图片" : rawLabel);
+    return jsxRuntimeExports.jsxs("button", {
+      type: "button",
+      onClick: handleClick,
+      title: `点击在侧边栏打开；按住 ${fileLinkModifierLabel()} 点击在文件管理器中定位：${resolved}`,
+      className: `shine-inline-pill shine-inline-pill--bubble shine-inline-pill--${pillKind}`,
+      children: [
+        pillKind === "image"
+          ? jsxRuntimeExports.jsx(FileImage, { size: 13, className: "shine-inline-pill-icon" })
+          : jsxRuntimeExports.jsx(FileText, { size: 13, className: "shine-inline-pill-icon" }),
+        jsxRuntimeExports.jsx("span", { className: "shine-inline-pill-label", children: cleanLabel })
+      ]
+    });
+  }
   return jsxRuntimeExports.jsx("button", {
     type: "button",
     onClick: handleClick,
@@ -154336,6 +154368,86 @@ function formatTurnDuration(seconds) {
   const minutes = Math.floor(safeSeconds % 3600 / 60);
   return `${hours}h ${minutes}m`;
 }
+function toLocalChatFileHref(filePath) {
+  const value = String(filePath || "").trim();
+  if (!value) return "";
+  if (/^[A-Za-z]:[\\/]/.test(value)) {
+    return "file:///" + encodeURI(value.replace(/\\/g, "/"));
+  }
+  if (value.startsWith("/")) {
+    return "file://" + encodeURI(value);
+  }
+  return "";
+}
+function formatInlineFileAndImageTagsForDisplay(text2, isUser = false) {
+  if (!text2 || (!text2.includes("[") && !isUser)) return text2 || "";
+  const lines2 = String(text2).split(/\r?\n/);
+  let inFence = false;
+  return lines2.map((line2) => {
+    if (/^\s*(?:```|~~~)/.test(line2)) {
+      inFence = !inFence;
+      return line2;
+    }
+    if (inFence) return line2;
+    let out2 = line2.replace(/\[(?:\u6587\u4ef6|file)\s*:\s*([^\]\n]+?)\s*\]/gi, (full2, rawPath) => {
+      const p2 = String(rawPath || "").trim();
+      const name2 = p2.replace(/\\/g, "/").split("/").filter(Boolean).pop() || p2;
+      const href2 = toLocalChatFileHref(p2);
+      return href2 ? `[📎 ${name2}](<${href2}>)` : full2;
+    });
+    if (isUser) {
+      const withoutImg2 = out2.replace(/\[(?:\u56fe\u7247|image)\s*:\s*([^\]\n]+?)\s*\]/gi, "").trim();
+      if (withoutImg2.length > 0) {
+        out2 = out2.replace(/\[(?:\u56fe\u7247|image)\s*:\s*([^\]\n]+?)\s*\]/gi, (full2, rawPath) => {
+          const p2 = String(rawPath || "").trim();
+          const name2 = p2.replace(/\\/g, "/").split("/").filter(Boolean).pop() || p2;
+          const href2 = toLocalChatFileHref(p2);
+          return href2 ? `[🖼️ ${name2}](<${href2}>)` : `🖼️ ${name2}`;
+        });
+      }
+    }
+    return out2;
+  }).join("\n");
+}
+const INLINE_FILE_CHIP_RE = /\[(?:\u6587\u4ef6|file)\s*:\s*([^\]\n]+?)\s*\]|\[(?:\u56fe\u7247|image)\s*:\s*([^\]\n]+?)\s*\]/gi;
+function preprocessUserInlineProse(text2) {
+  if (!text2) return "";
+  const src = String(text2);
+  const hasProse = src.replace(/\[(?:\u56fe\u7247|image)\s*:\s*([^\]\n]+?)\s*\]/gi, "").trim().length > 0;
+  if (!hasProse) return src;
+  return src.replace(/\[(?:\u56fe\u7247|image)\s*:\s*([^\]\n]+?)\s*\]/gi, (_m, rawPath) => `[__INLINE_IMG__:${String(rawPath || "").trim()}]`);
+}
+function renderUserInlineProseNodes(text2) {
+  const tokenRe = /\[(?:\u6587\u4ef6|file|__INLINE_IMG__)\s*:\s*([^\]\n]+?)\s*\]/gi;
+  const totalImages = (String(text2 || "").match(/\[__INLINE_IMG__\s*:/g) || []).length;
+  const parts = [];
+  let lastIdx = 0;
+  let match2;
+  let k = 0;
+  let imageIdx = 0;
+  while ((match2 = tokenRe.exec(text2)) !== null) {
+    if (match2.index > lastIdx) parts.push(text2.slice(lastIdx, match2.index));
+    const isImgChip = match2[0].startsWith("[__INLINE_IMG__");
+    if (isImgChip) imageIdx += 1;
+    const rawPath = String(match2[1] || "").trim();
+    const baseName = rawPath.replace(/\\/g, "/").split("/").filter(Boolean).pop() || rawPath;
+    parts.push(/* @__PURE__ */ jsxRuntimeExports.jsx(
+      FilePathLink,
+      {
+        display: `${isImgChip ? "🖼️" : "📎"} ${baseName}`,
+        pillLabel: isImgChip ? (totalImages > 1 ? `图片 ${imageIdx}` : "图片") : baseName,
+        filePath: rawPath,
+        inlinePill: true,
+        pillKind: isImgChip ? "image" : "file"
+      },
+      `inline-chip-${k++}`
+    ));
+    lastIdx = match2.index + match2[0].length;
+  }
+  if (lastIdx === 0) return text2;
+  if (lastIdx < text2.length) parts.push(text2.slice(lastIdx));
+  return parts;
+}
 function resolveImagePaths(message2) {
   const paths = [];
   const seen2 = /* @__PURE__ */ new Set();
@@ -154428,7 +154540,7 @@ const imageCheckerBackground = {
 function getImageGridClass(count) {
   return "shine-chat-image-grid" + (count > 1 ? " is-multiple" : "");
 }
-const ImageThumbnail = ({ path: path2, isSingle = false, onPreview }) => {
+const ImageThumbnail = ({ path: path2, isSingle = false, fallbackMode = "filename", onPreview }) => {
   const { t: t2 } = useTranslation("conversationMessageBubble");
   const [ctxMenu, setCtxMenu] = reactExports.useState({ visible: false, x: 0, y: 0 });
   const [copyFeedback, setCopyFeedback] = reactExports.useState(null);
@@ -154501,7 +154613,7 @@ const ImageThumbnail = ({ path: path2, isSingle = false, onPreview }) => {
     }
   ];
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-    jsxRuntimeExports.jsx(ChatImageCard, { src, name: name2, isSingle, onPreview: () => onPreview(src, path2), onContextMenu: handleContextMenu, feedback: copyFeedback, english: instance.language?.startsWith("en") }),
+    jsxRuntimeExports.jsx(ChatImageCard, { src, name: name2, isSingle, fallbackMode, onPreview: () => onPreview(src, path2), onContextMenu: handleContextMenu, feedback: copyFeedback, english: instance.language?.startsWith("en") }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       ContextMenu$2,
       {
@@ -154772,8 +154884,13 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
       }
     ) });
   }
-  const parsedContent = isStreamingDraft ? null : parseMessageContentWithImages(content2 || "");
-  const rawPlainTextContent = isStreamingDraft ? content2 || "" : parsedContent?.textContent || "";
+  const preprocessedUserProse = isUser && !isStreamingDraft ? preprocessUserInlineProse(content2 || "") : content2 || "";
+  const inlineImagePaths = isUser && !isStreamingDraft
+    ? new Set(Array.from(preprocessedUserProse.matchAll(/\[__INLINE_IMG__\s*:\s*([^\]\n]+?)\s*\]/g), (m2) => String(m2[1] || "").trim()))
+    : /* @__PURE__ */ new Set();
+  const parsedContent = isStreamingDraft ? null : parseMessageContentWithImages(preprocessedUserProse);
+  const rawPlainTextContent = isStreamingDraft ? content2 || "" : (parsedContent?.textContent || "");
+  const markdownPlainTextContent = !isUser && !isStreamingDraft ? formatInlineFileAndImageTagsForDisplay(rawPlainTextContent, false) : rawPlainTextContent;
   const stripAssistantDisplay = (text2) => {
     let next2 = stripGoalProgressBlocksForDisplay(text2, isStreamingDraft);
     if (hidePrototypeArtifacts) {
@@ -154784,7 +154901,10 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
   const plainTextContent = !isUser ? stripAssistantDisplay(rawPlainTextContent) : rawPlainTextContent;
   const displayStreamContent = !isUser ? stripAssistantDisplay(content2 || "") : content2 || "";
   const resultSummary = role === "assistant" && !isStreamingDraft && plainTextContent ? parseResultSummary(plainTextContent) : null;
-  const imagePaths = resolveImagePaths(message2);
+  const rawImagePaths = resolveImagePaths(message2);
+  const imagePaths = isUser && !isTeamWorkspace && inlineImagePaths.size > 0
+    ? rawImagePaths.filter((p2) => !inlineImagePaths.has(String(p2 || "").trim()))
+    : rawImagePaths;
   const hasSelection = selectedText.trim().length > 0;
   const temporaryMessageIdPrefixes = ["local-", "pending-", "draft-", "delta-", "thinking-"];
   const canEditUserMessage = Boolean(
@@ -155035,7 +155155,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
                   {
                     className: "whitespace-pre-wrap break-words font-sans leading-relaxed",
                     style: { fontSize: `${fontSize}px` },
-                    children: plainTextContent
+                    children: renderUserInlineProseNodes(plainTextContent)
                   }
                 ) : isStreamingDraft ? /* @__PURE__ */ jsxRuntimeExports.jsx(
                   "div",
@@ -155053,7 +155173,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
                     MarkdownRenderer$1,
                     {
-                      content: plainTextContent,
+                      content: markdownPlainTextContent,
                       variant: isTeamWorkspace ? "team-workspace" : "default",
                       collapsible: isTeamWorkspace,
                       collapsedHeight: isUser ? 224 : 240,
@@ -155068,6 +155188,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
                   {
                     path: path2,
                     isSingle: imagePaths.length === 1,
+                    fallbackMode: isUser ? "filename" : "error",
                     onPreview: (src, p2) => {
                       setPreviewImageSrc(src);
                       setPreviewImagePath(p2);
@@ -201177,7 +201298,8 @@ function FileTypeIcon$1({ ext, className }) {
 }
 function FileRefCard$1({
   fileRef,
-  onRemove: onRemove2
+  onRemove: onRemove2,
+  onInsertInline
 }) {
   const { t: t2 } = useTranslation("conversationMessageBubble");
   const handleOpen = reactExports.useCallback(() => {
@@ -201195,6 +201317,16 @@ function FileRefCard$1({
         /* @__PURE__ */ jsxRuntimeExports.jsx(FileTypeIcon$1, { ext: fileRef.ext, className: "text-accent-blue flex-shrink-0" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-primary truncate flex-1 font-mono min-w-0", children: fileRef.name }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0", children: [
+          onInsertInline && /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              onClick: onInsertInline,
+              title: instance.language?.startsWith("zh") ? "插入正文光标处" : "Insert at cursor",
+              className: "p-0.5 rounded hover:text-accent-blue text-text-muted transition-colors",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(CornerDownLeft, { size: 11 })
+            }
+          ),
           /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
             {
@@ -201225,6 +201357,7 @@ const TRANSLATE_LANGUAGE_OPTIONS = Object.keys(TRANSLATE_LANGUAGES).map((code2) 
   label: TRANSLATE_LANGUAGES[code2].label
 }));
 const EMPTY_AGENTS$1 = [];
+const RichComposerEditor = createRichComposerEditor(reactExports);
 const SessionMessageInput = ({
   sessionId,
   draft,
@@ -201269,6 +201402,8 @@ const SessionMessageInput = ({
   }, [isAnonymousUser, openLoginOverlay]);
   const { skills: allSkills, fetchAll: fetchSkills } = useSkillStore();
   const [text2, setText] = reactExports.useState(storedDraft || (!draftKey ? globalDraft : "") || "");
+  const textRef = reactExports.useRef(text2);
+  textRef.current = text2;
   const [sending2, setSending] = reactExports.useState(false);
   const [attachments, setAttachments] = reactExports.useState(storedDraftAttachments);
   const [fileRefs, setFileRefs] = reactExports.useState(storedDraftFileRefs);
@@ -201744,6 +201879,10 @@ const SessionMessageInput = ({
     if (!el2) return;
     if (imeComposingRef.current) return;
     if (el2.offsetParent === null || el2.clientWidth === 0) return;
+    if (el2.dataset?.shineComposerEditor === "true") {
+      el2.style.height = "auto";
+      return;
+    }
     if (!text2.trim()) {
       el2.style.height = "2rem";
       return;
@@ -201760,11 +201899,12 @@ const SessionMessageInput = ({
   }, [adjustTextareaHeight, sessionId]);
   reactExports.useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
-    const el2 = textareaRef.current;
-    if (!el2) return;
+    const rawEl = textareaRef.current;
+    const el2 = rawEl instanceof Element ? rawEl : rawEl?.element;
+    if (!(el2 instanceof Element)) return;
     const ro = new ResizeObserver(() => adjustTextareaHeight());
     ro.observe(el2);
-    if (el2.parentElement) {
+    if (el2.parentElement instanceof Element) {
       ro.observe(el2.parentElement);
     }
     return () => ro.disconnect();
@@ -202085,19 +202225,92 @@ const SessionMessageInput = ({
       return [...prev, { id: crypto.randomUUID(), filePath, name: name2, ext }];
     });
   }, []);
+  const insertSnippetAtCursor = reactExports.useCallback((snippet) => {
+    const clean = String(snippet || "").trim();
+    if (!clean) return;
+    const curText = String(textRef.current ?? "");
+    const el2 = textareaRef.current;
+    const rawStart = typeof el2?.selectionStart === "number" ? el2.selectionStart : curText.length;
+    const rawEnd = typeof el2?.selectionEnd === "number" ? el2.selectionEnd : rawStart;
+    const start2 = Math.max(0, Math.min(rawStart, curText.length));
+    const end2 = Math.max(start2, Math.min(rawEnd, curText.length));
+    const before2 = curText.slice(0, start2);
+    const after2 = curText.slice(end2);
+    const lead2 = before2 && !/[\s(\[「（【]$/.test(before2) ? " " : "";
+    const trail2 = after2 && !/^[\s.,!?;:)\]}，。！？；：）】」]/.test(after2) ? " " : !after2 ? " " : "";
+    const inserted = `${lead2}${clean}${trail2}`;
+    const nextText = `${before2}${inserted}${after2}`;
+    textRef.current = nextText;
+    setText(nextText);
+    if (draftKey) setDraftInput(draftKey, nextText);
+    if (!draftKey) useSessionStore.getState().setDraftInput(nextText);
+    const nextCaret = before2.length + inserted.length;
+    requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(nextCaret, nextCaret);
+    });
+  }, [draftKey]);
+  const cacheSessionImagePaths = reactExports.useCallback((paths) => {
+    if (!sessionId || !Array.isArray(paths) || paths.length === 0) return;
+    void window.development?.attachments?.cacheImages?.(sessionId, paths)?.catch?.(() => {});
+  }, [sessionId]);
+  const handlePickedFilePaths = reactExports.useCallback((pickedPaths) => {
+    if (!Array.isArray(pickedPaths) || pickedPaths.length === 0) return;
+    const imgPaths = [];
+    const inlineTokens = [];
+    for (const filePath of pickedPaths) {
+      if (!filePath || typeof filePath !== "string") continue;
+      const name2 = getFileName$6(filePath);
+      const ext = getFileExt$1(name2);
+      const isImg = IMAGE_EXTS$1.has(ext);
+      if (isImg) imgPaths.push(filePath);
+      inlineTokens.push(isImg ? `[图片: ${filePath}]` : `[文件: ${filePath}]`);
+    }
+    cacheSessionImagePaths(imgPaths);
+    if (inlineTokens.length > 0) {
+      insertSnippetAtCursor(inlineTokens.join(" "));
+    }
+  }, [cacheSessionImagePaths, insertSnippetAtCursor]);
+  const attachFileInputRef = reactExports.useRef(null);
+  const handlePickAttachments = reactExports.useCallback(async () => {
+    if (disabled) return;
+    const nativePick = window.development?.attachments?.pick;
+    if (typeof nativePick === "function") {
+      try {
+        const picked = await nativePick();
+        if (Array.isArray(picked) && picked.length > 0) {
+          handlePickedFilePaths(picked);
+        }
+        return;
+      } catch (err) {
+        console.warn("[MessageInput] native attachment pick failed:", err);
+      }
+    }
+    attachFileInputRef.current?.click();
+  }, [disabled, handlePickedFilePaths]);
   const selectAtFile = reactExports.useCallback((file2) => {
     const deleteLen = 1 + atQuery.length;
-    const newText = text2.slice(0, atAnchorIndex) + text2.slice(atAnchorIndex + deleteLen);
-    setText(newText);
+    const before2 = text2.slice(0, atAnchorIndex);
+    const after2 = text2.slice(atAnchorIndex + deleteLen);
     closeAtMenu();
-    addFileRef(file2.path);
+    const lead2 = before2 && !/[\s(\[「（【]$/.test(before2) ? " " : "";
+    const trail2 = after2 && !/^[\s.,!?;:)\]}，。！？；：）】」]/.test(after2) ? " " : " ";
+    const ext = getFileExt$1(file2.path || file2.name || "");
+    const token = `${lead2}${IMAGE_EXTS$1.has(ext) ? `[图片: ${file2.path}]` : `[文件: ${file2.path}]`}${trail2}`;
+    const nextText = `${before2}${token}${after2}`;
+    setText(nextText);
+    if (draftKey) setDraftInput(draftKey, nextText);
+    if (!draftKey) useSessionStore.getState().setDraftInput(nextText);
+    const nextCaret = before2.length + token.length;
     requestAnimationFrame(() => {
       const el2 = textareaRef.current;
       if (!el2) return;
       el2.focus();
-      el2.setSelectionRange(atAnchorIndex, atAnchorIndex);
+      el2.setSelectionRange(nextCaret, nextCaret);
     });
-  }, [text2, atAnchorIndex, atQuery, closeAtMenu, addFileRef]);
+  }, [text2, atAnchorIndex, atQuery, closeAtMenu, draftKey, setDraftInput]);
   const selectAtExpert = reactExports.useCallback((rolePreset) => {
     const deleteLen = 1 + atQuery.length;
     const newText = text2.slice(0, atAnchorIndex) + text2.slice(atAnchorIndex + deleteLen);
@@ -202457,7 +202670,7 @@ const SessionMessageInput = ({
     availableAtTabs
   ]);
   const handlePaste = reactExports.useCallback(async (e3) => {
-    const items = Array.from(e3.clipboardData.items);
+    const items = Array.from(e3.clipboardData?.items || []);
     const imageDataItem = items.find((item) => item.type.startsWith("image/"));
     if (imageDataItem) {
       e3.preventDefault();
@@ -202470,9 +202683,8 @@ const SessionMessageInput = ({
           const dataUrlMime = /^data:([^;,]+)(?:;[^,]*)*;base64,/i.exec(dataUrl)?.[1] || "";
           const mimeType = imageDataItem.type || file2.type || dataUrlMime;
           const filePath = await window.shineAI.fs.saveImageToTemp(dataUrl, mimeType);
-          const previewUrl = URL.createObjectURL(file2);
-          const name2 = t2("input.screenshotName", { time: (/* @__PURE__ */ new Date()).toLocaleTimeString() });
-          setAttachments((prev) => [...prev, { id: crypto.randomUUID(), previewUrl, filePath, name: name2 }]);
+          cacheSessionImagePaths([filePath]);
+          insertSnippetAtCursor(`[图片: ${filePath}]`);
         } catch (error2) {
           console.warn("[MessageInput] Failed to save pasted image:", error2);
         }
@@ -202482,42 +202694,35 @@ const SessionMessageInput = ({
     }
     const fileItems = items.filter((item) => item.kind === "file");
     if (fileItems.length > 0) {
-      let hasHandled = false;
+      const inlineTokens = [];
+      const imgPaths = [];
       for (const item of fileItems) {
         const file2 = item.getAsFile();
         if (!file2) continue;
         const filePath = window.shineAI.fs.getPathForFile(file2);
         if (!filePath) continue;
-        hasHandled = true;
         const ext = getFileExt$1(filePath || file2.name || "");
-        if (IMAGE_EXTS$1.has(ext)) {
-          const previewUrl = URL.createObjectURL(file2);
-          setAttachments((prev) => [...prev, {
-            id: crypto.randomUUID(),
-            previewUrl,
-            filePath,
-            name: file2.name
-          }]);
-        } else {
-          addFileRef(filePath);
-        }
+        const isImg = IMAGE_EXTS$1.has(ext);
+        if (isImg) imgPaths.push(filePath);
+        inlineTokens.push(isImg ? `[图片: ${filePath}]` : `[文件: ${filePath}]`);
       }
-      if (hasHandled) {
+      if (inlineTokens.length > 0) {
         e3.preventDefault();
+        cacheSessionImagePaths(imgPaths);
+        insertSnippetAtCursor(inlineTokens.join(" "));
       }
       return;
     }
-    const textItem = items.find((item) => item.type === "text/plain");
-    if (textItem) {
-      textItem.getAsString((pastedText) => {
-        const detectedPath = detectFilePath$1(pastedText);
-        if (detectedPath) {
-          e3.preventDefault();
-          addFileRef(detectedPath);
-        }
-      });
+    const pastedText = e3.clipboardData?.getData("text/plain") || "";
+    const detectedPath = detectFilePath$1(pastedText);
+    if (detectedPath) {
+      e3.preventDefault();
+      const ext = getFileExt$1(detectedPath);
+      const isImg = IMAGE_EXTS$1.has(ext);
+      if (isImg) cacheSessionImagePaths([detectedPath]);
+      insertSnippetAtCursor(isImg ? `[图片: ${detectedPath}]` : `[文件: ${detectedPath}]`);
     }
-  }, [addFileRef]);
+  }, [cacheSessionImagePaths, insertSnippetAtCursor]);
   const handleDragOver = reactExports.useCallback((e3) => {
     e3.preventDefault();
     const hasOsFiles = [...e3.dataTransfer.items].some((i2) => i2.kind === "file");
@@ -202542,38 +202747,40 @@ const SessionMessageInput = ({
     e3.preventDefault();
     setDragOver(false);
     setDragHasNonImage(false);
+    textareaRef.current?.setCaretFromPoint?.(e3.clientX, e3.clientY);
     const osFiles = Array.from(e3.dataTransfer.files);
     if (osFiles.length > 0) {
+      const inlineTokens = [];
+      const imgPaths = [];
       for (const file2 of osFiles) {
         const filePath = window.shineAI.fs.getPathForFile(file2);
         if (!filePath) continue;
         const ext = getFileExt$1(filePath || file2.name || "");
         const isImage2 = file2.type.startsWith("image/") || IMAGE_EXTS$1.has(ext);
-        if (isImage2) {
-          const previewUrl = URL.createObjectURL(file2);
-          setAttachments((prev) => [...prev, {
-            id: crypto.randomUUID(),
-            previewUrl,
-            filePath,
-            name: file2.name
-          }]);
-        } else {
-          addFileRef(filePath);
-        }
+        if (isImage2) imgPaths.push(filePath);
+        inlineTokens.push(isImage2 ? `[图片: ${filePath}]` : `[文件: ${filePath}]`);
       }
+      cacheSessionImagePaths(imgPaths);
+      if (inlineTokens.length > 0) insertSnippetAtCursor(inlineTokens.join(" "));
       return;
     }
     const inAppPath = e3.dataTransfer.getData("text/x-shineai-filepath");
     if (inAppPath) {
-      addFileRef(inAppPath);
+      const isImg = IMAGE_EXTS$1.has(getFileExt$1(inAppPath));
+      if (isImg) cacheSessionImagePaths([inAppPath]);
+      insertSnippetAtCursor(isImg ? `[图片: ${inAppPath}]` : `[文件: ${inAppPath}]`);
       return;
     }
     const plainText = e3.dataTransfer.getData("text/plain");
     if (plainText) {
       const detected = detectFilePath$1(plainText);
-      if (detected) addFileRef(detected);
+      if (detected) {
+        const isImg = IMAGE_EXTS$1.has(getFileExt$1(detected));
+        if (isImg) cacheSessionImagePaths([detected]);
+        insertSnippetAtCursor(isImg ? `[图片: ${detected}]` : `[文件: ${detected}]`);
+      }
     }
-  }, [addFileRef]);
+  }, [cacheSessionImagePaths, insertSnippetAtCursor]);
   const handleOptimize = reactExports.useCallback(async () => {
     const trimmed = text2.trim();
     if (!trimmed || optimizing) return;
@@ -202718,6 +202925,7 @@ ${inserted}` : inserted);
     closeAtMenu();
     let fullMessage = trimmed;
     if (attachments.length > 0) {
+      cacheSessionImagePaths(attachments.map((a2) => a2.filePath));
       setPreviewAttachment(null);
       const imgLines = attachments.map((a2) => `[图片: ${a2.filePath}]`).join("\n");
       fullMessage = fullMessage ? `${fullMessage}
@@ -202951,11 +203159,12 @@ ${blocks}` : blocks;
     if (!atMenuOpen && !showSlashMenu) {
       const textarea = textareaRef.current;
       if (e3.key === "ArrowUp" && textarea) {
+        const canRecallHistory = !e3.shiftKey && !e3.ctrlKey && !e3.metaKey && !e3.nativeEvent?.isComposing && (textarea.value.length === 0 || historyIndex >= 0 || e3.altKey);
         const beforeCursor = textarea.value.substring(0, textarea.selectionStart);
-        if (beforeCursor.indexOf("\n") === -1) {
+        if (canRecallHistory && (e3.altKey || beforeCursor.indexOf("\n") === -1)) {
           const history2 = getInputHistory(sessionId ?? "");
           if (history2.length === 0) {
-            e3.preventDefault();
+            if (textarea.value.length === 0) e3.preventDefault();
             return;
           }
           const nextIndex = historyIndex + 1;
@@ -204053,6 +204262,25 @@ ${blocks}` : blocks;
               /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "button",
                 {
+                  type: "button",
+                  onClick: () => {
+                    if (previewAttachment?.id === att.id) setPreviewAttachment(null);
+                    if (ctxMenuAttachment?.id === att.id) {
+                      hideAttachCtxMenu();
+                      setCtxMenuAttachment(null);
+                    }
+                    revokePreviewUrl(att.previewUrl);
+                    setAttachments((prev) => prev.filter((a2) => a2.id !== att.id));
+                    insertSnippetAtCursor(`[图片: ${att.filePath}]`);
+                  },
+                  title: instance.language?.startsWith("zh") ? "插入正文光标处" : "Insert at cursor",
+                  className: "absolute top-1 left-1 w-5 h-5 rounded-full bg-bg-primary/90 border border-border flex items-center justify-center text-text-secondary hover:text-accent-blue hover:border-accent-blue opacity-0 group-hover:opacity-100 transition-all",
+                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(CornerDownLeft, { size: 10 })
+                }
+              ),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "button",
+                {
                   onClick: () => {
                     if (previewAttachment?.id === att.id) setPreviewAttachment(null);
                     if (ctxMenuAttachment?.id === att.id) {
@@ -204071,6 +204299,10 @@ ${blocks}` : blocks;
               FileRefCard$1,
               {
                 fileRef: ref,
+                onInsertInline: () => {
+                  setFileRefs((prev) => prev.filter((r2) => r2.id !== ref.id));
+                  insertSnippetAtCursor(`[文件: ${ref.filePath}]`);
+                },
                 onRemove: () => setFileRefs((prev) => prev.filter((r2) => r2.id !== ref.id))
               },
               ref.id
@@ -204140,7 +204372,7 @@ ${blocks}` : blocks;
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-end gap-0.5", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "textarea",
+              RichComposerEditor,
               {
                 ref: textareaRef,
                 value: text2,
@@ -204152,13 +204384,9 @@ ${blocks}` : blocks;
                 onContextMenu: handleTextContextMenu,
                 onFocus: adjustTextareaHeight,
                 placeholder: goalComposeMode ? t2("input.goalPlaceholder") : (
-                  // ponytail: 只有本输入框自己正在发送（onSend 未回收）时才提示"等待 AI 响应"，
-                  // 其余禁用原因（等待权限/问答/计划审批、切换模型、恢复中…）透传父级更具体的
-                  // 文案，避免空闲会话被陈旧的禁用态误标成"AI 在响应"。
                   sending2 && !allowInputWhileSending ? t2("input.waitingAiResponse") : draft?.placeholder ?? placeholder2 ?? t2("input.placeholder")
                 ),
                 disabled: isDisabled,
-                rows: 1,
                 className: COMPOSER_TEXTAREA_CLASS
               }
             ),
@@ -204172,53 +204400,6 @@ ${blocks}` : blocks;
                 children: "↩"
               }
             ),
-            promptFollowUiLanguage && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center flex-shrink-0 mb-0.5", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => {
-                    void handleTranslateCompose();
-                  },
-                  disabled: isDisabled || translating || !text2.trim(),
-                  title: t2("input.translateTo", { lang: TRANSLATE_LANGUAGES[composeTranslateTarget]?.label ?? composeTranslateTarget }),
-                  "aria-label": t2("input.translateTo", { lang: TRANSLATE_LANGUAGES[composeTranslateTarget]?.label ?? composeTranslateTarget }),
-                  className: "p-1.5 rounded-lg text-text-muted/60 hover:text-accent-blue hover:bg-accent-blue/10\r\n                  disabled:opacity-30 disabled:cursor-not-allowed transition-all",
-                  children: translating ? /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { size: 14, className: "animate-spin" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Languages, { size: 14 })
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => {
-                    void updateSetting("translateComposeAuto", !composeTranslateAuto);
-                  },
-                  "aria-pressed": composeTranslateAuto,
-                  title: t2(composeTranslateAuto ? "input.translateAutoOn" : "input.translateAutoOff"),
-                  "aria-label": t2(composeTranslateAuto ? "input.translateAutoOn" : "input.translateAutoOff"),
-                  className: `px-1.5 py-0.5 rounded-md text-tiny leading-4 border transition-all ${composeTranslateAuto ? "text-accent-blue border-accent-blue/40 bg-accent-blue/10" : "text-text-muted/60 border-transparent hover:text-accent-blue hover:bg-accent-blue/10"}`,
-                  children: t2("input.translateAuto")
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                Select,
-                {
-                  value: composeTranslateTarget,
-                  onChange: (value) => {
-                    if (isTranslateLanguage(value)) void updateSetting("translateComposeTarget", value);
-                  },
-                  options: TRANSLATE_LANGUAGE_OPTIONS,
-                  size: "sm",
-                  variant: "ghost",
-                  fullWidth: false,
-                  align: "end",
-                  "aria-label": t2("input.translateTargetLanguage"),
-                  title: t2("input.translateTargetLanguage"),
-                  className: "!min-h-[28px] !px-2 !py-1 !gap-1.5"
-                }
-              )
-            ] }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(PromptPickerButton, { disabled: isDisabled, onInsert: insertPrompt }),
             imagePromptLibraryMode === "on-demand" && /* @__PURE__ */ jsxRuntimeExports.jsx(
               "button",
@@ -204233,6 +204414,40 @@ ${blocks}` : blocks;
             )
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-composer-toolbar": true, className: COMPOSER_BAR_CLASS, children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "input",
+              {
+                ref: attachFileInputRef,
+                type: "file",
+                multiple: true,
+                className: "hidden",
+                onChange: (e3) => {
+                  const files2 = Array.from(e3.target.files || []);
+                  const paths2 = files2.map((f2) => window.shineAI?.fs?.getPathForFile?.(f2)).filter(Boolean);
+                  handlePickedFilePaths(paths2);
+                  e3.target.value = "";
+                }
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "button",
+              {
+                type: "button",
+                "data-testid": "composer-attach-file",
+                disabled: isDisabled,
+                onMouseDown: (e3) => {
+                  e3.preventDefault();
+                },
+                onClick: () => { void handlePickAttachments(); },
+                title: instance.language?.startsWith("zh") ? "添加文件或图片（输入正文时可插在光标处）" : "Attach files or images (inserts at cursor when typing)",
+                "aria-label": instance.language?.startsWith("zh") ? "添加文件" : "Attach file",
+                className: `${COMPOSER_CHIP_CLASS} ${COMPOSER_CHIP_IDLE_CLASS} disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(Paperclip, { size: 13 }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "添加文件" : "Attach" })
+                ]
+              }
+            ),
             (sessionId && onSkillClick && onSkillExecute || draft) && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {
               "data-composer-tools": true,
               children: /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -204830,7 +205045,9 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
   const operations = reactExports.useMemo(() => aggregateOperations(messages2), [messages2]);
   reactExports.useEffect(()=>{if(backgroundReveal?.toolUseId && operations.some(op=>op.toolUseId===backgroundReveal.toolUseId))setExpanded(true);},[backgroundReveal,operations]);
   const toolSegment = reactExports.useMemo(() => summarizeToolSegment(operations), [operations]);
-  const ToolSegmentIcon = toolSegment.failed > 0 ? CircleAlert : ({ read: FileText, search: FolderOpen, research: Globe, modify: Pencil, command: SquareTerminal, diagnostics: Wrench, plan: ListTodo, collab: Users, external: Plug })[toolSegment.group] || Wrench;
+  const toolCount = operations.length;
+  const allFailed = toolCount > 0 && toolSegment.failed >= toolCount;
+  const ToolSegmentIcon = toolSegment.failed > 0 && allFailed ? CircleAlert : ({ read: FileText, search: FolderOpen, research: Globe, modify: Pencil, command: SquareTerminal, diagnostics: Wrench, plan: ListTodo, collab: Users, external: Plug })[toolSegment.group] || Wrench;
   const toolCounts = reactExports.useMemo(() => {
     const counts2 = {};
     for (const operation of operations) {
@@ -204839,7 +205056,6 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
     }
     return counts2;
   }, [operations]);
-  const toolCount = operations.length;
   const { pendingCount, failedCount } = reactExports.useMemo(() => {
     let pending2 = 0;
     let failed2 = 0;
@@ -204923,7 +205139,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
     () => showLiveToolPreview ? getCollapsedLiveSummary(operations, effectiveActive) : "",
     [showLiveToolPreview, operations, effectiveActive]
   );
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", "data-all-failed": allFailed ? "true" : "false", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "button",
       {
@@ -204931,7 +205147,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
         "aria-expanded": expanded,
         className: "w-full text-left py-0.5 px-0 flex items-center gap-1.5 min-w-0 hover:text-text-secondary transition-colors group",
         children: [
-          !effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),
+          !effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${allFailed ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),
           effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: "wb-tool-icon flex-shrink-0", "aria-hidden": true }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-caption text-text-muted flex-shrink-0 truncate${effectiveActive ? " wb-shimmer-text" : ""}`, children: summaryLabel2 }),
           !effectiveActive && visibleToolEntries.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-tool-pills flex items-center gap-1 flex-shrink min-w-0 overflow-hidden", children: [
@@ -204954,7 +205170,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
               hiddenToolCount
             ] })
           ] }),
-          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` }),
+          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `wb-tool-failed text-tiny ${allFailed ? "text-accent-red" : "text-text-muted"} flex-shrink-0`, children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })
         ]
       }
@@ -253751,21 +253967,6 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   const lastMessageGroupsRef = reactExports.useRef([]);
   const { settings: settings3 } = useSettingsStore();
   const fontSize = settings3.fontSize || 14;
-  reactExports.useEffect(() => {
-    if (isStreaming) {
-      if (!streamingStartTimes.has(sessionId)) {
-        streamingStartTimes.set(sessionId, Date.now());
-      }
-      const startTime = streamingStartTimes.get(sessionId);
-      const update2 = () => setThinkingSeconds(Math.floor((Date.now() - startTime) / 1e3));
-      update2();
-      const timer2 = setInterval(update2, 1e3);
-      return () => clearInterval(timer2);
-    } else {
-      streamingStartTimes.delete(sessionId);
-      setThinkingSeconds(0);
-    }
-  }, [isStreaming, sessionId]);
   const {
     status: status2,
     providerId,
@@ -253810,6 +254011,25 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       sessionAgents: state2.agents[sessionId] ?? EMPTY_AGENT_INFOS
     };
   }, shallow$1);
+  const liveTodos = useSessionStore((state2) => state2.sessionTodos[sessionId]);
+  const sessionLive = useSessionStore((state2) => state2.streamingSessions.has(sessionId));
+  const statusRunning = status2 === "running" || status2 === "starting";
+  const timerActive = Boolean(isStreaming || sessionLive || statusRunning || streamRecovery?.active);
+  reactExports.useEffect(() => {
+    if (timerActive) {
+      if (!streamingStartTimes.has(sessionId)) {
+        streamingStartTimes.set(sessionId, Date.now());
+      }
+      const startTime = streamingStartTimes.get(sessionId);
+      const update2 = () => setThinkingSeconds(Math.floor((Date.now() - startTime) / 1e3));
+      update2();
+      const timer2 = setInterval(update2, 1e3);
+      return () => clearInterval(timer2);
+    } else {
+      streamingStartTimes.delete(sessionId);
+      setThinkingSeconds(0);
+    }
+  }, [timerActive, sessionId]);
   const isLocallyActive = sessionId === selectedSessionId || isStandaloneSessionChatWindow();
   const streamingStatusDisplay = reactExports.useMemo(
     () => deriveStreamingStatusDisplay({
@@ -253823,14 +254043,12 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   );
   const conversationHasMore = useSessionStore((state2) => state2.conversationHasMore[sessionId]);
   const conversationLoadingOlder = useSessionStore((state2) => !!state2.conversationLoadingOlder[sessionId]);
-  const sessionLive = useSessionStore((state2) => state2.streamingSessions.has(sessionId));
   const settledFinal = useSessionStore((state2) => hasSettledFinalAssistant(state2.conversations[sessionId]));
   const hasActiveAgents = useSessionStore((state2) => hasActiveChildAgents(state2.agents[sessionId]));
-  const statusRunning = status2 === "running" || status2 === "starting";
   const liveNowTick = useTickNow(statusRunning);
   const parsedLastActivityTs = lastActivity?.timestamp ? new Date(lastActivity.timestamp).getTime() : 0;
   const lastActivityTs = Number.isFinite(parsedLastActivityTs) ? parsedLastActivityTs : 0;
-  const recentLive = liveNowTick - Math.max(heartbeat2?.lastBeatAt ?? 0, lastActivityTs) < LIVE_GRACE_MS;
+  const recentLive = status2 === "starting" || liveNowTick - Math.max(heartbeat2?.lastBeatAt ?? 0, lastActivityTs) < LIVE_GRACE_MS;
   const statusLive = statusRunning && recentLive;
   const sessionSettled = !!status2 && status2 !== "running" && status2 !== "starting" || !statusLive && settledFinal && !hasActiveAgents;
   const resumeSession = useSessionStore((state2) => state2.resumeSession);
@@ -254425,10 +254643,10 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       Date.now(), pagingMeta.summaries
     );
   }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId, pagingMeta]);
-  const waitingPlaceholder = (() => {
+  const LiveStatusUI = reactExports.useMemo(() => createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }), []);
+  const liveFooterState = (() => {
     const recoveringActive = Boolean(streamRecovery?.active);
-    const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || sessionLive && status2 === "running") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);
-    if (!liveFooterActive) return null;
+    const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || (sessionLive && statusRunning) || status2 === "starting") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);
     const zh2 = instance.language.startsWith("zh");
     let turnUserTs = 0;
     for (let i2 = displayMessageGroups.length - 1; i2 >= 0; i2--) {
@@ -254443,7 +254661,6 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     const turnElapsedSecs = turnUserTs > 0 && nowMs >= turnUserTs && nowMs - turnUserTs < 864e5 ? Math.floor((nowMs - turnUserTs) / 1e3) : 0;
     const effectiveSeconds = Math.max(thinkingSeconds, turnElapsedSecs);
     const elapsedShort = formatLiveElapsed(effectiveSeconds);
-    const elapsedText = (zh2 ? "已处理 " : "Processed ") + elapsedShort;
     const liveStatus = deriveLiveFooterStatus({
       groups: displayMessageGroups,
       toolStatus: toolStatus2,
@@ -254451,60 +254668,98 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       workingDirectory,
       zh: zh2
     });
+    return { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus };
+  })();
+  const waitingPlaceholder = (() => {
+    const { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus } = liveFooterState;
+    if (!liveFooterActive) {
+      if (!displayMessageGroups.length || pendingPermission || pendingAskQuestion || pendingPlanApproval || hasActiveAgents) return null;
+      if (["error", "failed", "stopped", "terminated", "interrupted", "paused"].includes(status2)) return null;
+      if ((backgroundJobs || []).some((j2) => j2?.sessionId === sessionId && j2?.status === "running")) return null;
+      if (turnEndedWithError(messages2)) return null;
+      let lastTurnUserIdx = -1;
+      let lastTurnUserTs = 0;
+      for (let i2 = displayMessageGroups.length - 1; i2 >= 0; i2--) {
+        const g2 = displayMessageGroups[i2];
+        if (g2.type === "message" && g2.message?.role === "user") {
+          lastTurnUserIdx = i2;
+          const parsed2 = g2.message.timestamp ? new Date(g2.message.timestamp).getTime() : 0;
+          if (Number.isFinite(parsed2) && parsed2 > 0) lastTurnUserTs = parsed2;
+          break;
+        }
+      }
+      const tailGroups = displayMessageGroups.slice(lastTurnUserIdx + 1);
+      const hasSettledOutput = tailGroups.some((g2) => {
+        if (g2.type === "tool_group") return !toolGroupHasPending(g2.messages);
+        if (g2.type === "file_change") return true;
+        if (g2.type === "message" && g2.message?.role === "assistant" && !g2.message.isThinking && !g2.message.isDelta) {
+          return Boolean((g2.message.content || "").trim() || (g2.message.attachments && g2.message.attachments.length > 0));
+        }
+        return false;
+      });
+      if (!hasSettledOutput) return null;
+      let lastTurnEndTs = 0;
+      for (let i2 = tailGroups.length - 1; i2 >= 0; i2--) {
+        const g2 = tailGroups[i2];
+        const tsRaw = g2.type === "tool_group" ? g2.messages?.[g2.messages.length - 1]?.timestamp : g2.message?.timestamp;
+        const parsed2 = tsRaw ? new Date(tsRaw).getTime() : 0;
+        if (Number.isFinite(parsed2) && parsed2 > 0) { lastTurnEndTs = parsed2; break; }
+      }
+      const elapsedSec = lastTurnUserTs > 0 && lastTurnEndTs >= lastTurnUserTs && lastTurnEndTs - lastTurnUserTs < 864e5
+        ? Math.floor((lastTurnEndTs - lastTurnUserTs) / 1e3) : null;
+      const label = zh2 ? "本轮已完成" : "Turn completed";
+      const elapsedLabel = elapsedSec !== null && elapsedSec > 0 ? (zh2 ? `用时 ${formatLiveElapsed(elapsedSec)}` : formatLiveElapsed(elapsedSec)) : "";
+      const doneIndent = settings3.showAssistantAvatar ? "ml-10" : "pl-3";
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
+        className: `wb-turn-completed ${doneIndent}`,
+        "data-testid": "turn-completed-indicator",
+        role: "status",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-turn-completed-icon", "aria-hidden": true, children: "✓" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-turn-completed-label", children: label }),
+          elapsedLabel && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-turn-completed-time", children: `· ${elapsedLabel}` })
+        ]
+      }, "turn-completed-indicator");
+    }
     const liveTipsZh = [
-      "点右上角「副栏」可并排对照另一个会话，不打断当前任务",
-      "执行过程中可直接发送新消息，会自动排队等待处理",
+      "点右上角「预览」或「浏览器」可直接在右侧边栏打开工作区预览",
+      "执行过程中可直接发送新消息，留队消息将在本轮结束后结合上下文继续分析",
       "在设置里可按需切换模型与推理强度，复杂任务更稳",
       "按 Ctrl+K 可快速搜索命令、会话、Skill 与 MCP 设置",
       "展开任意步骤可查看命令输出与文件改动详情"
     ];
     const liveTipsEn = [
-      "Open Split Pane to compare another session side by side",
-      "You can queue follow-up messages while the assistant is running",
+      "Use top-right Preview or Browser toggles to open the right workspace pane",
+      "Queue follow-up messages while running; they continue with context after this turn",
       "Press Ctrl+K to jump across commands, sessions, skills, and settings",
       "Expand any step to inspect tool outputs and file diffs"
     ];
     const tipIndex = Math.floor(effectiveSeconds / 8);
-    if (recoveringActive) {
-      const recLabel = formatTransientRecoveryLabel(streamRecovery, zh2);
-      const recHint = formatTransientRecoveryHint(streamRecovery, zh2);
-      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip wb-live-tip--recovering", "data-testid": "live-process-tip", "data-live-phase": "recovering", "data-recovery-attempt": String(streamRecovery.attempt || 0), children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
-          wbRenderLiveSpinner(13.5),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: recLabel }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: recHint })
-      ] }, "live-process-tip");
-    }
-    if (liveStatus.waitingFirstReply) {
-      const hints = zh2 ? WAITING_HINTS_ZH : WAITING_HINTS_EN;
-      const hint = hints[Math.floor(effectiveSeconds / 4) % hints.length];
-      const waitingBase = zh2 ? "等待模型响应" : "Waiting for model";
-      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-placeholder", "data-testid": "waiting-model-placeholder", "data-live-phase": liveStatus.phase, children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-waiting-elapsed", children: elapsedText }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-waiting-subline wb-live-tip-row", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
-            wbRenderLiveSpinner(13.5),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: waitingBase }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: hint })
-        ] })
-      ] }, "waiting-model-placeholder");
-    }
     const tips = zh2 ? liveTipsZh : liveTipsEn;
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-live-tip", "data-testid": "live-process-tip", "data-live-phase": liveStatus.phase, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-live-status-main", children: [
-        wbRenderLiveSpinner(13.5),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-action wb-shimmer-text", children: liveStatus.label }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-elapsed", children: "· " + elapsedShort })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: tips[tipIndex % tips.length] })
-    ] }, "live-process-tip");
+    const hints = zh2 ? WAITING_HINTS_ZH : WAITING_HINTS_EN;
+    const waitingHint = hints[Math.floor(effectiveSeconds / 4) % hints.length];
+    return jsxRuntimeExports.jsx(LiveStatusUI.LiveTurnStatusBlock, {
+      sessionId,
+      status: status2,
+      messages: messages2,
+      jobs: backgroundJobs,
+      streaming: sessionLive || isStreaming,
+      hasActiveAgents,
+      lastActivity,
+      liveProgressText,
+      toolStatus: toolStatus2,
+      sessionTodos: liveTodos,
+      liveStatus,
+      elapsedShort,
+      recoveringActive,
+      recoveryAttempt: streamRecovery?.attempt || 0,
+      recoveryLabel: recoveringActive ? formatTransientRecoveryLabel(streamRecovery, zh2) : "",
+      recoveryHint: recoveringActive ? formatTransientRecoveryHint(streamRecovery, zh2) : "",
+      waitingFirstReply: liveStatus.waitingFirstReply,
+      waitingHint,
+      liveHint: tips[tipIndex % tips.length],
+      zh: zh2,
+    }, "live-turn-status-block");
   })();
   const liveProcessWindow = reactExports.useMemo(
     () => settings3.collapseProcessMessages ? computeLiveProcessWindow(displayMessageGroups, {
@@ -256212,7 +256467,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                       const gKey = getGroupKey(group2);
                       const collapseHeader = turnCollapseData?.collapseHeaders.get(gKey);
                       const prevCollapseHeader = idx > 0 ? turnCollapseData?.collapseHeaders.get(getGroupKey(arr[idx - 1])) : void 0;
-                      const showCollapseHeader = !!collapseHeader && collapseHeader.turnId !== prevCollapseHeader?.turnId;
+                      const showCollapseHeader = !!collapseHeader && collapseHeader.turnId !== prevCollapseHeader?.turnId && collapseHeader.mode === "collapsible";
                       const elements = [];
                       const processRowIndent = settings3.showAssistantAvatar ? "ml-10" : "pl-3";
                       if (showCollapseHeader && collapseHeader) {
@@ -256574,6 +256829,7 @@ return elements;
             lastActivity, liveProgressText, toolStatus:toolStatus2,
             pendingPermission, pendingAskQuestion, pendingPlanApproval
           }),
+          liveFooterState.liveFooterActive && showJumpToBottom && jsxRuntimeExports.jsx("div", { className: "flex justify-center", children: jsxRuntimeExports.jsx(LiveStatusUI.DockedRunningPill, { zh: liveFooterState.zh2, elapsedShort: liveFooterState.elapsedShort, label: liveFooterState.liveStatus?.label, onJumpToBottom: handleJumpToBottom }) }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(InputFlowStatus, { sessionId, onRestore: (text, inputId) => { setDraftReplacement({id:inputId+":"+Date.now(),text,append:true}); void reloadConversation(); void refreshQueue(); } }),
           jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId }),
           retiredHistory && jsxRuntimeExports.jsx(RetiredFeatureNotice, {}),
@@ -256630,7 +256886,7 @@ return elements;
                   )
                 ] }) }),
                 toolStatus2 && streamingStatusDisplay.kind !== "tool" && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-4 pb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ToolStatusIndicator, { toolStatus: toolStatus2 }) }),
-                liveInsertedItems.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-4 pb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-2.5 py-1.5 text-xs rounded-md border border-accent-green/40 bg-accent-green/10 text-accent-green", children: [
+                !(typeof window !== "undefined" && window.development?.inputFlow) && liveInsertedItems.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-4 pb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-2.5 py-1.5 text-xs rounded-md border border-accent-green/40 bg-accent-green/10 text-accent-green", children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-1.5 h-1.5 rounded-full bg-accent-green flex-shrink-0 animate-pulse" }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-1 font-medium", children: t2("liveInsert.notice") }),
@@ -256653,14 +256909,16 @@ return elements;
                   ] }, item.id)) })
                 ] }) }),
                 queuedMessages.length > 0 && (() => {
-                  const queueCountLabel = queuedMessageSummary(queuedMessages, instance.language.startsWith("zh"));
+                  const legacyVisibleQueue = typeof window !== "undefined" && window.development?.inputFlow ? queuedMessages.filter(isInternalQueuedMessage) : queuedMessages;
+                  if (legacyVisibleQueue.length === 0) return null;
+                  const queueCountLabel = queuedMessageSummary(legacyVisibleQueue, instance.language.startsWith("zh"));
                   return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-testid":"scheduled-queue", className: "px-4 pb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "px-2.5 py-1.5 text-xs rounded-md border border-accent-blue/40 bg-accent-blue/10 text-accent-blue", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex-1 font-medium", children: [
                         null,
                         queueCountLabel
                       ] }),
-                      queuedMessages.every(msg => !isInternalQueuedMessage(msg)) && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      legacyVisibleQueue.every(msg => !isInternalQueuedMessage(msg)) && /* @__PURE__ */ jsxRuntimeExports.jsx(
                         "button",
                         {
                           onClick: handleClearQueue,
@@ -256671,7 +256929,7 @@ return elements;
                         }
                       )
                     ] }),
-                    queuedMessages.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-1 space-y-0.5", children: queuedMessages.map((msg, idx) => {
+                    legacyVisibleQueue.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-1 space-y-0.5", children: legacyVisibleQueue.map((msg, idx) => {
                       const internalNotice = isInternalQueuedMessage(msg);
                       const previewText = describeQueuedMessage(msg, instance.language.startsWith("zh"));
                       const canEditQueueItem = !internalNotice && isQueueMessageUserEditable(msg);
@@ -265653,6 +265911,8 @@ const MarkdownSaveReviewModal$1 = React$1.memo(MarkdownSaveReviewModal);
 function FilePane() {
   const { t: t2 } = useTranslation("fileManager");
   const { tabs: tabs2, activeTabId } = useFileTabStore();
+  const mountedTabsRef = reactExports.useRef(/* @__PURE__ */ new Set());
+  if (activeTabId) mountedTabsRef.current.add(activeTabId);
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "h-full flex flex-col bg-bg-primary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(FileTabs, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 relative", children: tabs2.length === 0 ? (
@@ -265663,11 +265923,7 @@ function FilePane() {
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs opacity-60", children: t2("empty.editHint", { shortcut: toPlatformShortcutLabel("Ctrl+S") }) })
       ] })
     ) : (
-      /*
-       * 同时渲染所有 Tab 的 Editor，通过 display 切换激活项。
-       * 这样可以避免切换 Tab 时 Monaco Editor 重建，保留各 Tab 的滚动位置和撤销栈。
-       */
-      tabs2.map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+      tabs2.filter((tab2) => tab2.id === activeTabId || mountedTabsRef.current.has(tab2.id)).map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
         "div",
         {
           className: "absolute inset-0",
@@ -275332,10 +275588,12 @@ const TerminalHeader = ({ sessionId, onClose, children: children2 }) => {
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "data-shine-session-title": true, title: sessionName, className: "text-sm text-text-primary font-semibold truncate max-w-[160px] flex-shrink-0", children: sessionName }),
           (() => {
             const expertRole = isExpertPrivateChatSession(session2) ? readSessionExpertRoleMetadata(session2) : null;
+            const keepModeVisible = Boolean(expertRole || isTeamMemberSession(session2) || session2.config?.sessionType === "prototype" || session2.config?.missionMode);
             const mode2 = session2.config?.sessionType === "prototype" ? { icon: /* @__PURE__ */ jsxRuntimeExports.jsx(MousePointer2, { size: 10 }), label: t2("sessionMode.prototype"), cls: "bg-accent-purple/15 text-accent-purple" } : session2.config?.missionMode ? { icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Target, { size: 10 }), label: t2("sessionMode.mission"), cls: "bg-accent-orange/15 text-accent-orange" } : session2.config?.supervisorMode ? { icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Brain, { size: 10 }), label: "Supervisor", cls: "bg-accent-cyan/15 text-accent-cyan" } : isTeamMemberSession(session2) ? { icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Users, { size: 10 }), label: t2("sessionMode.teamMember"), cls: "bg-accent-cyan/15 text-accent-cyan" } : expertRole ? { icon: /* @__PURE__ */ jsxRuntimeExports.jsx(GraduationCap, { size: 10, className: "flex-shrink-0" }), label: expertRole.displayName, cls: "bg-accent-blue/15 text-accent-blue max-w-[160px]", title: t2("sessionMode.expertTitle", { name: expertRole.displayName }) } : { icon: /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { size: 10 }), label: t2("sessionMode.normal"), cls: "bg-bg-tertiary/70 text-text-secondary" };
             return /* @__PURE__ */ jsxRuntimeExports.jsxs(
               "span",
               {
+                "data-shine-header-detail": keepModeVisible ? void 0 : "true",
                 className: `inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-tiny font-medium border-0 flex-shrink-0 ${mode2.cls}`,
                 title: mode2.title,
                 children: [
@@ -275449,36 +275707,49 @@ const TerminalHeader = ({ sessionId, onClose, children: children2 }) => {
                 showInfoPopup && !keyGroupMenuOpen && /* @__PURE__ */ jsxRuntimeExports.jsxs(
                   "div",
                   {
-                    className: "absolute top-full left-0 mt-1 z-50 min-w-[200px] bg-bg-primary border border-border rounded-md shadow-lg p-2.5 text-caption whitespace-nowrap text-text-primary",
+                    "data-shine-floating": "true",
+                    className: "absolute top-full left-0 mt-1.5 z-50 min-w-[220px] max-w-[360px] bg-bg-primary border border-border rounded-lg shadow-lg p-3 text-caption whitespace-normal text-text-primary",
                     style: { color: void 0 },
                     onClick: (e3) => e3.stopPropagation(),
                     children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-text-muted text-tiny mb-1.5 font-normal", children: t2("session.details") }),
                       initData?.model && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-10", children: t2("session.model") }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary", children: initData.model })
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: t2("session.model") }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary truncate", children: initData.model })
                       ] }),
                       initData?.cliVersion && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-10", children: t2("session.version") }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary", children: initData.cliVersion })
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: t2("session.version") }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary truncate", children: initData.cliVersion })
                       ] }),
                       effortLevel && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-10", children: t2("session.reasoning") }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary", children: effortLevel })
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: t2("session.reasoning") }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary truncate", children: effortLevel })
                       ] }),
                       providerKeyLabel && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", "data-testid": "session-provider-key-detail", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-10", children: "Key" }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary", children: providerKeyLabel.replace(/^Key:\s*/, "") })
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: "Key" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary truncate", children: providerKeyLabel.replace(/^Key:\s*/, "") })
+                      ] }),
+                      projectRoot && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: instance.language?.startsWith("zh") ? "目录" : "Dir" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary truncate", title: projectRoot, children: shortPath || projectRoot })
+                      ] }),
+                      duration2 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: instance.language?.startsWith("zh") ? "时长" : "Time" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary", children: duration2 })
+                      ] }),
+                      activityText && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: instance.language?.startsWith("zh") ? "状态" : "State" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-primary truncate", children: activityText })
                       ] }),
                       (initData?.tools?.length ?? 0) > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-10", children: t2("session.tools") }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: t2("session.tools") }),
                         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary", children: t2("session.itemCount", { count: initData.tools.length }) })
                       ] }),
                       (initData?.mcpServers?.length ?? 0) > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 py-0.5", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-10", children: "MCP" }),
+                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-secondary font-normal w-12 flex-shrink-0", children: "MCP" }),
                         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-mono text-text-primary", children: t2("session.itemCount", { count: initData.mcpServers.length }) })
                       ] }),
-                      !initData && !providerKeyLabel && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-text-secondary italic font-normal", children: t2("session.waitingInit") })
+                      !initData && !providerKeyLabel && !projectRoot && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-text-secondary italic font-normal", children: t2("session.waitingInit") })
                     ]
                   }
                 )
@@ -275488,6 +275759,7 @@ const TerminalHeader = ({ sessionId, onClose, children: children2 }) => {
           /* @__PURE__ */ jsxRuntimeExports.jsx(
             "div",
             {
+              "data-shine-header-detail": session2.status === "running" || session2.status === "error" ? void 0 : "true",
               className: `w-1.5 h-1.5 rounded-full flex-shrink-0 ${session2.status === "running" ? "animate-pulse" : ""}`,
               style: { backgroundColor: statusColor2 },
               title: statusLabel2
@@ -275496,18 +275768,19 @@ const TerminalHeader = ({ sessionId, onClose, children: children2 }) => {
           shortPath && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "span",
             {
+              "data-shine-header-detail": "true",
               className: "text-caption text-text-secondary font-mono truncate min-w-0 max-w-[280px] flex-shrink",
               title: projectRoot,
               children: shortPath
             }
           ),
-          shortPath && (duration2 || activityText) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-muted text-tiny flex-shrink-0", children: "·" }),
-          duration2 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-secondary font-mono flex-shrink-0", children: duration2 }),
+          shortPath && (duration2 || activityText) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "data-shine-header-detail": "true", className: "text-text-muted text-tiny flex-shrink-0", children: "·" }),
+          duration2 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "data-shine-header-detail": "true", className: "text-caption text-text-secondary font-mono flex-shrink-0", children: duration2 }),
           isStuck && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1 px-1.5 py-0.5 rounded text-tiny font-medium flex-shrink-0 bg-accent-orange/20 text-accent-orange animate-pulse", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(TriangleAlert, { size: 10 }),
             STUCK_LABELS[stuckType] || t2("stuck.abnormal")
           ] }),
-          activityText && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-secondary truncate", children: activityText })
+          activityText && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "data-shine-header-detail": "true", className: "text-caption text-text-secondary truncate", children: activityText })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative z-10 flex items-center gap-1 flex-shrink-0 ml-2 bg-bg-primary", children: [
           children2,
@@ -275949,6 +276222,16 @@ function FileRefCard({
         /* @__PURE__ */ jsxRuntimeExports.jsx(FileTypeIcon, { ext: fileRef.ext, className: "text-accent-blue flex-shrink-0" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-primary truncate flex-1 font-mono min-w-0", children: fileRef.name }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0", children: [
+          onInsertInline && /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              onClick: onInsertInline,
+              title: instance.language?.startsWith("zh") ? "插入正文光标处" : "Insert at cursor",
+              className: "p-0.5 rounded hover:text-accent-blue text-text-muted transition-colors",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(CornerDownLeft, { size: 11 })
+            }
+          ),
           /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
             {
@@ -276052,6 +276335,7 @@ const AttachmentTextarea = ({
           const dataUrlMime = /^data:([^;,]+)(?:;[^,]*)*;base64,/i.exec(dataUrl)?.[1] || "";
           const mimeType = imageDataItem.type || file2.type || dataUrlMime;
           const filePath = await window.shineAI.fs.saveImageToTemp(dataUrl, mimeType);
+          cacheSessionImagePaths([filePath]);
           const previewUrl = URL.createObjectURL(file2);
           const name2 = t2("attachment.screenshotName", { time: (/* @__PURE__ */ new Date()).toLocaleTimeString() });
           setAttachments((prev) => [...prev, { id: crypto.randomUUID(), previewUrl, filePath, name: name2 }]);
@@ -352388,6 +352672,7 @@ function firstNonEmptyString(...values) {
   return void 0;
 }
 function shouldHideMcpServer(record, status2) {
+  if (record.id === "shineai-web-llm") return false;
   if (status2 && HIDDEN_MCP_STATUSES.has(status2)) return true;
   if (record.archived === true || record.isArchived === true) return true;
   if (record.deleted === true || record.removed === true) return true;
@@ -361820,9 +362105,13 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
     const observer2 = new ResizeObserver(() => scheduleReport2());
     if (hostRef.current) observer2.observe(hostRef.current);
     window.addEventListener("resize", scheduleReport2);
-    const unsubscribe2 = useUIStore.subscribe(() => scheduleReport2());
+    const unsubscribe2 = useUIStore.subscribe((nextS, prevS) => {
+      if (nextS.layoutSpec !== prevS.layoutSpec || nextS.activeWorkspace !== prevS.activeWorkspace || nextS.maximizedSurface !== prevS.maximizedSurface || nextS.projectLeftPaneCollapsed !== prevS.projectLeftPaneCollapsed || nextS.projectRightPaneCollapsed !== prevS.projectRightPaneCollapsed) {
+        scheduleReport2();
+      }
+    });
     const overlayObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => scheduleReport2());
-    if (overlayObserver) overlayObserver.observe(document.body, { childList: true, subtree: true });
+    if (overlayObserver) overlayObserver.observe(document.body, { childList: true, subtree: false });
     const raf = requestAnimationFrame(() => requestAnimationFrame(scheduleReport2));
     return () => {
       cancelAnimationFrame(raf);
@@ -361921,7 +362210,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       }
     )
   ] }) : void 0;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", "data-shine-browser-pane": "true", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       BrowserTabStrip,
       {
@@ -361951,8 +362240,8 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(BrowserPolicyBar, { policy: policy2, copy: copy2, onResolve: resolvePolicy }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", className: "flex h-9 shrink-0 items-center gap-1 border-b border-border bg-bg-primary px-2", children: [
-      jsxRuntimeExports.jsx(local108Controls.BrowserPageToChat,{compact:true,tabId:activeTabId}),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", "data-shine-browser-toolbar": "true", className: "flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-bg-primary px-2 py-1", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-browser-ai-send": "true", className: "shrink-0", children: jsxRuntimeExports.jsx(local108Controls.BrowserPageToChat,{compact:true,tabId:activeTabId}) }),
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         "button",
         {
@@ -361992,7 +362281,8 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "form",
         {
-          className: "flex min-w-0 flex-1 items-center gap-1",
+          "data-shine-browser-form": "true",
+          className: "flex min-w-[180px] flex-1 items-center gap-1",
           onSubmit: (event2) => {
             event2.preventDefault();
             void submitAddress(address);
@@ -362003,7 +362293,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
               "div",
               {
                 className: cn(
-                  "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-bg-secondary px-2",
+                  "flex h-7 min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-md border bg-bg-secondary px-2",
                   addressError ? "border-accent-red" : "border-border"
                 ),
                 children: [
@@ -362098,6 +362388,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
         "button",
         {
           type: "button",
+          "data-shine-browser-cdp-badge": "true",
           title: cdpPort ? copy2.aiBadgeTooltipOn : copy2.aiBadgeTooltipOff,
           onClick: () => togglePanel("ai"),
           className: cn(
@@ -377713,7 +378004,7 @@ const SURFACE_META = {
   org: { label: instance.t("org:workspace.label"), icon: Building2 },
   butler: { label: instance.t("kanban:label.butler"), icon: Bot }
 };
-const LIGHT_SURFACES = ["sessions", "files", "tutorial"];
+const LIGHT_SURFACES = ["sessions", "files", "browser", "tutorial"];
 function paneStripItems(pane2) {
   return pane2.tabs.map((tab2) => ({ kind: tab2.kind, ...SURFACE_META[tab2.kind] }));
 }
@@ -377896,6 +378187,20 @@ function PaneContainer({
   const sidebarCollapsed = useUIStore(selectWorkspaceSidebarCollapsed);
   const sidebarControlsSide = sidebarCollapsed ? sidebarEdge : void 0;
   const __shineSplitActive = useUIStore((s2) => s2.sessionDisplayMode === "split-2");
+  const layoutSpec = useUIStore((s2) => s2.layoutSpec);
+  const secPane = secondaryPane(layoutSpec);
+  const secOpen = Boolean(secPane && !isPaneCollapsed(secPane));
+  const previewPaneActive = secOpen && secPane.active === "files";
+  const browserPaneActive = secOpen && secPane.active === "browser";
+  const toggleRightSurface = (kind2) => {
+    const ui2 = useUIStore.getState();
+    const curSec = secondaryPane(ui2.layoutSpec);
+    if (curSec && !isPaneCollapsed(curSec) && curSec.active === kind2) {
+      ui2.setPaneCollapsed(curSec.id, true);
+    } else {
+      ui2.openViewBesideMain(kind2);
+    }
+  };
   const hasSessionsTab = items.some((item) => item.kind === "sessions");
   const hideHeaderStrip = sidebarControlsSide === void 0 && isFocusedPane === true && pane2.active === "sessions" && pane2.tabs.length === 1 && isSessionHomeHeroActive({
     newSessionEntryActive,
@@ -378016,7 +378321,7 @@ function PaneContainer({
               children: /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { size: 13 })
             }
           ),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
+          hasSessionsTab && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
             {
               type: "button",
@@ -378030,6 +378335,36 @@ function PaneContainer({
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1" }),
+          hasSessionsTab && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
+            "data-testid": "session-sidepane-toggles",
+            className: "shine-sidepane-toggles mr-1",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                type: "button",
+                "data-testid": "toggle-preview-pane",
+                "aria-pressed": previewPaneActive,
+                title: instance.language?.startsWith("zh") ? "打开或收起右侧本地文件预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle local file Preview pane",
+                onClick: () => toggleRightSurface("files"),
+                className: `shine-sidepane-toggle-btn ${previewPaneActive ? "is-active" : ""}`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 12.5 }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "预览" : "Preview" })
+                ]
+              }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                type: "button",
+                "data-testid": "toggle-browser-pane",
+                "aria-pressed": browserPaneActive,
+                title: instance.language?.startsWith("zh") ? "打开或收起右侧内置浏览器（真实网页 / localhost / 网页大模型 / AI 通道）" : "Toggle built-in Browser pane",
+                onClick: () => toggleRightSurface("browser"),
+                className: `shine-sidepane-toggle-btn ${browserPaneActive ? "is-active" : ""}`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 12.5 }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "浏览器" : "Browser" })
+                ]
+              })
+            ]
+          }),
           showCollapse && onToggleCollapse && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
             {
@@ -381314,33 +381649,38 @@ function ContextMenu({ x: x2, y: y2, items, onClose }) {
   }, [onClose]);
   const adjustedX = Math.min(x2, window.innerWidth - 180);
   const adjustedY = Math.min(y2, window.innerHeight - items.length * 32 - 16);
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    "div",
-    {
-      ref,
-      className: "fixed z-[100] min-w-[160px] bg-bg-secondary border border-border rounded-lg shadow-xl py-1 overflow-hidden",
-      style: { left: adjustedX, top: adjustedY },
-      children: items.map((item, i2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        "button",
-        {
-          disabled: item.disabled,
-          onClick: () => {
-            item.onClick();
-            onClose();
+  return reactDomExports.createPortal(
+    /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "div",
+      {
+        ref,
+        role: "menu",
+        "data-shine-floating": "true",
+        className: "fixed z-[10000] min-w-[160px] bg-bg-secondary border border-border rounded-lg shadow-xl py-1 overflow-hidden",
+        style: { left: adjustedX, top: adjustedY },
+        children: items.map((item, i2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            disabled: item.disabled,
+            onClick: () => {
+              item.onClick();
+              onClose();
+            },
+            className: [
+              "w-full flex items-center gap-2 px-3 py-1.5 text-caption text-left transition-colors",
+              item.danger ? "text-accent-red hover:bg-accent-red/10" : "text-text-secondary hover:bg-bg-hover",
+              item.disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+            ].join(" "),
+            children: [
+              item.icon && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "w-3.5 h-3.5 flex-shrink-0 flex items-center", children: item.icon }),
+              item.label
+            ]
           },
-          className: [
-            "w-full flex items-center gap-2 px-3 py-1.5 text-caption text-left transition-colors",
-            item.danger ? "text-accent-red hover:bg-accent-red/10" : "text-text-secondary hover:bg-bg-hover",
-            item.disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
-          ].join(" "),
-          children: [
-            item.icon && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "w-3.5 h-3.5 flex-shrink-0 flex items-center", children: item.icon }),
-            item.label
-          ]
-        },
-        i2
-      ))
-    }
+          i2
+        ))
+      }
+    ),
+    document.body
   );
 }
 function ConfirmModal({ message: message2, onConfirm, onCancel }) {
@@ -384878,25 +385218,28 @@ function SessionContextMenu({
     window.addEventListener("resize", compute);
     return () => window.removeEventListener("resize", compute);
   }, [contextMenu2.x, contextMenu2.y, workspacePickerOpen]);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-    "div",
-    {
-      ref: menuRef,
-      className: "fixed z-[90] min-w-[180px] rounded-lg border border-border bg-bg-secondary py-1 shadow-2xl",
-      style: { left: position2.left, top: position2.top },
-      children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            onClick: () => {
-              toggleSessionFavorite(contextMenu2.sessionId);
-              onClose();
-            },
-            className: "w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-text-primary btn-transition hover:bg-bg-hover",
-            children: [
-              isPinned ? /* @__PURE__ */ jsxRuntimeExports.jsx(PinOff, { className: "h-3.5 w-3.5 text-accent-yellow" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Pin, { className: "h-3.5 w-3.5 text-accent-yellow" }),
-              isPinned ? t2("sessionMenu.unpin") : t2("sessionMenu.pinToWorkspace")
-            ]
+  return reactDomExports.createPortal(
+    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "div",
+      {
+        ref: menuRef,
+        role: "menu",
+        "data-shine-floating": "true",
+        className: "fixed z-[10000] min-w-[180px] rounded-lg border border-border bg-bg-secondary py-1 shadow-2xl",
+        style: { left: position2.left, top: position2.top },
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            "button",
+            {
+              onClick: () => {
+                toggleSessionFavorite(contextMenu2.sessionId);
+                onClose();
+              },
+              className: "w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-text-primary btn-transition hover:bg-bg-hover",
+              children: [
+                isPinned ? /* @__PURE__ */ jsxRuntimeExports.jsx(PinOff, { className: "h-3.5 w-3.5 text-accent-yellow" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Pin, { className: "h-3.5 w-3.5 text-accent-yellow" }),
+                isPinned ? t2("sessionMenu.unpin") : t2("sessionMenu.pinToWorkspace")
+              ]
           }
         ),
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -385319,6 +385662,8 @@ function SessionContextMenu({
         )
       ]
     }
+    ),
+    document.body
   );
 }
 const CONTENT_TRUNCATE_LEN = 600;
@@ -385605,6 +385950,7 @@ function DirContextMenu({
 }) {
   const { t: t2 } = useTranslation("layoutDesignLibrarySidebarView");
   const dirMenuRef = reactExports.useRef(null);
+  const [dirPos, setDirPos] = reactExports.useState({ left: dirContextMenu.x, top: dirContextMenu.y });
   const matchesDir = (sessionWorkDir) => {
     const dir = dirContextMenu.workDir;
     if (!dir || !sessionWorkDir) return false;
@@ -385618,13 +385964,32 @@ function DirContextMenu({
     window.addEventListener("mousedown", handleClick);
     return () => window.removeEventListener("mousedown", handleClick);
   }, [onClose]);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-    "div",
-    {
-      ref: dirMenuRef,
-      className: "fixed z-[90] min-w-[160px] rounded-lg border border-border bg-bg-secondary py-1 shadow-2xl",
-      style: { left: dirContextMenu.x, top: dirContextMenu.y },
-      children: [
+  reactExports.useLayoutEffect(() => {
+    const compute = () => {
+      if (!dirMenuRef.current) return;
+      const rect = dirMenuRef.current.getBoundingClientRect();
+      const vw2 = window.innerWidth;
+      const vh2 = window.innerHeight;
+      let left = dirContextMenu.x;
+      let top = dirContextMenu.y;
+      if (left + rect.width > vw2) left = Math.max(0, vw2 - rect.width - 4);
+      if (top + rect.height > vh2) top = Math.max(0, vh2 - rect.height - 4);
+      setDirPos({ left, top });
+    };
+    compute();
+    window.addEventListener("resize", compute);
+    return () => window.removeEventListener("resize", compute);
+  }, [dirContextMenu.x, dirContextMenu.y, dirContextMenu.workDir]);
+  return reactDomExports.createPortal(
+    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "div",
+      {
+        ref: dirMenuRef,
+        role: "menu",
+        "data-shine-floating": "true",
+        className: "fixed z-[10000] min-w-[160px] rounded-lg border border-border bg-bg-secondary py-1 shadow-2xl",
+        style: { left: dirPos.left, top: dirPos.top },
+        children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "button",
           {
@@ -385752,6 +386117,8 @@ function DirContextMenu({
         ] })
       ]
     }
+    ),
+    document.body
   );
 }
 function DeleteConfirmDialog({
@@ -385765,7 +386132,7 @@ function DeleteConfirmDialog({
   const teamInstances = useTeamStore((state2) => state2.teamInstances);
   const teamNames = listActiveTeamsOwnedBySession(sessionId, teamInstances).map((team2) => team2.name).filter(Boolean);
   const warning = shouldConfirmOwnedTeamClose(teamNames) ? buildOwnedTeamCloseMessage({ action: "delete", sessionName, teamNames }) : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-bg-secondary rounded-xl shadow-2xl border border-border w-full max-w-sm p-5", children: [
+  return reactDomExports.createPortal(/* @__PURE__ */ jsxRuntimeExports.jsx("div", { role: "dialog", "aria-modal": true, "data-shine-floating": "true", className: "fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-sm", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-bg-secondary rounded-xl shadow-2xl border border-border w-full max-w-sm p-5", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start gap-3 mb-4", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-9 h-9 rounded-full bg-accent-red/15 flex items-center justify-center flex-shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { className: "w-4.5 h-4.5 text-accent-red" }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
@@ -385819,7 +386186,7 @@ function DeleteConfirmDialog({
         }
       )
     ] })
-  ] }) });
+  ] }) }), document.body);
 }
 function BatchDeleteUndoToast({
   deletedCount,
@@ -387391,7 +387758,7 @@ function ProjectWorkspace() {
   };
   const sidebarOnRight = projectPanelsSwapped;
   const sidebarCollapsed = projectLeftPaneCollapsed;
-  const transitionClass = resizing ? "" : "transition-[width] duration-300 ease-in-out";
+  const transitionClass = "";
   const [sidebarPeek, setSidebarPeek] = reactExports.useState(false);
   const peekTimer = reactExports.useRef();
   const peeking = sidebarCollapsed && sidebarPeek;
@@ -390360,9 +390727,13 @@ function InfoCard$1() {
     ] })
   ] });
 }
+function normalizeSkillCmd$dev(value) {
+  return String(value || "").trim().replace(/^\/+/, "").toLowerCase();
+}
 function MarketSkillCard({
   item,
   installed,
+  builtin = false,
   installing,
   onInstall,
   featured = false
@@ -390371,7 +390742,7 @@ function MarketSkillCard({
   const catLabel = CATEGORY_LABELS[item.category || "general"] || item.category || instance.t("settingsProviderGuideCatalog:skillManager.categories.general");
   const sourceColor = SOURCE_COLORS[item.source || ""] || "";
   const sourceLabel = SOURCE_LABELS[item.source || ""] || "";
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "border border-border rounded-lg px-2.5 py-2 bg-bg-secondary hover:border-accent-blue/30 transition-colors", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "border border-border rounded-lg px-3 py-2.5 bg-bg-secondary hover:border-accent-blue/30 transition-colors", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-2 mb-1", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-w-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 flex-wrap", children: [
@@ -390394,11 +390765,11 @@ function MarketSkillCard({
           item.author && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: item.author }),
           item.version && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "ml-1.5", children: [
             "v",
-            item.version
+            String(item.version).replace(/^v+/i, "")
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0", children: installed ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-accent-green bg-accent-green/10 px-2 py-0.5 rounded-md", children: instance.t("settingsProviderGuideCatalog:skillManager.card.installed") }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0", children: builtin ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "data-testid": "market-skill-builtin-badge", className: "text-caption text-accent-purple bg-accent-purple/10 border border-accent-purple/20 px-2 py-0.5 rounded-md whitespace-nowrap", children: instance.language.startsWith("zh") ? "已内置" : "Built-in" }) : installed ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-accent-green bg-accent-green/10 px-2 py-0.5 rounded-md", children: instance.t("settingsProviderGuideCatalog:skillManager.card.installed") }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
         "button",
         {
           onClick: onInstall,
@@ -390408,7 +390779,7 @@ function MarketSkillCard({
         }
       ) })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption text-text-muted line-clamp-1 mb-1", children: item.description }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption text-text-muted line-clamp-2 mb-1.5", children: item.description }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1 text-tiny flex-wrap", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `px-1 py-px rounded flex-shrink-0 ${catColor}`, children: catLabel }),
       item.type && item.type !== "prompt" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `px-1 py-px rounded flex-shrink-0 ${TYPE_COLORS[item.type] || "bg-bg-hover text-text-secondary"}`, children: item.type }),
@@ -390472,6 +390843,18 @@ function SkillsShMarketplace({ installedSkills, onInstalled }) {
     }
     return set2;
   }, [installedSkills]);
+  const builtinCmdSet = reactExports.useMemo(() => {
+    const set2 = /* @__PURE__ */ new Set();
+    for (const s2 of installedSkills) {
+      if (s2.source !== "builtin") continue;
+      const cmd = normalizeSkillCmd$dev(s2.slashCommand);
+      if (cmd) set2.add(cmd);
+      const stem = normalizeSkillCmd$dev(String(s2.id || "").replace(/^(?:dir:|builtin-|shineai-)/i, ""));
+      if (stem) set2.add(stem);
+    }
+    return set2;
+  }, [installedSkills]);
+  const isBuiltinCommunity = (s2) => Boolean(s2 && builtinCmdSet.has(normalizeSkillCmd$dev(s2.skillId || s2.name)));
   const fetchDetail = async (skill2) => {
     setSelectedSkill(skill2);
     setLoadingDetail(true);
@@ -390731,7 +391114,8 @@ ${skillMdSnippet}
                 ] }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-mono text-text-secondary text-right", children: formatInstalls(skill2.installs) }),
                 (() => {
-                  const isInstalled = installedKeys.has(key2) || successKeys.has(key2);
+                  const isBuiltin = isBuiltinCommunity(skill2);
+                  const isInstalled = !isBuiltin && (installedKeys.has(key2) || successKeys.has(key2));
                   const isInstalling = installingKeys.has(key2);
                   return /* @__PURE__ */ jsxRuntimeExports.jsx(
                     "button",
@@ -390740,9 +391124,9 @@ ${skillMdSnippet}
                         e3.stopPropagation();
                         handleInstall(skill2);
                       },
-                      disabled: isInstalling || isInstalled,
-                      className: `px-2 py-1 text-xs rounded transition-colors ${isInstalled ? "bg-accent-green/20 text-accent-green border border-accent-green/30" : isInstalling ? "bg-bg-hover text-text-muted border border-border" : "bg-accent-blue/20 text-accent-blue border border-accent-blue/30 hover:bg-accent-blue/30"}`,
-                      children: isInstalled ? instance.t("settingsProviderGuideCatalog:skillManager.leaderboard.installedShort") : isInstalling ? "..." : instance.t("settingsProviderGuideCatalog:skillManager.actions.install")
+                      disabled: isInstalling || isInstalled || isBuiltin,
+                      className: `px-2 py-1 text-xs rounded transition-colors ${isBuiltin ? "bg-accent-purple/15 text-accent-purple border border-accent-purple/30" : isInstalled ? "bg-accent-green/20 text-accent-green border border-accent-green/30" : isInstalling ? "bg-bg-hover text-text-muted border border-border" : "bg-accent-blue/20 text-accent-blue border border-accent-blue/30 hover:bg-accent-blue/30"}`,
+                      children: isBuiltin ? (instance.language.startsWith("zh") ? "已内置" : "Built-in") : isInstalled ? instance.t("settingsProviderGuideCatalog:skillManager.leaderboard.installedShort") : isInstalling ? "..." : instance.t("settingsProviderGuideCatalog:skillManager.actions.install")
                     }
                   );
                 })()
@@ -390777,16 +391161,17 @@ ${skillMdSnippet}
           ] }),
           classification && (() => {
             const key2 = skillKey(selectedSkill);
+            const isBuiltin = isBuiltinCommunity(selectedSkill);
             const isInstalling = installingKeys.has(key2);
-            const isInstalled = installedKeys.has(key2) || successKeys.has(key2);
-            const disabled = classification.method === "unknown" || isInstalling || isInstalled;
+            const isInstalled = !isBuiltin && (installedKeys.has(key2) || successKeys.has(key2));
+            const disabled = classification.method === "unknown" || isInstalling || isInstalled || isBuiltin;
             return /* @__PURE__ */ jsxRuntimeExports.jsx(
               "button",
               {
                 onClick: () => handleInstall(selectedSkill),
                 disabled,
-                className: `mt-2 w-full px-2 py-1.5 text-xs rounded transition-colors ${isInstalled ? "bg-accent-green/20 text-accent-green border border-accent-green/30" : disabled ? "bg-bg-hover text-text-muted border border-border cursor-not-allowed" : classification.method === "npx" ? "bg-accent-yellow/20 text-accent-yellow border border-accent-yellow/30 hover:bg-accent-yellow/30" : "bg-accent-blue/20 text-accent-blue border border-accent-blue/30 hover:bg-accent-blue/30"}`,
-                children: isInstalled ? instance.t("settingsProviderGuideCatalog:skillManager.actions.installed") : isInstalling ? instance.t("settingsProviderGuideCatalog:skillManager.actions.installing") : classification.method === "npx" ? instance.t("settingsProviderGuideCatalog:skillManager.actions.installNpx") : classification.method === "unknown" ? instance.t("settingsProviderGuideCatalog:skillManager.actions.cannotAutoInstall") : instance.t("settingsProviderGuideCatalog:skillManager.actions.install")
+                className: `mt-2 w-full px-2 py-1.5 text-xs rounded transition-colors ${isBuiltin ? "bg-accent-purple/15 text-accent-purple border border-accent-purple/30 cursor-default" : isInstalled ? "bg-accent-green/20 text-accent-green border border-accent-green/30" : disabled ? "bg-bg-hover text-text-muted border border-border cursor-not-allowed" : classification.method === "npx" ? "bg-accent-yellow/20 text-accent-yellow border border-accent-yellow/30 hover:bg-accent-yellow/30" : "bg-accent-blue/20 text-accent-blue border border-accent-blue/30 hover:bg-accent-blue/30"}`,
+                children: isBuiltin ? (instance.language.startsWith("zh") ? "已内置（无需重复安装）" : "Built-in") : isInstalled ? instance.t("settingsProviderGuideCatalog:skillManager.actions.installed") : isInstalling ? instance.t("settingsProviderGuideCatalog:skillManager.actions.installing") : classification.method === "npx" ? instance.t("settingsProviderGuideCatalog:skillManager.actions.installNpx") : classification.method === "unknown" ? instance.t("settingsProviderGuideCatalog:skillManager.actions.cannotAutoInstall") : instance.t("settingsProviderGuideCatalog:skillManager.actions.install")
               }
             );
           })(),
@@ -390948,10 +391333,10 @@ const SKILL_SORT_OPTIONS = [
 ];
 const SKILL_PROVIDER_OPTIONS = [
   { value: "all", label: instance.t("settingsProviderGuideCatalog:skillManager.market.all") },
-  { value: "claude", label: "Claude" },
+  { value: "claude-code", label: "Claude" },
   { value: "codex", label: "Codex" },
-  { value: "gemini", label: "Gemini" },
-  { value: "openai", label: "OpenAI" }
+  { value: "gemini-cli", label: "Gemini" },
+  { value: "openai-api", label: "OpenAI" }
 ];
 function MarketplaceTab({ installedSkills, onInstalled }) {
   const [items, setItems] = reactExports.useState([]);
@@ -390970,7 +391355,14 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
   const [packRunning, setPackRunning] = reactExports.useState(null);
   const [packResult, setPackResult] = reactExports.useState(null);
   const packMenuRef = reactExports.useRef(null);
-  const installedIds = new Set(installedSkills.map((s2) => s2.id));
+  const builtinSkillsList = installedSkills.filter((s2) => s2.source === "builtin");
+  const userSkillsList = installedSkills.filter((s2) => s2.source !== "builtin");
+  const builtinCmds = new Set(builtinSkillsList.map((s2) => normalizeSkillCmd$dev(s2.slashCommand)).filter(Boolean));
+  const builtinIds = new Set(builtinSkillsList.map((s2) => s2.id));
+  const userIds = new Set(userSkillsList.map((s2) => s2.id));
+  const userCmds = new Set(userSkillsList.map((s2) => normalizeSkillCmd$dev(s2.slashCommand)).filter(Boolean));
+  const isBuiltinItem = (item) => builtinIds.has(item.id) || Boolean(item.slashCommand && builtinCmds.has(normalizeSkillCmd$dev(item.slashCommand)));
+  const isUserInstalledItem = (item) => successIds.has(item.id) || userIds.has(item.id) || Boolean(item.slashCommand && userCmds.has(normalizeSkillCmd$dev(item.slashCommand)));
   reactExports.useEffect(() => {
     fetchMarket();
   }, []);
@@ -391043,7 +391435,7 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
         failed2.push({ name: id2, reason: instance.t("settingsProviderGuideCatalog:skillManager.market.notFoundInMarket") });
       }
       for (const item of found) {
-        if (installedIds.has(item.id) || successIds.has(item.id)) {
+        if (isBuiltinItem(item) || isUserInstalledItem(item)) {
           skipped.push(item.name);
           continue;
         }
@@ -391083,7 +391475,7 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
         (s2) => s2?.toLowerCase().includes(searchQ.toLowerCase())
       );
       const matchProvider = filterProvider === "all" || item.compatibleProviders === "all" || Array.isArray(item.compatibleProviders) && item.compatibleProviders.includes(filterProvider);
-      const matchInstalled = !onlyInstalled || installedIds.has(item.id) || successIds.has(item.id);
+      const matchInstalled = !onlyInstalled || isBuiltinItem(item) || isUserInstalledItem(item);
       return matchCat && matchSource && matchFeatured && matchSearch && matchProvider && matchInstalled;
     });
     result2 = [...result2].sort((a2, b2) => {
@@ -391091,8 +391483,8 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
       if (sortBy2 === "recent") return (b2.updatedAt || "").localeCompare(a2.updatedAt || "");
       if (sortBy2 === "az") return a2.name.localeCompare(b2.name);
       if (sortBy2 === "installed") {
-        const aInst = installedIds.has(a2.id) || successIds.has(a2.id) ? 1 : 0;
-        const bInst = installedIds.has(b2.id) || successIds.has(b2.id) ? 1 : 0;
+        const aInst = isBuiltinItem(a2) || isUserInstalledItem(a2) ? 1 : 0;
+        const bInst = isBuiltinItem(b2) || isUserInstalledItem(b2) ? 1 : 0;
         if (bInst !== aInst) return bInst - aInst;
         return (b2.downloads ?? 0) - (a2.downloads ?? 0);
       }
@@ -391133,7 +391525,7 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
         activeSort: sortBy2,
         onSortChange: (v2) => setSortBy(v2),
         extraFilters: /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted", children: "Model Service:" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "适用模型：" : "Provider:" }),
           SKILL_PROVIDER_OPTIONS.map((p2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
             {
@@ -391166,7 +391558,7 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
           )
         ] }),
         rightSlot: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 flex-shrink-0", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-accent-green bg-accent-green/10 px-2 py-1 rounded-md whitespace-nowrap", children: instance.t("settingsProviderGuideCatalog:skillManager.market.installedCount", { count: installedIds.size }) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-accent-green bg-accent-green/10 px-2 py-1 rounded-md whitespace-nowrap", children: instance.t("settingsProviderGuideCatalog:skillManager.market.installedCount", { count: items.filter((i2) => isUserInstalledItem(i2)).length }) }),
           items.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative", ref: packMenuRef, children: [
             /* @__PURE__ */ jsxRuntimeExports.jsxs(
               "button",
@@ -391259,11 +391651,12 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
           children: instance.t("settingsProviderGuideCatalog:skillManager.market.clearFeatured")
         }
       )
-    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 overflow-y-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-3 gap-2", children: filtered.map((item) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 overflow-y-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3", children: filtered.map((item) => /* @__PURE__ */ jsxRuntimeExports.jsx(
       MarketSkillCard,
       {
         item,
-        installed: installedIds.has(item.id) || successIds.has(item.id),
+        installed: isUserInstalledItem(item),
+        builtin: isBuiltinItem(item),
         installing: installingIds.has(item.id),
         onInstall: () => handleInstall(item),
         featured: isFeaturedSkill(item.id)
@@ -391277,10 +391670,14 @@ function MarketplaceTab({ installedSkills, onInstalled }) {
     ] }) })
   ] });
 }
-function SkillManager() {
+function SkillManager({ initialTab = "mine" } = {}) {
   const { t: t2 } = useTranslation("settingsProviderGuideCatalog");
+  const { t: tBuiltin } = useTranslation("screenshare");
   const { skills: skills2, loading: loading2, error: error2, fetchAll, create: create3, update: update2, remove: remove2, toggle, clearError, packageRoots, childrenByPackage, uninstallPackage } = useSkillStore();
-  const [mainTab, setMainTab] = reactExports.useState("mine");
+  const [mainTab, setMainTab] = reactExports.useState(initialTab);
+  reactExports.useEffect(() => {
+    setMainTab(initialTab);
+  }, [initialTab]);
   const [marketSubTab, setMarketSubTab] = reactExports.useState("official");
   const [activeType, setActiveType] = reactExports.useState("all");
   const [showEditor, setShowEditor] = reactExports.useState(false);
@@ -391292,11 +391689,23 @@ function SkillManager() {
   const [expandedPackages, setExpandedPackages] = reactExports.useState(/* @__PURE__ */ new Set());
   const [importMessage, setImportMessage] = reactExports.useState(null);
   const [searchQuery, setSearchQuery] = reactExports.useState("");
+  const [dirBuiltins, setDirBuiltins] = reactExports.useState([]);
+  const [builtinSearch, setBuiltinSearch] = reactExports.useState("");
+  const [togglingBuiltinIds, setTogglingBuiltinIds] = reactExports.useState({});
+  const [builtinReinstallStates, setBuiltinReinstallStates] = reactExports.useState({});
+  const [cleaningDuplicates, setCleaningDuplicates] = reactExports.useState(false);
+  const loadDirBuiltins = reactExports.useCallback(async () => {
+    try {
+      const res = await window.shineAI?.skill?.listBuiltin?.();
+      if (res?.success && Array.isArray(res.data)) setDirBuiltins(res.data);
+    } catch {}
+  }, []);
   const [enabledFilter, setEnabledFilter] = reactExports.useState("all");
   const [providerFilter, setProviderFilter] = reactExports.useState("all");
   const importMenuRef = reactExports.useRef(null);
   reactExports.useEffect(() => {
     fetchAll();
+    void loadDirBuiltins();
   }, []);
   reactExports.useEffect(() => {
     if (!showImportMenu) return;
@@ -391349,26 +391758,137 @@ function SkillManager() {
       setImportMessage({ type: "error", text: e3.message || t2("skillManager.importDialog.errorImportFailed") });
     }
   };
+  const userSkills = reactExports.useMemo(() => skills2.filter((s2) => s2.source !== "builtin"), [skills2]);
+  const builtinDbSkills = reactExports.useMemo(() => skills2.filter((s2) => s2.source === "builtin"), [skills2]);
+  const userRootSkills = reactExports.useMemo(() => userSkills.filter((s2) => !s2.packageId || s2.isPackageRoot), [userSkills]);
+  const duplicateUserSkills = reactExports.useMemo(() => {
+    const builtinCmds = new Set(builtinDbSkills.map((s2) => normalizeSkillCmd$dev(s2.slashCommand)).filter(Boolean));
+    const builtinStems = new Set(builtinDbSkills.map((s2) => normalizeSkillCmd$dev(String(s2.id || "").replace(/^(?:dir:|builtin-|shineai-)/i, ""))).filter(Boolean));
+    const seenUserCmds = /* @__PURE__ */ new Set();
+    const dupes = [];
+    for (const s2 of userRootSkills) {
+      const cmd = normalizeSkillCmd$dev(s2.slashCommand);
+      const stem = normalizeSkillCmd$dev(String(s2.id || "").replace(/^(?:dir:|builtin-|shineai-)/i, ""));
+      if ((cmd && builtinCmds.has(cmd)) || (stem && builtinStems.has(stem))) {
+        dupes.push(s2);
+        continue;
+      }
+      if (cmd) {
+        if (seenUserCmds.has(cmd)) dupes.push(s2);
+        else seenUserCmds.add(cmd);
+      }
+    }
+    return dupes;
+  }, [builtinDbSkills, userRootSkills]);
+  const mergedBuiltinSkills = reactExports.useMemo(() => {
+    const byKey = /* @__PURE__ */ new Map();
+    for (const s2 of builtinDbSkills) {
+      const key = normalizeSkillCmd$dev(s2.slashCommand) || s2.id;
+      byKey.set(key, {
+        ...s2,
+        version: String(s2.version || "").replace(/^v+/i, "")
+      });
+    }
+    for (const d2 of dirBuiltins) {
+      const cmd = normalizeSkillCmd$dev(d2.slashCommand || String(d2.id || "").replace(/^dir:/i, ""));
+      const key = cmd || d2.id;
+      const existing = byKey.get(key) || (d2.id ? [...byKey.values()].find((v2) => v2.id === d2.id) : null);
+      const cleanVer = String(d2.version || existing?.version || "").replace(/^v+/i, "");
+      if (existing) {
+        byKey.set(key, {
+          ...existing,
+          version: cleanVer && cleanVer !== "unknown" ? cleanVer : existing.version || "",
+          resourcePath: d2.resourcePath || existing.resourcePath,
+          reinstallId: d2.id || existing.id
+        });
+      } else {
+        byKey.set(key, {
+          ...d2,
+          source: "builtin",
+          version: cleanVer && cleanVer !== "unknown" ? cleanVer : "",
+          reinstallId: d2.id
+        });
+      }
+    }
+    return [...byKey.values()].sort((a2, b2) => String(a2.name || "").localeCompare(String(b2.name || "")));
+  }, [builtinDbSkills, dirBuiltins]);
+  const filteredBuiltinSkills = reactExports.useMemo(() => {
+    const q2 = builtinSearch.trim().toLowerCase();
+    if (!q2) return mergedBuiltinSkills;
+    return mergedBuiltinSkills.filter((s2) => [s2.name, s2.description, s2.slashCommand, s2.id].some((v2) => String(v2 || "").toLowerCase().includes(q2)));
+  }, [mergedBuiltinSkills, builtinSearch]);
+  const handleCleanupDuplicates = async () => {
+    if (cleaningDuplicates) return;
+    setCleaningDuplicates(true);
+    try {
+      const res = await window.development?.skills?.cleanupDuplicates?.();
+      if (res?.success) {
+        await fetchAll();
+        await loadDirBuiltins();
+        setImportMessage({
+          type: "success",
+          text: instance.language.startsWith("zh") ? `已清理 ${res.removed || 0} 个重复技能` : `Cleaned ${res.removed || 0} duplicate skills`
+        });
+      } else {
+        setImportMessage({ type: "error", text: res?.error || (instance.language.startsWith("zh") ? "清理失败" : "Cleanup failed") });
+      }
+    } catch (e3) {
+      setImportMessage({ type: "error", text: e3.message || "Cleanup failed" });
+    } finally {
+      setCleaningDuplicates(false);
+    }
+  };
+  const handleToggleBuiltin = async (skill2, enabled) => {
+    setTogglingBuiltinIds((prev) => ({ ...prev, [skill2.id]: true }));
+    try {
+      await toggle(skill2.id, enabled);
+      await fetchAll();
+      await loadDirBuiltins();
+    } finally {
+      setTogglingBuiltinIds((prev) => {
+        const next2 = { ...prev };
+        delete next2[skill2.id];
+        return next2;
+      });
+    }
+  };
+  const handleReinstallBuiltin = async (skill2) => {
+    const targetId = skill2.reinstallId || skill2.id;
+    setBuiltinReinstallStates((prev) => ({ ...prev, [skill2.id]: "loading" }));
+    try {
+      const result2 = await window.shineAI?.skill?.reinstallBuiltin?.(targetId);
+      if (result2?.success) {
+        await fetchAll();
+        await loadDirBuiltins();
+        setBuiltinReinstallStates((prev) => ({ ...prev, [skill2.id]: "success" }));
+        window.setTimeout(() => setBuiltinReinstallStates((prev) => ({ ...prev, [skill2.id]: "idle" })), 1800);
+      } else {
+        setBuiltinReinstallStates((prev) => ({ ...prev, [skill2.id]: "error" }));
+        setImportMessage({ type: "error", text: result2?.error || tBuiltin("builtinSkills.reinstallFailed", { name: skill2.name }) });
+      }
+    } catch (err) {
+      setBuiltinReinstallStates((prev) => ({ ...prev, [skill2.id]: "error" }));
+      setImportMessage({ type: "error", text: err.message || tBuiltin("builtinSkills.reinstallFailed", { name: skill2.name }) });
+    }
+  };
   const skillTypeCounts = reactExports.useMemo(() => {
-    const base = skills2.filter((s2) => !s2.packageId || s2.isPackageRoot);
+    const base = userRootSkills;
     return {
       all: base.length,
-      builtin: base.filter((s2) => s2.source === "builtin").length,
       package: base.filter((s2) => s2.isPackageRoot === true).length,
       prompt: base.filter((s2) => s2.type === "prompt").length,
       orchestration: base.filter((s2) => s2.type === "orchestration").length,
       native: base.filter((s2) => s2.type === "native").length,
       autoGenerated: base.filter((s2) => s2.autoGenerated).length
     };
-  }, [skills2]);
+  }, [userRootSkills]);
   const filteredSkills = reactExports.useMemo(() => {
-    return skills2.filter((s2) => {
+    return userSkills.filter((s2) => {
       if (s2.packageId && !s2.isPackageRoot) return false;
       if (activeType !== "all") {
-        if (activeType === "builtin" && s2.source !== "builtin") return false;
-        else if (activeType === "package" && !s2.isPackageRoot) return false;
+        if (activeType === "package" && !s2.isPackageRoot) return false;
         else if (activeType === "autoGenerated" && !s2.autoGenerated) return false;
-        else if (activeType !== "builtin" && activeType !== "package" && activeType !== "autoGenerated" && s2.type !== activeType) return false;
+        else if (activeType !== "package" && activeType !== "autoGenerated" && s2.type !== activeType) return false;
       }
       if (searchQuery.trim()) {
         const q2 = searchQuery.trim().toLowerCase();
@@ -391382,7 +391902,7 @@ function SkillManager() {
       }
       return true;
     });
-  }, [skills2, activeType, searchQuery, enabledFilter, providerFilter]);
+  }, [userSkills, activeType, searchQuery, enabledFilter, providerFilter]);
   const isSkillFiltering = searchQuery.trim() !== "" || enabledFilter !== "all" || providerFilter !== "all";
   const togglePackageExpand = (pkgId) => {
     setExpandedPackages((prev) => {
@@ -391492,15 +392012,28 @@ function SkillManager() {
         )
       ] })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-1 mb-4 border-b border-border flex-shrink-0", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "skills-main-tabs", className: "flex gap-1 mb-4 border-b border-border flex-shrink-0", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
         {
           onClick: () => setMainTab("mine"),
+          "data-testid": "skills-tab-mine",
           className: `px-4 py-2 text-sm font-medium transition-colors ${mainTab === "mine" ? "text-accent-blue border-b-2 border-accent-blue -mb-px" : "text-text-muted hover:text-text-secondary"}`,
           children: [
             t2("skillManager.tabMine"),
-            skills2.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-1.5 text-xs bg-bg-hover text-text-muted px-1.5 py-0.5 rounded-full", children: skills2.length })
+            userRootSkills.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-1.5 text-xs bg-bg-hover text-text-muted px-1.5 py-0.5 rounded-full", children: userRootSkills.length })
+          ]
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "button",
+        {
+          onClick: () => setMainTab("builtin"),
+          "data-testid": "skills-tab-builtin",
+          className: `px-4 py-2 text-sm font-medium transition-colors ${mainTab === "builtin" ? "text-accent-blue border-b-2 border-accent-blue -mb-px" : "text-text-muted hover:text-text-secondary"}`,
+          children: [
+            instance.language.startsWith("zh") ? "内置技能" : "Built-in",
+            mergedBuiltinSkills.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-1.5 text-xs bg-bg-hover text-text-muted px-1.5 py-0.5 rounded-full", children: mergedBuiltinSkills.length })
           ]
         }
       ),
@@ -391508,13 +392041,31 @@ function SkillManager() {
         "button",
         {
           onClick: () => setMainTab("market"),
+          "data-testid": "skills-tab-market",
           className: `px-4 py-2 text-sm font-medium transition-colors flex items-center gap-1.5 ${mainTab === "market" ? "text-accent-blue border-b-2 border-accent-blue -mb-px" : "text-text-muted hover:text-text-secondary"}`,
           children: t2("skillManager.tabMarket")
         }
       )
     ] }),
     mainTab === "mine" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(InfoCard$1, {}),
+      duplicateUserSkills.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "duplicate-skills-banner", className: "mb-3 px-3.5 py-2.5 rounded-lg border border-accent-yellow/30 bg-accent-yellow/10 flex items-center justify-between gap-3 flex-shrink-0", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-text-secondary leading-relaxed", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium text-text-primary", children: instance.language.startsWith("zh") ? `检测到 ${duplicateUserSkills.length} 个与内置重复的技能：` : `Found ${duplicateUserSkills.length} duplicate skills matching built-ins: ` }),
+          duplicateUserSkills.slice(0, 4).map((s2) => s2.name).join("、"),
+          duplicateUserSkills.length > 4 ? "…" : ""
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            "data-testid": "cleanup-duplicate-skills-btn",
+            onClick: () => { void handleCleanupDuplicates(); },
+            disabled: cleaningDuplicates,
+            className: "px-3 py-1.5 text-xs font-medium rounded-md bg-accent-yellow/20 text-accent-yellow border border-accent-yellow/40 hover:bg-accent-yellow/30 transition-colors whitespace-nowrap disabled:opacity-50",
+            children: cleaningDuplicates ? (instance.language.startsWith("zh") ? "清理中..." : "Cleaning...") : (instance.language.startsWith("zh") ? `一键清理重复 (${duplicateUserSkills.length})` : `Remove duplicates (${duplicateUserSkills.length})`)
+          }
+        )
+      ] }),
       importMessage && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `mb-3 px-3 py-2 rounded-md text-sm flex items-center justify-between flex-shrink-0 ${importMessage.type === "success" ? "bg-accent-green/10 border border-accent-green/30 text-accent-green" : "bg-accent-red/10 border border-accent-red/30 text-accent-red"}`, children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: importMessage.text }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => setImportMessage(null), className: "ml-2 hover:opacity-70", children: "✕" })
@@ -391529,7 +392080,7 @@ function SkillManager() {
           search: searchQuery,
           onSearchChange: setSearchQuery,
           placeholder: t2("skillManager.searchPlaceholder"),
-          categories: SKILL_TYPES.map((t22) => ({ value: t22.id, label: t22.label, count: skillTypeCounts[t22.id] })),
+          categories: SKILL_TYPES.filter((t22) => t22.id !== "builtin").map((t22) => ({ value: t22.id, label: t22.label, count: skillTypeCounts[t22.id] })),
           activeCategory: activeType,
           onCategoryChange: setActiveType,
           extraFilters: /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
@@ -391544,7 +392095,7 @@ function SkillManager() {
               v2
             )),
             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mx-1", children: "|" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mr-1", children: "Model Service:" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mr-1", children: instance.language.startsWith("zh") ? "适用模型：" : "Provider:" }),
             ["all", "claude-code", "codex", "gemini-cli", "iflow", "mimo", "grok", "kimi-code", "opencode"].map((v2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
               "button",
               {
@@ -391661,6 +392212,66 @@ function SkillManager() {
           skill2.id
         );
       }) })
+    ] }),
+    mainTab === "builtin" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between gap-3 mb-4 flex-shrink-0", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "input",
+          {
+            type: "text",
+            "data-testid": "builtin-skills-search",
+            value: builtinSearch,
+            onChange: (e3) => setBuiltinSearch(e3.target.value),
+            placeholder: instance.language.startsWith("zh") ? "搜索内置技能或斜杠命令..." : "Search built-in skills or /command...",
+            className: "flex-1 min-w-[220px] max-w-md px-3 py-1.5 text-sm bg-bg-secondary border border-border rounded-md text-text-primary placeholder-text-muted focus:outline-none focus:border-accent-blue"
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted", children: instance.language.startsWith("zh") ? `共 ${mergedBuiltinSkills.length} 项 · 已启用 ${mergedBuiltinSkills.filter((s2) => s2.isEnabled).length} 项` : `${mergedBuiltinSkills.filter((s2) => s2.isEnabled).length} / ${mergedBuiltinSkills.length} enabled` })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 overflow-y-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-3 pb-2", children: filteredBuiltinSkills.map((skill2) => {
+        const cleanVer = String(skill2.version || "").replace(/^v+/i, "");
+        const toggleBusy = Boolean(togglingBuiltinIds[skill2.id]);
+        const reinstallState = builtinReinstallStates[skill2.id] || "idle";
+        return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "builtin-skill-card", className: `rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${skill2.isEnabled ? "border-border bg-bg-secondary/50" : "border-border/70 bg-bg-tertiary/60 opacity-75"}`, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5 min-w-0", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-medium text-text-primary truncate", children: skill2.name }),
+                skill2.slashCommand && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-tiny font-mono text-accent-blue bg-accent-blue/10 px-1.5 py-0.5 rounded border border-accent-blue/20", children: [
+                  "/",
+                  skill2.slashCommand
+                ] }),
+                cleanVer && cleanVer !== "unknown" && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "rounded-full border border-accent-blue/20 bg-accent-blue/10 px-2 py-0.5 text-caption font-medium text-accent-blue", children: [
+                  "v",
+                  cleanVer
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                SemanticSwitch,
+                {
+                  checked: Boolean(skill2.isEnabled),
+                  onChange: (enabled) => { void handleToggleBuiltin(skill2, enabled); },
+                  size: "sm",
+                  color: "blue",
+                  disabled: toggleBusy || reinstallState === "loading",
+                  label: skill2.name
+                }
+              )
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1.5 text-xs leading-relaxed text-text-muted line-clamp-2", children: skill2.description || tBuiltin("builtinSkills.noDescription") })
+          ] }),
+          skill2.resourcePath && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center justify-end pt-1 border-t border-border/50", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              onClick: () => { void handleReinstallBuiltin(skill2); },
+              disabled: toggleBusy || reinstallState === "loading",
+              className: `px-2.5 py-1 text-xs rounded-md border transition-colors ${reinstallState === "success" ? "border-accent-green/30 bg-accent-green/10 text-accent-green" : "border-border bg-bg-hover text-text-secondary hover:text-text-primary"}`,
+              children: reinstallState === "loading" ? tBuiltin("builtinSkills.reinstalling") : reinstallState === "success" ? tBuiltin("builtinSkills.reinstalled") : tBuiltin("builtinSkills.reinstall")
+            }
+          ) })
+        ] }, skill2.id);
+      }) }) })
     ] }),
     mainTab === "market" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-1 mb-4 border-b border-border flex-shrink-0", children: [
@@ -398961,7 +399572,7 @@ function useProviderFilters({
   };
 }
 const CLI_FALLBACK_NOTE = instance.t("rendererMisc:providerTesting.cliFallbackNote");
-const TEST_WATCHDOG_MS = 12e3;
+const TEST_WATCHDOG_MS = 32e3;
 const CODEX_TEST_WATCHDOG_MS = 45e3;
 const TEST_WATCHDOG_MESSAGE = instance.t("rendererMisc:providerTesting.watchdogTimeout");
 function hasCliFallback(adapterType) {
@@ -399030,6 +399641,85 @@ function canRealRequest(adapterType, apiKey, apiBaseUrl, model2) {
   }
   return true;
 }
+async function probeCliReadiness({ id, adapterType, command: command2, executablePath, nodeVersion }) {
+  const cliApi = window.shineAI?.provider;
+  if (!cliApi) return { ready: false };
+  if (id && typeof cliApi.getLocalCliStatus === "function") {
+    try {
+      const list = await cliApi.getLocalCliStatus({ providerIds: [id], force: true });
+      const match = Array.isArray(list) ? list.find((item) => item?.providerId === id) : void 0;
+      if (match?.state === "available") {
+        return { ready: true, resolvedPath: match.resolvedPath, version: match.version };
+      }
+      if (match?.reason || match?.state === "invalid") {
+        return { ready: false, error: match.reason || match.resolvedPath };
+      }
+    } catch {}
+  }
+  if (adapterType === "claude-sdk" && typeof cliApi.testExecutable === "function") {
+    const res = await cliApi.testExecutable(executablePath);
+    return { ready: !!res?.found, resolvedPath: res?.path, error: res?.error };
+  }
+  if (!id && (adapterType === "codex-appserver" || adapterType === "claude-sdk") && typeof cliApi.getLocalCliStatus === "function") {
+    try {
+      const list = await cliApi.getLocalCliStatus({ force: true });
+      const match = Array.isArray(list) ? list.find((item) => item?.resolvedPath && item?.state === "available" && item?.command === (adapterType === "claude-sdk" ? "claude" : "codex")) : void 0;
+      if (match) return { ready: true, resolvedPath: match.resolvedPath, version: match.version };
+    } catch {}
+  }
+  if (command2 && typeof cliApi.checkCli === "function") {
+    const res = await cliApi.checkCli(command2, nodeVersion);
+    return { ready: !!res?.found, resolvedPath: res?.path, error: res?.reason };
+  }
+  return { ready: false };
+}
+async function executeProviderTest({ id, adapterType, apiKey, apiBaseUrl, model: model2, command: command2, executablePath, nodeVersion }) {
+  const zh = instance.language.startsWith("zh");
+  if (canRealRequest(adapterType, apiKey, apiBaseUrl, model2)) {
+    const result2 = await window.shineAI.provider.testApi({ adapterType, apiBaseUrl, apiKey, model: model2 });
+    if (result2?.success || !hasCliFallback(adapterType)) {
+      return buildApiState(result2);
+    }
+    const cliInfo = await probeCliReadiness({ id, adapterType, command: command2, executablePath, nodeVersion });
+    if (cliInfo.ready) {
+      const cliNote = zh
+        ? "直连接口探测未通（" + (result2.message || "超时或网关不兼容") + "）；但内置/本机 CLI 引擎已就绪（对话实际走引擎本身）"
+        : "Direct API probe failed (" + (result2.message || "timeout or gateway mismatch") + "); local/bundled CLI engine is ready (chat uses the engine)";
+      return buildState("warning", cliNote, {
+        mode: "cli-fallback",
+        category: result2.category,
+        httpStatus: result2.httpStatus,
+        latencyMs: result2.latencyMs
+      });
+    }
+    return buildApiState(result2);
+  }
+  if (hasCliFallback(adapterType)) {
+    const cliInfo = await probeCliReadiness({ id, adapterType, command: command2, executablePath, nodeVersion });
+    if (cliInfo.ready) {
+      const label = cliInfo.resolvedPath || command2 || adapterType;
+      const versionTag = cliInfo.version ? ` v${cliInfo.version}` : "";
+      return buildState("warning", `${CLI_FALLBACK_NOTE}：${label}${versionTag}`, {
+        mode: "cli-fallback",
+        category: "config-incomplete"
+      });
+    }
+    if (cliInfo.error) {
+      return buildState("error", cliInfo.error, {
+        mode: "cli-fallback",
+        category: "cli-missing"
+      });
+    }
+    return buildState("warning", `${CLI_FALLBACK_NOTE}：${instance.t("rendererMisc:providerTesting.cliFallbackIncomplete")}`, {
+      mode: "cli-fallback",
+      category: "config-incomplete"
+    });
+  }
+  return buildState("error", instance.t("rendererMisc:providerTesting.allFieldsRequired"), {
+    mode: "real-request",
+    category: "config-incomplete"
+  });
+}
 function useProviderTesting({ draft }) {
   const [detailTest, setDetailTest] = reactExports.useState({ status: "idle" });
   const [cardTests, setCardTests] = reactExports.useState({});
@@ -399044,44 +399734,20 @@ function useProviderTesting({ draft }) {
       detailSeqRef.current += 1;
       setDetailTest(buildState("error", TEST_WATCHDOG_MESSAGE, { category: "network" }));
     }, adapterType === "codex-appserver" ? CODEX_TEST_WATCHDOG_MS : TEST_WATCHDOG_MS);
-    const apiKey = hasText$1(draft.apiKey) ? draft.apiKey.trim() : "";
-    const apiBaseUrl = hasText$1(draft.apiBaseUrl) ? draft.apiBaseUrl.trim() : "";
-    const model2 = hasText$1(draft.defaultModel) ? draft.defaultModel.trim() : "";
-    const command2 = hasText$1(draft.command) ? draft.command.trim() : "";
-    const executablePath = hasText$1(draft.executablePath) ? draft.executablePath.trim() : void 0;
     const apply2 = (state2) => {
       if (detailSeqRef.current !== seq) return;
       setDetailTest(state2);
     };
     try {
-      if (canRealRequest(adapterType, apiKey, apiBaseUrl, model2)) {
-        const result2 = await window.shineAI.provider.testApi({ adapterType, apiBaseUrl, apiKey, model: model2 });
-        apply2(buildApiState(result2));
-        return;
-      }
-      if (adapterType === "claude-sdk") {
-        const result2 = await window.shineAI.provider.testExecutable(executablePath);
-        apply2(buildClaudeCliState(result2, "config-incomplete"));
-        return;
-      }
-      if (command2) {
-        const result2 = await window.shineAI.provider.checkCli(
-          command2,
-          hasText$1(draft.nodeVersion) ? draft.nodeVersion.trim() : void 0
-        );
-        apply2(buildCommandCliState(result2, command2, "config-incomplete"));
-        return;
-      }
-      if (!hasCliFallback(adapterType)) {
-        apply2(buildState("error", instance.t("rendererMisc:providerTesting.allFieldsRequired"), {
-          mode: "real-request",
-          category: "config-incomplete"
-        }));
-        return;
-      }
-      apply2(buildState("warning", `${CLI_FALLBACK_NOTE}：${instance.t("rendererMisc:providerTesting.cliFallbackIncomplete")}`, {
-        mode: "cli-fallback",
-        category: "config-incomplete"
+      apply2(await executeProviderTest({
+        id: hasText$1(draft.id) ? draft.id.trim() : void 0,
+        adapterType,
+        apiKey: hasText$1(draft.apiKey) ? draft.apiKey.trim() : "",
+        apiBaseUrl: hasText$1(draft.apiBaseUrl) ? draft.apiBaseUrl.trim() : "",
+        model: hasText$1(draft.defaultModel) ? draft.defaultModel.trim() : "",
+        command: hasText$1(draft.command) ? draft.command.trim() : "",
+        executablePath: hasText$1(draft.executablePath) ? draft.executablePath.trim() : void 0,
+        nodeVersion: hasText$1(draft.nodeVersion) ? draft.nodeVersion.trim() : void 0
       }));
     } catch (error2) {
       apply2(buildState("error", toErrorMessage(error2, instance.t("rendererMisc:providerTesting.testFailed")), { category: "unknown" }));
@@ -399103,6 +399769,7 @@ function useProviderTesting({ draft }) {
         message: instance.t("rendererMisc:providerTesting.checking")
       }
     }));
+    const adapterType = normalizeProviderAdapterType(provider2.adapterType, "openai-api");
     const watchdog = window.setTimeout(() => {
       if (cardSeqRef.current[provider2.id] !== seq) return;
       cardSeqRef.current[provider2.id] += 1;
@@ -399110,7 +399777,7 @@ function useProviderTesting({ draft }) {
         ...current,
         [provider2.id]: buildState("error", TEST_WATCHDOG_MESSAGE, { category: "network" })
       }));
-    }, normalizeProviderAdapterType(provider2.adapterType, "openai-api") === "codex-appserver" ? CODEX_TEST_WATCHDOG_MS : TEST_WATCHDOG_MS);
+    }, adapterType === "codex-appserver" ? CODEX_TEST_WATCHDOG_MS : TEST_WATCHDOG_MS);
     const setResult = (state2) => {
       if (cardSeqRef.current[provider2.id] !== seq) return;
       setCardTests((current) => ({
@@ -399118,38 +399785,16 @@ function useProviderTesting({ draft }) {
         [provider2.id]: { ...state2, checkedAt: state2.checkedAt ?? checkedAt }
       }));
     };
-    const adapterType = normalizeProviderAdapterType(provider2.adapterType, "openai-api");
-    const apiKey = hasText$1(provider2.apiKey) ? provider2.apiKey.trim() : "";
-    const apiBaseUrl = hasText$1(provider2.apiBaseUrl) ? provider2.apiBaseUrl.trim() : "";
-    const model2 = hasText$1(provider2.defaultModel) ? provider2.defaultModel.trim() : "";
-    const command2 = hasText$1(provider2.command) ? provider2.command.trim() : "";
-    const executablePath = hasText$1(provider2.executablePath) ? provider2.executablePath.trim() : void 0;
     try {
-      if (canRealRequest(adapterType, apiKey, apiBaseUrl, model2)) {
-        const result2 = await window.shineAI.provider.testApi({ adapterType, apiBaseUrl, apiKey, model: model2 });
-        setResult(buildApiState(result2));
-        return;
-      }
-      if (adapterType === "claude-sdk") {
-        const result2 = await window.shineAI.provider.testExecutable(executablePath);
-        setResult(buildClaudeCliState(result2, "config-incomplete"));
-        return;
-      }
-      if (command2) {
-        const result2 = await window.shineAI.provider.checkCli(command2, provider2.nodeVersion);
-        setResult(buildCommandCliState(result2, command2, "config-incomplete"));
-        return;
-      }
-      if (!hasCliFallback(adapterType)) {
-        setResult(buildState("error", instance.t("rendererMisc:providerTesting.allFieldsRequired"), {
-          mode: "real-request",
-          category: "config-incomplete"
-        }));
-        return;
-      }
-      setResult(buildState("warning", `${CLI_FALLBACK_NOTE}：${instance.t("rendererMisc:providerTesting.cliFallbackIncomplete")}`, {
-        mode: "cli-fallback",
-        category: "config-incomplete"
+      setResult(await executeProviderTest({
+        id: provider2.id,
+        adapterType,
+        apiKey: hasText$1(provider2.apiKey) ? provider2.apiKey.trim() : "",
+        apiBaseUrl: hasText$1(provider2.apiBaseUrl) ? provider2.apiBaseUrl.trim() : "",
+        model: hasText$1(provider2.defaultModel) ? provider2.defaultModel.trim() : "",
+        command: hasText$1(provider2.command) ? provider2.command.trim() : "",
+        executablePath: hasText$1(provider2.executablePath) ? provider2.executablePath.trim() : void 0,
+        nodeVersion: hasText$1(provider2.nodeVersion) ? provider2.nodeVersion.trim() : void 0
       }));
     } catch (error2) {
       setResult(buildState("error", toErrorMessage(error2, instance.t("rendererMisc:providerTesting.checkFailed")), { category: "unknown" }));
@@ -405910,7 +406555,7 @@ function RelaySettingsContent() {
 }
 const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([
   "resident",
-  "web-llm", "daily-board",
+  "web-llm",
   "general",
   "appearance",
   "builtin-browser",
@@ -405919,7 +406564,6 @@ const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([
   "providers",
   "image-generation",
   "skills",
-  "builtin-skills",
   "mcp",
   "memory",
   "account"
@@ -405934,7 +406578,7 @@ function filterSettingsNavForView(categories2, fullView, revealedNav) {
   })).filter((cat) => cat.subTabs.length > 0);
 }
 const buildNavCategories = (t2) => [
-  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"},{id:"resident",label:instance.language.startsWith("zh")?"常驻专家":"Resident experts"}]},
+  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"},{id:"resident",label:instance.language.startsWith("zh")?"常驻专家":"Resident experts"}]},
   {
     id: "cat-general",
     label: t2("nav.categories.general"),
@@ -405975,7 +406619,6 @@ const buildNavCategories = (t2) => [
     icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Plug, { className: "w-4 h-4" }),
     subTabs: [
       { id: "skills", label: t2("nav.tabs.skills") },
-      { id: "builtin-skills", label: t2("settingsProviderGuideCatalog:nav.builtinSkills") },
       { id: "mcp", label: t2("nav.tabs.mcp") },
       { id: "memory", label: t2("nav.tabs.memory") },
       { id: "custom-prompts", label: t2("nav.tabs.customPrompts") },
@@ -406030,7 +406673,7 @@ function getCategoryForNav(navId, navCategories) {
 }
 const TAB_TO_NAV = {
   "resident":"resident",
-  "web-llm":"web-llm", "daily-board":"daily-board",
+  "web-llm":"web-llm",
   general: "general",
   account: "account",
   theme: "appearance",
@@ -406051,7 +406694,7 @@ const TAB_TO_NAV = {
   workspace: "workspace",
   mcp: "mcp",
   skills: "skills",
-  "builtin-skills": "builtin-skills",
+  "builtin-skills": "skills",
   "quick-actions": "quick-actions",
   "custom-prompts": "custom-prompts",
   memory: "memory",
@@ -410720,6 +411363,8 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
               "flex items-center gap-2.5 w-full px-5 py-2.5 text-sm btn-transition",
               isActive2 ? "bg-accent-blue/10 text-accent-blue font-medium" : "text-text-secondary hover:text-text-primary hover:bg-bg-hover"
             ].join(" "),
+            "data-settings-cat": cat.id,
+            "data-active": isActive2 ? "true" : "false",
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: isActive2 ? "text-accent-blue" : "text-text-muted", children: cat.icon }),
               cat.label
@@ -410760,19 +411405,23 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
             style: { WebkitAppRegion: "drag" }
           }
         ),
-        showSubTabs && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0 border-b border-border px-8", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `mx-auto ${contentWidth}`, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-0.5 -mb-px overflow-x-auto", style: { scrollbarWidth: "thin" }, children: currentCat.subTabs.map((tab2) => {
+        showSubTabs && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0 border-b border-border px-8", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `mx-auto ${contentWidth}`, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-1 -mb-px py-1 overflow-x-auto", style: { scrollbarWidth: "thin" }, children: currentCat.subTabs.map((tab2) => {
           const isTabActive = activeNav === tab2.id;
           return /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "button",
             {
+              type: "button",
+              "aria-current": isTabActive ? "page" : void 0,
+              "data-settings-subtab": tab2.id,
+              "data-active": isTabActive ? "true" : "false",
               onClick: () => setActiveNav(tab2.id),
               className: [
-                "px-3.5 py-2.5 text-sm btn-transition relative",
-                isTabActive ? "text-accent-blue font-medium" : "text-text-muted hover:text-text-primary"
+                "px-3.5 py-2 rounded-md text-sm btn-transition relative",
+                isTabActive ? "bg-accent-blue/10 text-accent-blue font-semibold" : "text-text-muted hover:text-text-primary hover:bg-bg-hover/60"
               ].join(" "),
               children: [
                 tab2.label,
-                isTabActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute bottom-0 left-1 right-1 h-0.5 bg-accent-blue rounded-full" })
+                isTabActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute -bottom-1 left-1.5 right-1.5 h-0.5 bg-accent-blue rounded-full" })
               ]
             },
             tab2.id
@@ -410781,7 +411430,6 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `mx-auto px-8 ${isFlexPage ? `pt-6 pb-0 ${contentWidth} flex-1 flex flex-col min-h-0` : `py-8 ${contentWidth}`}`, children: [
           activeNav === "resident" && jsxRuntimeExports.jsx(residentUI.ResidentPanel, {}),
           activeNav === "web-llm" && jsxRuntimeExports.jsx(local108Upstream.WebLlmSettingsSection, {}),
-          activeNav === "daily-board" && jsxRuntimeExports.jsx(local108Controls.DailyBoardEntry, {}),
           activeNav === "general" && /* @__PURE__ */ jsxRuntimeExports.jsx(GeneralContent, { isNoviceMode }),
           activeNav === "storage-data" && /* @__PURE__ */ jsxRuntimeExports.jsx(StorageDataSettings, {}),
           activeNav === "appearance" && /* @__PURE__ */ jsxRuntimeExports.jsx(AppearanceSettingsSection, {}),
@@ -410804,7 +411452,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
           activeNav === "workspace" && /* @__PURE__ */ jsxRuntimeExports.jsx(WorkspaceContent, {}),
           activeNav === "mcp" && /* @__PURE__ */ jsxRuntimeExports.jsx(McpContent, {}),
           activeNav === "skills" && /* @__PURE__ */ jsxRuntimeExports.jsx(SkillsContent, {}),
-          activeNav === "builtin-skills" && /* @__PURE__ */ jsxRuntimeExports.jsx(BuiltinSkillsContent, {}),
+          activeNav === "builtin-skills" && /* @__PURE__ */ jsxRuntimeExports.jsx(SkillsContent, { initialTab: "builtin" }),
           activeNav === "quick-actions" && /* @__PURE__ */ jsxRuntimeExports.jsx(QuickActionsContent, {}),
           activeNav === "custom-prompts" && /* @__PURE__ */ jsxRuntimeExports.jsx(CustomPromptsContent, {}),
           activeNav === "hooks" && /* @__PURE__ */ jsxRuntimeExports.jsx(HookContent, {}),
@@ -411148,38 +411796,6 @@ function GeneralContent({ isNoviceMode = false } = {}) {
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         SettingRow,
         {
-          title: tu("general.dailyReport.title"),
-          description: tu("general.dailyReport.description"),
-          children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col items-end gap-2", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              SemanticSwitch,
-              {
-                checked: settings3.dailyReportPushEnabled,
-                onChange: (v2) => updateSetting("dailyReportPushEnabled", v2),
-                size: "sm",
-                label: tu("general.dailyReport.title")
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                onClick: () => void handlePushDailyReportNow(),
-                disabled: pushingDailyReport,
-                className: "inline-flex items-center gap-1 rounded-md border border-border bg-bg-primary px-2 py-1 text-xs text-text-secondary transition-colors hover:border-accent-blue/30 hover:text-text-primary disabled:opacity-50",
-                children: [
-                  pushingDailyReport ? /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { className: "h-3 w-3 animate-spin" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(Send, { className: "h-3 w-3" }),
-                  tu("general.dailyReport.pushNow")
-                ]
-              }
-            ),
-            dailyReportPushMessage && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "max-w-[240px] text-right text-caption leading-relaxed text-text-muted", children: dailyReportPushMessage })
-          ] })
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        SettingRow,
-        {
           title: t2("general.settings.showLiveToolPreview.title"),
           description: t2("general.settings.showLiveToolPreview.description"),
           children: /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -411451,18 +412067,8 @@ function McpContent() {
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex flex-col min-h-0 mt-6", children: /* @__PURE__ */ jsxRuntimeExports.jsx(McpManager, {}) })
   ] });
 }
-function SkillsContent() {
-  const { t: t2 } = useTranslation("settingsStorageDataSettings");
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
-      SectionHeader,
-      {
-        title: t2("skills.title"),
-        description: t2("skills.description")
-      }
-    ),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex flex-col min-h-0 mt-6", children: /* @__PURE__ */ jsxRuntimeExports.jsx(SkillManager, {}) })
-  ] });
+function SkillsContent({ initialTab = "mine" } = {}) {
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex flex-col min-h-0 pb-6", children: /* @__PURE__ */ jsxRuntimeExports.jsx(SkillManager, { initialTab }) });
 }
 function BuiltinSkillsContent() {
   const { t: t2 } = useTranslation("settingsStorageDataSettings");
@@ -413526,6 +414132,13 @@ function AppLayout() {
     activeWorkspace,
     workflowMode ? "workflow" : teamsMode ? "teams" : "workbench"
   ) ?? "workbench";
+  const wasInSettingsRef = reactExports.useRef(workspace2 === "settings");
+  reactExports.useEffect(() => {
+    if (wasInSettingsRef.current && workspace2 !== "settings") {
+      setSettingsInitialTab(void 0);
+    }
+    wasInSettingsRef.current = workspace2 === "settings";
+  }, [workspace2]);
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-desktop": true, "data-appearance-surface": "shell", className: "flex flex-col h-screen bg-bg-primary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(FileWatchHost, {}),
     !sessionFullscreenActive && /* @__PURE__ */ jsxRuntimeExports.jsx(TitleBar, {}),

@@ -9,7 +9,7 @@ export function createChatImagePresentation(React, ChatImage, Preview, { useSess
   const h = React.createElement;
   // 超过这个高度就先截住，避免一张长截图把整屏撑开；点开预览可看完整图。
   const tallLimit = 520;
-  function ImageCard({ src, name, onPreview, onContextMenu, feedback, english = false }) {
+  function ImageCard({ src, name, onPreview, onContextMenu, feedback, english = false, fallbackMode = 'error' }) {
     const frame = React.useRef(null);
     const [width, setWidth] = React.useState(0);
     const [natural, setNatural] = React.useState(null);
@@ -37,6 +37,7 @@ export function createChatImagePresentation(React, ChatImage, Preview, { useSess
         h('span', { className: 'shine-chat-image-viewport', style: tall ? { maxHeight: `${tallLimit}px` } : void 0 },
           h(ChatImage, {
             src, alt: name, loading: 'lazy', draggable: false,
+            fallbackMode,
             className: 'shine-chat-image-content',
             onLoad: event => {
               const image = event.currentTarget;

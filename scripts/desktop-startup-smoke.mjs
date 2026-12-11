@@ -19,9 +19,9 @@ try {
   const startedAt = Date.now();
   ({ app, page } = await openIsolatedDevApp(profile, ports, { SHINEAI_TEST_WINDOW_TIMING: '1' }));
   await waitForStartupHandoff(page);
-  const composer = page.locator('[data-shine-composer] textarea:visible').first();
+  const composer = page.locator('[data-shine-composer] [data-shine-composer-editor]:visible').first();
   await composer.fill('startup smoke draft');
-  assert.equal(await composer.inputValue(), 'startup smoke draft');
+  assert.equal(await composer.evaluate(el => el.value ?? el.textContent ?? ''), 'startup smoke draft');
   const launchToEditableMs = Math.round(performance.now() - started);
   const windowState = await app.evaluate(({ app, BrowserWindow }) => {
     const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/index.html'));

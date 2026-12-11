@@ -2,27 +2,27 @@
    排版字号/行高统一引用 dev-chat-reading.css 的 --wbr-* 变量，不再重复硬编码像素互顶。 */
 
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) {
-  --wbc-bubble: #f2f2f2;
-  --wbc-text: #111111;
-  --wbc-text-2: rgba(0, 0, 0, 0.72);
-  --wbc-text-3: rgba(0, 0, 0, 0.50);
-  --wbc-border: #e6e6e6;
-  --wbc-border-2: #ebebeb;
-  --wbc-hover: #ebebeb;
+  --wbc-bubble: #eceef2;
+  --wbc-text: #12151b;
+  --wbc-text-2: rgba(18, 21, 27, 0.74);
+  --wbc-text-3: rgba(18, 21, 27, 0.52);
+  --wbc-border: #e4e7ec;
+  --wbc-border-2: #eceef2;
+  --wbc-hover: #eceef2;
   --wbc-card: #ffffff;
-  --wbc-card-2: #fafafa;
+  --wbc-card-2: #f8f9fb;
 }
 
 html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) {
-  --wbc-bubble: #27292e;
-  --wbc-text: #f0f2f5;
-  --wbc-text-2: rgba(240, 242, 245, 0.78);
-  --wbc-text-3: rgba(240, 242, 245, 0.52);
+  --wbc-bubble: #272c36;
+  --wbc-text: #f0f2f6;
+  --wbc-text-2: rgba(240, 242, 246, 0.78);
+  --wbc-text-3: rgba(240, 242, 246, 0.54);
   --wbc-border: rgba(255, 255, 255, 0.10);
   --wbc-border-2: rgba(255, 255, 255, 0.07);
   --wbc-hover: rgba(255, 255, 255, 0.06);
-  --wbc-card: #1d1f24;
-  --wbc-card-2: #22252b;
+  --wbc-card: #1d2129;
+  --wbc-card-2: #22262f;
 }
 
 /* ---- 工具组：一行灰字，悬停变深；展开后无卡片边框与分割线 ---- */
@@ -52,18 +52,22 @@ html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) {
   opacity: 0.75;
 }
 
-/* 失败行：图标与文字转红，附「N 个失败」红色标记 */
-.wb-tool-group[data-failed="true"] > button:first-child .text-caption {
+/* 失败行：全部失败时图标与文字转红；部分失败维持中性色避免误报 */
+.wb-tool-group[data-failed="true"][data-all-failed="true"] > button:first-child .text-caption {
   color: var(--color-accent-red, #d55a62) !important;
 }
 
-.wb-tool-group[data-failed="true"] .wb-tool-icon {
+.wb-tool-group[data-failed="true"][data-all-failed="true"] .wb-tool-icon {
   color: var(--color-accent-red, #d55a62) !important;
   opacity: 1;
 }
 
 .wb-tool-failed {
   font-size: 12px !important;
+  color: var(--color-text-muted) !important;
+}
+
+.wb-tool-group[data-all-failed="true"] .wb-tool-failed {
   color: var(--color-accent-red, #d55a62) !important;
 }
 
@@ -503,5 +507,200 @@ html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-shi
 .wb-recovery-continue-err {
   font-size: 12px;
   color: var(--color-accent-red, #cf222e);
+}
+
+.wb-turn-completed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--wbc-text-3, var(--color-text-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-turn-completed-icon {
+  color: var(--color-accent-green, #36a477);
+  font-weight: 600;
+}
+
+.wb-turn-completed-time {
+  opacity: 0.85;
+}
+
+/* ---- 对话内步骤卡片与高亮「正在运行」流光条 ---- */
+.wb-live-turn-block {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-live-step-card {
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
+  background: color-mix(in srgb, var(--color-bg-secondary) 72%, var(--color-bg-primary));
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-live-step-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.wb-live-step-row--in_progress {
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.wb-live-step-row--completed {
+  color: var(--color-text-muted);
+}
+
+.wb-live-step-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-step-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.wb-step-icon--pending {
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--color-text-muted) 60%, transparent);
+}
+
+.wb-step-icon--done {
+  color: var(--color-accent-green, #22c55e);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.wb-step-icon--err {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent-yellow, #f59e0b) 20%, transparent);
+  color: var(--color-accent-yellow, #f59e0b);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.wb-step-icon--cancelled {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.wb-step-dots {
+  display: inline-grid;
+  grid-template-columns: repeat(2, 4px);
+  gap: 2px;
+  width: 12px;
+  height: 12px;
+  align-content: center;
+  justify-content: center;
+}
+
+.wb-step-dot {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-accent-blue, #3b82f6);
+  animation: wb-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.wb-step-dot:nth-child(2) { animation-delay: 0.18s; }
+.wb-step-dot:nth-child(3) { animation-delay: 0.36s; }
+.wb-step-dot:nth-child(4) { animation-delay: 0.54s; }
+
+@keyframes wb-dot-pulse {
+  0%, 100% { opacity: 0.32; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+.wb-live-pulse-ring {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--color-accent-blue, #3b82f6);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent-blue, #3b82f6) 24%, transparent);
+  animation: wb-pulse-ring 1.5s ease-in-out infinite;
+}
+
+@keyframes wb-pulse-ring {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent-blue, #3b82f6) 20%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-accent-blue, #3b82f6) 36%, transparent); }
+}
+
+.wb-running-shimmer {
+  font-weight: 500;
+  background-size: 240% 100%;
+  background-position: 120% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    var(--color-text-secondary) 0%,
+    var(--color-text-secondary) 32%,
+    var(--color-accent-blue, #2563eb) 50%,
+    var(--color-text-secondary) 68%,
+    var(--color-text-secondary) 100%
+  );
+  animation: wb-text-shimmer 1.8s linear infinite;
+}
+
+.wb-docked-running-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-accent-blue, #3b82f6) 32%, var(--color-border));
+  background: color-mix(in srgb, var(--color-bg-secondary) 88%, var(--color-bg-primary));
+  font-size: 13.5px;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.wb-docked-running-pill:hover {
+  border-color: var(--color-accent-blue, #3b82f6);
+  transform: translateY(-1px);
+}
+
+.wb-docked-running-jump {
+  color: var(--color-accent-blue, #2563eb);
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-left: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-step-dot, .wb-live-pulse-ring, .wb-running-shimmer {
+    animation: none !important;
+  }
+  .wb-running-shimmer {
+    background-image: none !important;
+    -webkit-text-fill-color: var(--color-text-primary) !important;
+  }
 }
 

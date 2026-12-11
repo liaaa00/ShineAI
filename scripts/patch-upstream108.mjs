@@ -46,10 +46,10 @@ export function patchUpstream108Files(){
   // 这三处不能按「整块 to 字符串是否已存在」判断幂等：resident 补丁会在同一个
   // 锚点里再插 "resident" 一项，把整块字符串改掉，下一轮就会误判为未注入、
   // TAB_TO_NAV / subTabs / 分类项各再插一遍，导致重复项和重复声明。
-  if (!ui.includes('"web-llm":"web-llm"')) ui=once(ui,'const TAB_TO_NAV = {','const TAB_TO_NAV = {\n  "web-llm":"web-llm", "daily-board":"daily-board",');
-  if (!ui.includes('"web-llm", "daily-board",')) ui=once(ui,'const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([','const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([\n  "web-llm", "daily-board",');
-  if (!ui.includes('id:"cat-local-tools"')) ui=once(ui,'const buildNavCategories = (t2) => [','const buildNavCategories = (t2) => [\n  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"}]},');
-  ui=component(ui,'SettingsSurface',block=>once(block,'          activeNav === "general" &&','          activeNav === "web-llm" && jsxRuntimeExports.jsx(local108Upstream.WebLlmSettingsSection, {}),\n          activeNav === "daily-board" && jsxRuntimeExports.jsx(local108Controls.DailyBoardEntry, {}),\n          activeNav === "general" &&'));
+  if (!ui.includes('"web-llm":"web-llm"')) ui=once(ui,'const TAB_TO_NAV = {','const TAB_TO_NAV = {\n  "web-llm":"web-llm",');
+  if (!ui.includes('"web-llm",')) ui=once(ui,'const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([','const COMMON_VISIBLE_SUBTABS = /* @__PURE__ */ new Set([\n  "web-llm",');
+  if (!ui.includes('id:"cat-local-tools"')) ui=once(ui,'const buildNavCategories = (t2) => [','const buildNavCategories = (t2) => [\n  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"}]},');
+  ui=component(ui,'SettingsSurface',block=>once(block,'          activeNav === "general" &&','          activeNav === "web-llm" && jsxRuntimeExports.jsx(local108Upstream.WebLlmSettingsSection, {}),\n          activeNav === "general" &&'));
   ui=component(ui,'App',block=>once(block,'    /* @__PURE__ */ jsxRuntimeExports.jsx(AppLayout, {}),','    /* @__PURE__ */ jsxRuntimeExports.jsx(AppLayout, {}),\n    jsxRuntimeExports.jsx(local108Controls.Global108Host, {}),'));
   ui=component(ui,'BrowserSettingsSection',block=>{
     const needle='children: [';const index=block.indexOf(needle,block.indexOf('return /*'));

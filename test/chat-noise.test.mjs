@@ -37,10 +37,12 @@ test('turn headers read 已处理 while running and 已完成 when finished', ()
 });
 
 test('a waiting placeholder and live tip follow WorkBuddy style without conversation logo clutter', () => {
-  // 对话流末尾的占位：无 ShineAI 标志，首包前显示「已处理 Xs / | 等待模型响应」，运行中显示左竖线贴士。
-  assert.ok(bundle.includes('wb-waiting-placeholder'), 'placeholder class in bundle');
-  assert.ok(bundle.includes('"等待模型响应"'), 'zh waiting subline');
-  assert.ok(bundle.includes('live-process-tip'), 'live tip testid in bundle');
+  // 对话流末尾的占位：无 ShineAI 标志，首包前显示「正在运行 · 等待模型响应」，运行中显示左竖线贴士。
+  const liveStatusCard = fs.readFileSync(path.join(root, 'src/renderer/assets/dev-live-status-card.mjs'), 'utf8');
+  const liveSurface = bundle + '\n' + liveStatusCard;
+  assert.ok(liveSurface.includes('wb-waiting-placeholder'), 'placeholder class in bundle');
+  assert.ok(liveSurface.includes('等待模型响应'), 'zh waiting subline');
+  assert.ok(liveSurface.includes('live-process-tip'), 'live tip testid in bundle');
   assert.ok(!bundle.includes('wb-waiting-avatar'), 'no waiting avatar/logo inside conversation pane');
   assert.ok(!bundle.includes('shine-hero-emblem'), 'no hero emblem inside conversation welcome pane');
   assert.ok(bundle.includes('wb-thinking-block'), 'WorkBuddy thinking toggle class');

@@ -9,9 +9,9 @@ const ADAPTER_LABELS = {
 };
 const STATE_COPY = {
   available: { zh: '可用', en: 'Available', tone: 'ok' },
-  missing: { zh: '未安装', en: 'Not installed', tone: 'bad' },
+  missing: { zh: '未安装', en: 'Not installed', tone: 'muted' },
   invalid: { zh: '路径无效', en: 'Invalid path', tone: 'bad' },
-  error: { zh: '检测失败', en: 'Check failed', tone: 'bad' },
+  error: { zh: '检测失败', en: 'Check failed', tone: 'warn' },
   timeout: { zh: '检测超时', en: 'Check timed out', tone: 'warn' },
   checking: { zh: '检测中', en: 'Checking', tone: 'muted' },
 };
@@ -78,10 +78,13 @@ export function createLocalCliStatusUI({ reactExports, jsxRuntimeExports, langua
 
   function Row({ provider, status, onPick }) {
     const state = status?.state || 'checking';
-    const tone = localCliTone(state);
+    const isEnabled = provider.enabled !== false;
+    const tone = (!isEnabled && (state === 'missing' || state === 'error')) ? 'muted' : localCliTone(state);
     const toneClass = tone === 'ok' ? 'text-accent-green' : tone === 'bad' ? 'text-accent-red' : tone === 'warn' ? 'text-accent-yellow' : 'text-text-muted';
+    const isBundled = status?.source === 'bundled';
     const detail = state === 'available'
       ? [
+          isBundled ? T('内置引擎', 'Bundled') : null,
           status.resolvedPath,
           status.version ? 'v' + status.version : T('版本未确认', 'version unverified'),
         ].filter(Boolean).join(' · ')
@@ -102,6 +105,7 @@ export function createLocalCliStatusUI({ reactExports, jsxRuntimeExports, langua
           jsxs('div', { className: 'flex items-center gap-2 text-caption', children: [
             jsx('span', { className: 'font-medium text-text-primary truncate', children: provider.name || provider.id }),
             jsx('span', { className: 'text-tiny text-text-muted', children: localCliAdapterLabel(provider.adapterType) }),
+            isBundled && jsx('span', { className: 'rounded bg-bg-tertiary px-1.5 py-0.5 text-[11px] text-text-secondary', children: T('内置', 'Bundled') }),
             jsx('span', { 'data-testid': 'local-cli-state', className: `text-tiny font-medium ${toneClass}`, children: localCliStateCopy(state, zh()) }),
           ] }),
           detail && jsx('p', { className: 'text-tiny leading-relaxed break-all text-text-muted', children: detail })
@@ -124,9 +128,8 @@ export function createLocalCliStatusUI({ reactExports, jsxRuntimeExports, langua
     const { statuses, checking, recheck } = useLocalCli(candidates);
     const [busyId, setBusyId] = reactExports.useState(null);
     const [error, setError] = reactExports.useState('');
-    // Collapsed by default: the provider manager is the primary content of this
-    // page, so the strip must not push it off screen.
-    const [expanded, setExpanded] = reactExports.useState(false);
+    // Expanded by default so built-in CLI availability is visible immediately.
+    const [expanded, setExpanded] = reactExports.useState(true);
     if (!candidates.length) return null;
 
     const pick = async provider => {
@@ -147,8 +150,17 @@ export function createLocalCliStatusUI({ reactExports, jsxRuntimeExports, langua
     // reported in the list but never counted as a failure.
     const blocking = candidates.filter(item => item.enabled !== false && isLocalCliBlocking(statuses[item.id]?.state));
     const checked = candidates.filter(item => statuses[item.id]?.state && statuses[item.id].state !== 'checking').length;
+    const isOptionalMissing = item => {
+      const s = statuses[item.id];
+      const hasManual = Boolean(String(item.executablePath || '').trim() || s?.source === 'manual');
+      return item.enabled === false && !hasManual && s?.source !== 'bundled' && s?.state === 'missing';
+    };
+    const primaryCandidates = candidates.filter(item => !isOptionalMissing(item));
+    const optionalMissingCandidates = candidates.filter(isOptionalMissing);
     const summary = checked === 0 ? T('检测中…', 'Checking…')
-      : T(`${available.length} 个可用 · ${candidates.length - available.length} 个不可用`, `${available.length} available · ${candidates.length - available.length} unavailable`);
+      : optionalMissingCandidates.length > 0
+        ? T(`${available.length} 个可用 · ${optionalMissingCandidates.length} 个可选未安装`, `${available.length} available · ${optionalMissingCandidates.length} optional not installed`)
+        : T(`${available.length} 个可用 · ${candidates.length - available.length} 个不可用`, `${available.length} available · ${candidates.length - available.length} unavailable`);
 
     return jsxs('section', {
       'data-testid': 'local-cli-status',
@@ -163,8 +175,8 @@ export function createLocalCliStatusUI({ reactExports, jsxRuntimeExports, langua
               blocking.length > 0 && jsx('span', { className: 'text-tiny font-medium text-accent-yellow', children: T(`${blocking.length} 个已启用但不可用`, `${blocking.length} enabled but unavailable`) }),
             ] }),
             jsx('p', { className: 'text-tiny leading-relaxed text-text-muted', children: T(
-              '这些服务商在本机运行命令行程序。状态来自实际探测：未安装只表示没有在 PATH 上找到，不影响其他服务商。',
-              'These providers run a command-line program on this machine. Status comes from a real probe; "not installed" only means it was not found on PATH.'
+              '内置引擎优先检测应用自带的可执行文件，其余可选引擎按需在 PATH 上探测；未安装可选 CLI 不会影响使用。',
+              'Built-in engines prefer bundled executables and optional CLIs probe PATH; missing optional CLIs do not affect usage.'
             ) }),
           ] }),
           jsxs('div', { className: 'flex flex-shrink-0 items-center gap-1.5', children: [
@@ -185,11 +197,28 @@ export function createLocalCliStatusUI({ reactExports, jsxRuntimeExports, langua
           ] }),
         ] }),
         error && jsx('p', { role: 'alert', className: 'text-tiny text-accent-red', children: error }),
-        expanded && jsx('div', { className: 'max-h-72 overflow-y-auto pt-1 pr-1', children: candidates.map(provider => jsx(Row, {
-          provider,
-          status: busyId === provider.id ? { ...statuses[provider.id], state: 'checking' } : statuses[provider.id],
-          onPick: item => void pick(item),
-        }, provider.id)) }),
+        expanded && jsxs('div', { className: 'max-h-72 overflow-y-auto pt-1 pr-1', children: [
+          primaryCandidates.map(provider => jsx(Row, {
+            provider,
+            status: busyId === provider.id ? { ...statuses[provider.id], state: 'checking' } : statuses[provider.id],
+            onPick: item => void pick(item),
+          }, provider.id)),
+          optionalMissingCandidates.length > 0 && jsxs('details', {
+            'data-testid': 'local-cli-optional-missing',
+            className: 'mt-1 border-t border-border-faint pt-1',
+            children: [
+              jsx('summary', {
+                className: 'cursor-pointer select-none py-1 text-tiny text-text-muted hover:text-text-primary',
+                children: T(`未安装的可选 CLI（${optionalMissingCandidates.length}）`, `Optional uninstalled CLIs (${optionalMissingCandidates.length})`),
+              }),
+              optionalMissingCandidates.map(provider => jsx(Row, {
+                provider,
+                status: busyId === provider.id ? { ...statuses[provider.id], state: 'checking' } : statuses[provider.id],
+                onPick: item => void pick(item),
+              }, provider.id)),
+            ],
+          }),
+        ] }),
       ],
     });
   };

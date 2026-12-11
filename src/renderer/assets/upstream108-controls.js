@@ -232,10 +232,7 @@ export function createLocal108Controls({
     });
   }
   function Global108Host() {
-    R.useEffect(() => window.shineAI.dailyBoard.onScheduledReady(notice => useUIStore.getState().showToast(say('工作日报已更新：', 'Daily report updated: ') + notice.date, 'success')), []);
-    return J.jsxs(R.Fragment, {
-      children: [J.jsx(upstream.DailyBoardModal, {}), J.jsx(upstream.WebLlmPendingBar, {})]
-    });
+    return J.jsx(upstream.WebLlmPendingBar, {});
   }
   return {
     CookieImportSection,

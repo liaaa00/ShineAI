@@ -2,12 +2,12 @@
    Wallpapers (html[data-dev-material="on"]) retain transparent surfaces so the shared media stage shines through. */
 :root,
 [data-shine-desktop] {
-  --shine-bg-shell: #141518;
-  --shine-bg-canvas: #1b1d22;
-  --shine-bg-surface: #22252b;
-  --shine-bg-muted: #23262d;
+  --shine-bg-shell: #111317;
+  --shine-bg-canvas: #181b21;
+  --shine-bg-surface: #1f232b;
+  --shine-bg-muted: #22262f;
   --shine-bg-hover: rgba(255, 255, 255, 0.06);
-  --shine-bg-active-row: #252830;
+  --shine-bg-active-row: #272c36;
 
   --shine-border-hairline: rgba(255, 255, 255, 0.065);
   --shine-border-subtle: rgba(255, 255, 255, 0.095);
@@ -53,36 +53,36 @@
 
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light),
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-shine-desktop] {
-  /* Pure WorkBuddy neutral light tokens: warm-free #F7F7F7 chrome, crisp #FFFFFF reading surface, #EBEBEB active pills. */
-  --shine-bg-shell: #f7f7f7;
+  /* Editorial cool porcelain light tokens: calm #F5F6F8 shell, crisp #FFFFFF reading canvas, #ECEEF2 active pills. */
+  --shine-bg-shell: #f5f6f8;
   --shine-bg-canvas: #ffffff;
   --shine-bg-surface: #ffffff;
-  --shine-bg-muted: #f2f2f2;
-  --shine-bg-hover: rgba(0, 0, 0, 0.045);
-  --shine-bg-active-row: #ebebeb;
+  --shine-bg-muted: #f0f2f5;
+  --shine-bg-hover: rgba(15, 23, 42, 0.045);
+  --shine-bg-active-row: #eceef2;
 
-  --shine-border-hairline: rgba(0, 0, 0, 0.06);
-  --shine-border-subtle: #e6e6e6;
-  --shine-border-composer: #e2e2e2;
+  --shine-border-hairline: rgba(15, 23, 42, 0.06);
+  --shine-border-subtle: #e4e7ec;
+  --shine-border-composer: #dfe3ea;
 
-  --shine-shadow-canvas: 0 0 0 1px rgba(0, 0, 0, 0.055);
+  --shine-shadow-canvas: 0 0 0 1px rgba(15, 23, 42, 0.055);
   --shine-shadow-card-sm: none;
   --shine-shadow-composer:
-    0 1px 2px rgba(0, 0, 0, 0.03),
-    0 6px 20px -8px rgba(0, 0, 0, 0.06);
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 20px -8px rgba(15, 23, 42, 0.06);
   --shine-shadow-composer-focus:
-    0 1px 3px rgba(0, 0, 0, 0.04),
-    0 8px 24px -8px rgba(0, 0, 0, 0.09);
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    0 8px 24px -8px rgba(15, 23, 42, 0.09);
   --shine-shadow-popover:
-    0 2px 6px rgba(0, 0, 0, 0.05),
-    0 12px 32px -8px rgba(0, 0, 0, 0.14);
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    0 12px 32px -8px rgba(15, 23, 42, 0.14);
 
-  --shine-cta-bg: #111111;
-  --shine-cta-hover: #2b2b2b;
+  --shine-cta-bg: #111317;
+  --shine-cta-hover: #272c36;
   --shine-cta-fg: #ffffff;
-  --shine-accent: #171717;
-  --shine-accent-soft: rgba(0, 0, 0, 0.06);
-  --shine-accent-edge: rgba(0, 0, 0, 0.12);
+  --shine-accent: #2563eb;
+  --shine-accent-soft: rgba(37, 99, 235, 0.08);
+  --shine-accent-edge: rgba(37, 99, 235, 0.2);
 
   --shine-shell-panel: var(--shine-bg-shell);
   --shine-shell-edge: var(--shine-border-hairline);
@@ -140,18 +140,29 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 
 /* Seamless borderless shell chrome: separate regions by surface elevation, not heavy grid lines. */
 [data-shine-desktop] [data-shine-titlebar] {
-  height: 42px;
+  height: 40px;
   border-bottom-color: transparent !important;
+}
+
+[data-shine-desktop] [data-shine-titlebar] > div:first-child:has(> img[src*="shineai-mark"]) {
+  font-size: 13.5px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
 }
 
 [data-shine-desktop] [data-shine-titlebar] img[src*="shineai-mark"] {
   width: 20px;
   height: 20px;
-  border-radius: 5.5px;
+  border-radius: 6px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
 }
 
-[data-shine-desktop] [data-tour="activity-bar"],
+[data-shine-desktop] [data-tour="activity-bar"] {
+  width: 58px !important;
+  padding-inline: 5px !important;
+  border-inline-end: 0 !important;
+}
+
 [data-shine-desktop] [data-tour="session-list"] {
   border-inline-end: 0 !important;
 }
@@ -168,15 +179,22 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   border-bottom-color: var(--shine-border-hairline);
 }
 
+/* Fold secondary developer telemetry out of the primary header strip into the hover card. */
+[data-shine-desktop] [data-shine-session-header] [data-shine-header-detail="true"] {
+  display: none !important;
+}
+
 /* Command trigger: low-profile recessed pill (Raycast / Linear style). */
 [data-shine-desktop] [data-shine-command-entry] {
   min-width: 0;
-  height: 29px;
-  padding-inline: 10px;
+  height: 30px;
+  max-width: 360px;
+  padding-inline: 12px;
   border-color: transparent;
-  border-radius: 8px;
+  border-radius: 9px;
   background-color: var(--shine-bg-hover);
   color: var(--color-text-muted);
+  font-size: 12.5px;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -190,13 +208,27 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 /* Titlebar right ghost actions: remove rigid boxed chrome. */
 [data-shine-desktop] [data-shine-titlebar] button:not([data-shine-command-entry]):not([aria-label="关闭"]):not([aria-label="Close"]) {
   border-color: transparent;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 
-/* Activity rail: elevated white/slate active pill card. */
+/* Activity rail: elevated white/slate active pill card with legible 11px labels. */
 [data-shine-desktop] [data-tour="activity-bar"] button {
+  min-height: 44px;
+  gap: 3px;
   border-radius: 10px;
   transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] button > svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.65;
+}
+
+[data-shine-desktop] [data-tour="activity-bar"] button .text-micro {
+  font-size: 11px !important;
+  font-weight: 500;
+  line-height: 1.2;
 }
 
 [data-shine-desktop] [data-tour="activity-bar"] [data-shine-workspace-active] {
@@ -211,15 +243,25 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   display: none;
 }
 
-/* Sidebar top header: quiet elevated white "New Session" card & clean neutral view-tab pills (no raw GitHub blue square). */
+/* Sidebar top header: quiet secondary view switcher, elevated primary "+ 新建会话". */
+[data-shine-desktop] [data-appearance-surface="chrome"] div.rounded-xl:has(> button[aria-label]) {
+  opacity: 0.55;
+  transition: opacity 140ms ease;
+}
+
+[data-shine-desktop] [data-appearance-surface="chrome"]:is(:hover, :focus-within) div.rounded-xl:has(> button[aria-label]) {
+  opacity: 1;
+}
+
 [data-shine-desktop] [data-appearance-surface="chrome"] button[class*="bg-accent-blue/10"] {
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 8px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
   border: 1px solid var(--shine-border-subtle) !important;
   background-color: var(--shine-bg-surface) !important;
   color: var(--color-text-primary) !important;
-  font-weight: 550;
+  font-size: 13.5px;
+  font-weight: 580;
   box-shadow: var(--shine-shadow-card-sm);
   transition: border-color 120ms ease, background-color 120ms ease;
 }
@@ -243,9 +285,9 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 [data-shine-desktop] [data-shine-space-heading] h2,
 [data-shine-desktop] [data-shine-session-title] {
   color: var(--color-text-primary);
-  font-size: 14px;
-  font-weight: 620;
-  letter-spacing: -0.01em;
+  font-size: 15.5px;
+  font-weight: 640;
+  letter-spacing: -0.015em;
 }
 
 [data-shine-desktop] [data-shine-space-heading] > span,
@@ -255,11 +297,11 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 
 /* Sidebar search: soft recessed slot, elevates on focus. */
 [data-shine-desktop] [data-tour="session-list"] [data-shine-session-search] {
-  height: 31px;
+  height: 36px;
   border: 1px solid transparent !important;
-  border-radius: 8px;
+  border-radius: 9px;
   background-color: var(--shine-bg-hover) !important;
-  font-size: 12.5px;
+  font-size: 14px;
   transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -282,18 +324,18 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 
 [data-shine-desktop] [data-tour="session-list"] [data-shine-session-current] .text-ui {
   color: var(--color-text-primary) !important;
-  font-weight: 560 !important;
+  font-weight: 580 !important;
 }
 
-/* Quiet bottom status bar: slim, integrated into outer shell, hides all-zero counters at rest like v2 demo. */
+/* Quiet bottom status bar: ultra-restrained at rest so it never crowds the workspace. */
 [data-shine-desktop] [data-shine-statusbar],
 [data-shine-desktop] > [data-appearance-surface="chrome"]:not([data-shine-titlebar]) {
-  height: 22px;
-  padding-inline: 14px;
+  height: 24px;
+  padding-inline: 16px;
   border-top-color: transparent !important;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--color-text-muted);
-  opacity: 0.65;
+  opacity: 0.42;
   transition: opacity 150ms ease;
 }
 
@@ -318,13 +360,13 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 
 [data-shine-desktop] [data-shine-session-header] {
   flex-shrink: 0;
-  gap: 8px;
+  gap: 10px;
 }
 
 [data-shine-desktop] [data-shine-session-title] {
   flex: 0 0 auto;
   min-width: 0;
-  max-width: min(30ch, 36%);
+  max-width: min(40ch, 54%);
 }
 
 [data-shine-desktop] :is([data-shine-command-entry], [data-tour="activity-bar"] button, [data-tour="session-list"] button, .shine-reminder-trigger):focus-visible {
@@ -332,11 +374,7 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   outline-offset: -2px;
 }
 
-[data-shine-desktop] [data-tour="activity-bar"] button > svg {
-  stroke-width: 1.65;
-}
-
-/* Refined local identity badge in the left rail: subtle green indicator + neutral muted label. */
+/* Refined local identity badge in the left rail: subtle, borderless status indicator. */
 [data-shine-desktop] .shine-local-badge {
   display: inline-flex;
   align-items: center;
@@ -344,16 +382,22 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   gap: 5px;
   height: 22px;
   margin: 2px auto 4px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid var(--shine-border-hairline);
-  background-color: var(--shine-pill-bg);
+  border: 1px solid transparent;
+  background-color: transparent;
   color: var(--color-text-secondary);
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0.01em;
+  opacity: 0.55;
   user-select: none;
+  transition: opacity 140ms ease;
+}
+
+[data-shine-desktop] .shine-local-badge:hover {
+  opacity: 0.9;
 }
 
 [data-shine-desktop] .shine-local-dot {
@@ -499,16 +543,17 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   [data-shine-session-header] > div:first-child > div.inline-flex[style]
 ) {
   box-sizing: border-box;
-  height: 22px;
-  padding: 0 7px !important;
+  height: 26px;
+  padding: 0 10px !important;
   border: 1px solid transparent !important;
-  border-radius: 6px !important;
+  border-radius: 999px !important;
   background-color: var(--shine-pill-bg) !important;
   background-image: none !important;
   --dev-inline-background: var(--shine-pill-bg) !important;
   color: var(--color-text-secondary) !important;
+  font-size: 13px !important;
   font-weight: 500 !important;
-  line-height: 20px;
+  line-height: 24px;
 }
 
 [data-shine-desktop] [data-shine-session-header] > div:last-of-type > button[class*="accent-indigo"] {
@@ -559,36 +604,36 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 [data-shine-desktop] [data-shine-hero-stage="true"] h1,
 [data-shine-desktop] div[class*="radial-gradient(circle_at_top"]:not([data-hero-embedded="true"]) h1 {
   margin-top: 0 !important;
-  font-size: 29px !important;
-  font-weight: 620 !important;
+  font-size: 32px !important;
+  font-weight: 640 !important;
   letter-spacing: -0.03em !important;
-  line-height: 1.22 !important;
+  line-height: 1.24 !important;
 }
 
 [data-shine-desktop] [data-shine-hero-stage="true"] h1 + p {
-  margin-top: 7px !important;
-  font-size: 13.5px !important;
+  margin-top: 8px !important;
+  font-size: 15px !important;
   color: var(--color-text-secondary) !important;
 }
 
-/* Golden 740px inner width (780px with 20px side gutters) matching v2 demo so all toolbar controls sit on a single crisp row. */
+/* Balanced 820px inner width so larger typography and composer controls breathe comfortably. */
 [data-shine-desktop] .shine-hero-composer-wrap,
 [data-shine-desktop] div:not([data-hero-embedded="true"]) > div.mx-auto.my-auto > div:has(> [data-shine-composer]) {
-  max-width: 780px !important;
+  max-width: 820px !important;
   width: 100% !important;
   margin-inline: auto !important;
   padding-inline: 20px !important;
 }
 
-/* 3 starter cards below the welcome composer (exact match to v2 polish demo). */
+/* 3 starter cards below the welcome composer. */
 [data-shine-desktop] .shine-starter-grid {
   width: 100%;
-  max-width: 780px;
-  margin: 14px auto 0;
+  max-width: 820px;
+  margin: 16px auto 0;
   padding-inline: 20px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 960px) {
@@ -598,14 +643,14 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 }
 
 [data-shine-desktop] .shine-starter-card {
-  padding: 12px 13px;
-  border-radius: 12px;
+  padding: 15px 16px;
+  border-radius: 14px;
   background-color: var(--shine-bg-surface);
   border: 1px solid var(--shine-border-hairline);
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   cursor: pointer;
   transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
@@ -617,14 +662,14 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 }
 
 [data-shine-desktop] .shine-starter-card-title {
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--color-text-primary);
 }
 
 [data-shine-desktop] .shine-starter-card-desc {
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--color-text-muted);
 }
 
@@ -688,8 +733,9 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 
 /* Keep canvas pane tabs understated and flush with the floating canvas card. */
 [data-shine-desktop] [data-appearance-surface="canvas"] [data-tab-pane] {
+  height: 30px;
   border-radius: var(--shine-radius-sm, 8px);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 [data-shine-desktop] [data-appearance-surface="canvas"] [data-tab-pane].bg-accent-blue\/15 {
@@ -706,11 +752,11 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 
 [data-shine-desktop] [data-shine-settings-page="true"] > nav > button:first-child {
   margin: 6px 4px 4px;
-  padding: 7px 10px;
-  height: var(--shine-control-sm, 30px);
+  padding: 8px 12px;
+  height: 34px;
   border-bottom: 0 !important;
   border-radius: var(--shine-radius-sm, 8px);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 [data-shine-desktop] [data-shine-settings-page="true"] > nav > button:first-child:hover {
@@ -720,10 +766,10 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 [data-shine-desktop] [data-shine-settings-page="true"] > nav > div.overflow-y-auto > button {
   width: calc(100% - 8px);
   margin-inline: 4px;
-  padding: 7px 11px;
-  min-height: 32px;
+  padding: 8px 12px;
+  min-height: 38px;
   border-radius: var(--shine-radius-sm, 8px);
-  font-size: 13px;
+  font-size: 14.5px;
 }
 
 [data-shine-desktop] [data-shine-settings-page="true"] > nav > div.overflow-y-auto > button.bg-accent-blue\/10 {
@@ -740,6 +786,20 @@ html[data-dev-material="on"] [data-shine-desktop] div[class*="radial-gradient(ci
 
 [data-shine-desktop] [data-shine-settings-page="true"] > main > div.border-b {
   border-bottom-color: var(--shine-border-hairline) !important;
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] [data-settings-subtab][data-active="true"] {
+  background-color: color-mix(in srgb, var(--color-accent-blue, #58a6ff) 12%, transparent) !important;
+  color: var(--color-accent-blue, #58a6ff) !important;
+  font-weight: 600 !important;
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] [data-settings-subtab][data-active="false"] {
+  color: var(--color-text-muted) !important;
+}
+
+[data-shine-desktop] [data-shine-settings-page="true"] [data-settings-subtab][data-active="false"]:hover {
+  color: var(--color-text-primary) !important;
 }
 
 /* Neutralize legacy indigo banner in AI Teams surface and embedded TeamsLayout header so it matches the calm monochrome header system. */
@@ -842,11 +902,11 @@ div:has(> [data-shine-quick-open="true"]) {
 }
 
 [data-shine-desktop] [data-shine-titlebar] .shine-title-entry {
-  height: 26px;
-  padding-inline: 9px;
-  gap: 5px;
-  border-radius: 7px;
-  font-size: 12px;
+  height: 30px;
+  padding-inline: 10px;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 13px;
   font-weight: 500;
   color: #4f5968;
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
@@ -892,12 +952,12 @@ div:has(> [data-shine-quick-open="true"]) {
 [data-shine-desktop] .shine-split-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
   flex-shrink: 0;
-  border-radius: 6px;
-  font-size: 11.5px;
+  border-radius: 7px;
+  font-size: 12px;
   font-weight: 520;
   color: var(--color-text-muted);
   background: transparent;
@@ -1274,6 +1334,100 @@ div:has(> [data-shine-quick-open="true"]) {
   font-size: 11px;
   color: var(--color-text-muted);
   flex-shrink: 0;
+}
+
+[data-shine-desktop] .shine-sidepane-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-bg-secondary) 65%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+[data-shine-desktop] .shine-sidepane-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+[data-shine-desktop] .shine-sidepane-toggle-btn:hover {
+  background: var(--shine-bg-hover, var(--color-bg-hover));
+  color: var(--color-text-primary);
+}
+
+[data-shine-desktop] .shine-sidepane-toggle-btn.is-active {
+  background: color-mix(in srgb, var(--color-accent-blue, #3b82f6) 15%, var(--color-bg-primary));
+  color: var(--color-accent-blue, #2563eb);
+  font-weight: 600;
+}
+
+/* Built-in browser pane: prevent toolbar crowding/overlapping when opened in a narrow right side pane. */
+[data-shine-browser-pane="true"] {
+  container-type: inline-size;
+  container-name: shine-browser;
+}
+
+[data-shine-browser-toolbar="true"] {
+  row-gap: 4px;
+}
+
+[data-shine-browser-form="true"] > div {
+  overflow: hidden;
+}
+
+[data-shine-browser-form="true"] input {
+  min-width: 0;
+}
+
+@container shine-browser (max-width: 640px) {
+  [data-shine-browser-toolbar="true"] {
+    padding: 5px 8px !important;
+    gap: 4px !important;
+  }
+
+  [data-shine-browser-toolbar="true"] > button[aria-label]:not([data-shine-browser-cdp-badge]) {
+    order: 1;
+    height: 28px !important;
+    width: 28px !important;
+  }
+
+  [data-shine-browser-toolbar="true"] > [data-shine-browser-form="true"] {
+    order: 1;
+    flex: 1 1 200px !important;
+    min-width: 0 !important;
+  }
+
+  [data-shine-browser-toolbar="true"] > [data-shine-browser-ai-send="true"] {
+    order: 2;
+  }
+
+  [data-shine-browser-toolbar="true"] > button[title*="收藏"],
+  [data-shine-browser-toolbar="true"] > button[title*="Bookmark"],
+  [data-shine-browser-toolbar="true"] > button[title*="历史"],
+  [data-shine-browser-toolbar="true"] > button[title*="History"],
+  [data-shine-browser-toolbar="true"] > button[title*="书签"],
+  [data-shine-browser-toolbar="true"] > button[title*="Bookmarks"] {
+    order: 2;
+    height: 28px !important;
+    width: 28px !important;
+  }
+
+  [data-shine-browser-toolbar="true"] > [data-shine-browser-cdp-badge="true"] {
+    order: 2;
+    margin-left: auto;
+    height: 26px !important;
+    font-size: 11.5px !important;
+    padding-inline: 7px !important;
+  }
 }
 
 

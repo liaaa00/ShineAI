@@ -44,8 +44,8 @@ export function patchResidentUI() {
   ui = onceByMarker(
     ui,
     'id:"resident",label',
-    'subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"}]},',
-    'subTabs:[{id:"daily-board",label:instance.language.startsWith("zh")?"工作日报":"Daily report"},{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"},{id:"resident",label:instance.language.startsWith("zh")?"常驻专家":"Resident experts"}]},',
+    'subTabs:[{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"}]},',
+    'subTabs:[{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"},{id:"resident",label:instance.language.startsWith("zh")?"常驻专家":"Resident experts"}]},',
     'nav entry'
   );
   ui = onceByMarker(

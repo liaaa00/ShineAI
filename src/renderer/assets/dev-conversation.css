@@ -32,9 +32,9 @@ nav[aria-label*="快速跳转"] {
 .shine-origin-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 12px;
+  padding: 3px 14px;
   border-radius: 9999px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--wbc-text-3, var(--color-text-muted));
@@ -42,24 +42,24 @@ nav[aria-label*="快速跳转"] {
   border: 1px solid var(--shine-border-hairline, var(--wbc-border));
 }
 
-/* 轮次呼吸间距：用户提问开启新轮次，拥有 26px 明显的上方留白 */
+/* 轮次呼吸间距：用户提问开启新轮次，拥有 30px 明显的上方留白 */
 [data-shine-transcript] [data-message-id]:has(> .wb-user-bubble) {
-  margin-top: 26px !important;
-  margin-bottom: 14px !important;
+  margin-top: 30px !important;
+  margin-bottom: 16px !important;
 }
 
 [data-shine-transcript] > div:first-child [data-message-id]:has(> .wb-user-bubble),
 [data-shine-transcript] [data-shine-conversation-origin] + [data-message-id]:has(> .wb-user-bubble) {
-  margin-top: 12px !important;
+  margin-top: 14px !important;
 }
 
-/* 用户气泡唯一规则：WorkBuddy 右下直角圆角，浅色 #f2f2f2 / 深色 #27292e */
+/* 用户气泡：高辨识 18px 圆角（右下 0px 保留对话气泡辨识度）、轻微描边确保壁纸模式下也清晰 */
 [data-shine-transcript] [data-message-id] > .wb-user-bubble {
   position: relative;
   max-width: min(80%, 640px);
-  padding: 9px 14px !important;
-  border: 0;
-  border-radius: 16px 16px 0 16px;
+  padding: 11px 16px !important;
+  border: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.06));
+  border-radius: 18px 18px 0 18px;
   background: var(--wbc-bubble, var(--shine-thread-bubble)) !important;
   color: var(--wbc-text, var(--color-text-primary));
   font-size: var(--wbr-body-size);
@@ -143,7 +143,7 @@ nav[aria-label*="快速跳转"] {
 
 .shine-queue-title-main {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--wbc-text, var(--color-text-primary));
@@ -155,7 +155,7 @@ nav[aria-label*="快速跳转"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 400;
   color: var(--wbc-text-3, var(--color-text-muted));
 }
@@ -262,8 +262,8 @@ nav[aria-label*="快速跳转"] {
   padding: 2px 0;
   background: transparent;
   color: var(--wbc-text, var(--color-text-primary));
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 13.5px;
+  line-height: 1.5;
   cursor: pointer;
 }
 
@@ -276,9 +276,9 @@ nav[aria-label*="快速跳转"] {
   align-items: center;
   justify-content: center;
   min-width: 24px;
-  min-height: 24px;
-  padding: 2px 7px;
-  font-size: 11.5px;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12.5px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -445,7 +445,7 @@ nav[aria-label*="快速跳转"] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 22px;
+  min-height: 24px;
   margin-block: 4px 8px;
   padding: 2px 0;
   margin-inline-start: 0 !important;
@@ -453,7 +453,7 @@ nav[aria-label*="快速跳转"] {
   background: transparent;
   border: 0;
   color: var(--wbc-text-3, var(--color-text-muted));
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   transition: color 0.14s ease;

@@ -25,13 +25,13 @@ html[data-dev-material="on"] #root :is([data-shine-composer], .shine-queue-card,
   -webkit-backdrop-filter: var(--dev-panel-filter, blur(10px));
   background-clip: padding-box;
 }
-html[data-dev-material="on"] :is([data-canvas-drawer], [data-shine-composer-popover], .shine-agent-list, [data-drawer-more-menu], [role="dialog"]) {
+html[data-dev-material="on"] :is([data-canvas-drawer], [data-shine-floating], [data-shine-composer-popover], .shine-agent-list, .shine-split-switcher-menu, [data-drawer-more-menu], [role="dialog"], [role="menu"], [role="listbox"], body > .fixed[class*="z-"]) {
   background-clip: padding-box;
 }
 /* Portal popovers sit outside #root where dev-occlusion clips #root away.
    Use --dev-floating-opacity (= 1 - (1 - s)(1 - s/2)) so their brightness matches
    in-#root cards (like the composer) instead of dropping to half opacity and looking murky grey. */
-html[data-dev-material="on"] :is([data-shine-composer-popover], .shine-agent-list) {
+html[data-dev-material="on"] :is([data-shine-floating], [data-shine-composer-popover], .shine-agent-list, .shine-split-switcher-menu, [data-drawer-more-menu], [role="menu"], [role="listbox"], body > .fixed[class*="z-"]:not([role="dialog"])) {
   background-color: color-mix(in srgb, var(--shine-bg-surface, var(--color-bg-primary)) var(--dev-floating-opacity, calc(var(--dev-material-scale) * 100%)), transparent) !important;
   background-image: none !important;
   backdrop-filter: var(--dev-panel-filter) !important;
@@ -41,8 +41,8 @@ html[data-dev-material="on"] :is([data-shine-composer-popover], .shine-agent-lis
   background-clip: padding-box;
   isolation: isolate;
 }
-html.theme-dark[data-dev-material="on"] :is([data-shine-composer-popover], .shine-agent-list),
-html[data-dev-material="on"][style*="color-scheme: dark"] :is([data-shine-composer-popover], .shine-agent-list) {
+html.theme-dark[data-dev-material="on"] :is([data-shine-floating], [data-shine-composer-popover], .shine-agent-list, .shine-split-switcher-menu, [data-drawer-more-menu], [role="menu"], [role="listbox"], body > .fixed[class*="z-"]:not([role="dialog"])),
+html[data-dev-material="on"][style*="color-scheme: dark"] :is([data-shine-floating], [data-shine-composer-popover], .shine-agent-list, .shine-split-switcher-menu, [data-drawer-more-menu], [role="menu"], [role="listbox"], body > .fixed[class*="z-"]:not([role="dialog"])) {
   border-color: color-mix(in srgb, #ffffff 12%, transparent) !important;
   box-shadow: 0 8px 28px -6px rgba(0, 0, 0, 0.36), 0 1px 3px rgba(0, 0, 0, 0.22) !important;
 }
@@ -99,7 +99,7 @@ html[data-dev-material="on"] [data-dev-inline-gradient]{background-image:var(--d
 html[data-dev-material="on"] :is(button,[role="button"],a):is([class*="text-white"],[class*="text-bg-primary"]){color:var(--color-text-primary)!important}
 /* Floating panels share the adjustable blur, including zero for original video.
    The wallpaper remains the same window-wide image under this glass. */
-html[data-dev-material="on"] :is([data-canvas-drawer],.cn-peek,[data-drawer-more-menu],[role="dialog"],.fixed[class*="z-"],.absolute[class*="z-40"],.absolute[class*="z-50"],[style*="backdrop-filter"]){backdrop-filter:var(--dev-panel-filter)!important}
+html[data-dev-material="on"] :is([data-canvas-drawer],.cn-peek,[data-drawer-more-menu],[data-shine-floating],.shine-split-switcher-menu,[role="dialog"],[role="menu"],[role="listbox"],.fixed[class*="z-"],.absolute[class*="z-40"],.absolute[class*="z-50"],[style*="backdrop-filter"]){backdrop-filter:var(--dev-panel-filter)!important;-webkit-backdrop-filter:var(--dev-panel-filter)!important}
 
 /* Opt-in, manual text controls. These flags stay off for every existing profile.
    Keep theme variables outside #root intact and never alter font face/weight. */

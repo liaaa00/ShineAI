@@ -142,9 +142,9 @@ export function createInputFlowUI({React,jsx,language}) {
   React.useEffect(()=>()=>{current.current=null;},[]);
   React.useEffect(()=>{setError('');setCancelling(null);setNotice('');},[sessionId]);
   React.useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(timer);},[notice]);
-  const [openQueue,setOpenQueue]=React.useState(null);
+  const [collapsedQueue,setCollapsedQueue]=React.useState(null);
   const [openText,setOpenText]=React.useState(null);
-  const expanded=openQueue===sessionId && !!sessionId;
+  const expanded=!!sessionId && collapsedQueue!==sessionId;
   const inputs=state?.inputs||[],rows=visibleInputFlowItems(inputs,expanded);
   const queueItems=inputs.filter(isQueueItem);
   const queueCount=queueItems.length;
@@ -159,7 +159,7 @@ export function createInputFlowUI({React,jsx,language}) {
    const timer=setInterval(()=>window.development?.inputFlow?.get(sessionId).then(accept).catch(()=>{}),1000);
    return()=>clearInterval(timer);
   },[sessionId,inputs.some(i=>['queued','submitted','dispatching'].includes(i.state))]);
-  React.useEffect(()=>{if(!queueCount){setOpenQueue(null);setOpenText(null);setEditing(null);}},[sessionId,queueCount]);
+  React.useEffect(()=>{if(!queueCount){setCollapsedQueue(null);setOpenText(null);setEditing(null);}},[sessionId,queueCount]);
   if(!rows.length&&!error&&!notice)return null;
   const labels=zh()?{dispatching:'正在准备发送',queued:'待发送',failed:'发送失败',interrupted:'上次关闭时未确认送达'}:{dispatching:'Preparing to send',queued:'Queued',failed:'Send failed',interrupted:'Delivery unconfirmed when app closed'};
   const retry=item=>retries.run(item.id,()=>window.development.inputFlow.retry(sessionId,item.id),zh()?'重试失败':'Retry failed');
@@ -222,7 +222,7 @@ export function createInputFlowUI({React,jsx,language}) {
      jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>void submitEdit(item),className:'shine-queue-action shine-queue-action--primary shrink-0',children:zh()?'保存':'Save'}),
      jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>setEditing(null),className:'shine-queue-action shrink-0',children:zh()?'取消':'Cancel'})
     ]}):jsx.jsxs(React.Fragment,{children:[
-     jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>void sendNow(item),className:'shine-queue-action shine-queue-action--send-now shrink-0',title:zh()?'中止当前轮次并立即发送此消息':'Stop current turn and send now','aria-label':zh()?'立即插队发送':'Send now',children:cancelling===item.id&&busyAction==='sendNow'?(zh()?'发送中…':'Sending…'):(zh()?'立即插队':'Send now')}),
+     jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>void sendNow(item),className:'shine-queue-action shine-queue-action--send-now shrink-0',title:zh()?'中止当前轮次并立即发送此消息；留在队列中则会保留当前进度并在本轮结束后结合上下文继续分析':'Stop current turn and send now; leaving it queued preserves progress and continues with context','aria-label':zh()?'打断并立即发':'Stop & send',children:cancelling===item.id&&busyAction==='sendNow'?(zh()?'发送中…':'Sending…'):(zh()?'打断并立即发':'Stop & send')}),
      jsx.jsx('button',{type:'button',disabled:isBusy,onClick:()=>setEditing({id:item.id,text:item.text}),className:'shine-queue-action shine-queue-action--icon shrink-0',title:zh()?'编辑排队内容':'Edit queued message','aria-label':zh()?'编辑':'Edit',children:'✎'}),
      jsx.jsx('button',{type:'button',disabled:isBusy||index===0,onClick:()=>move(item,'up'),className:'shine-queue-action shine-queue-action--icon shrink-0',title:zh()?'上移':'Move up','aria-label':zh()?'上移':'Move up',children:'↑'}),
      jsx.jsx('button',{type:'button',disabled:isBusy||index===total-1,onClick:()=>move(item,'down'),className:'shine-queue-action shine-queue-action--icon shrink-0',title:zh()?'下移':'Move down','aria-label':zh()?'下移':'Move down',children:'↓'}),
@@ -246,19 +246,19 @@ export function createInputFlowUI({React,jsx,language}) {
    ]})
   ]},item.id);
   const queuedTitle=zh()?`待发送 · ${queueCount} 条`:`Queued · ${queueCount}`;
-  const queuedSub=zh()?'本轮结束后自动发送':'Sends after current turn';
+  const queuedSub=zh()?'保留当前进度，本轮结束后结合上下文继续分析':'Keeps progress and continues with context after this turn';
   const collapsedPreview=!expanded&&activeRows.length>0?activeRows[0].text:'';
   return jsx.jsxs('div',{'data-testid':'input-flow-status',className:'shine-queue-status text-xs text-text-secondary',role:'status','aria-live':'polite',children:[
    queueCount>0&&jsx.jsxs('div',{'data-testid':'input-flow-card',className:'shine-queue-card','data-expanded':expanded?'true':'false',children:[
     jsx.jsxs('div',{className:'shine-queue-header',children:[
-     jsx.jsxs('button',{type:'button',className:'shine-queue-card-title','aria-expanded':expanded,title:zh()?'展开或收起待发送队列':'Expand or collapse queued messages',onClick:()=>setOpenQueue(expanded?null:sessionId),children:[
+     jsx.jsxs('button',{type:'button',className:'shine-queue-card-title','aria-expanded':expanded,title:zh()?'展开或收起待发送队列':'Expand or collapse queued messages',onClick:()=>setCollapsedQueue(expanded?sessionId:null),children:[
       jsx.jsx('span',{'aria-hidden':true,className:'shine-queue-dot'}),
       jsx.jsx('span',{className:'shine-queue-title-main',children:queuedTitle}),
       jsx.jsx('span',{className:'shine-queue-title-sub',children:expanded?queuedSub:(collapsedPreview||queuedSub)})
      ]}),
      jsx.jsxs('div',{className:'shine-queue-header-actions',children:[
       jsx.jsx('button',{type:'button',disabled:isBusy,className:'shine-queue-clear',title:zh()?'清空全部待发送消息':'Clear all queued messages',onClick:()=>void clearAll(),children:cancelling==='__clear__'?(zh()?'清空中…':'Clearing…'):(zh()?'清空':'Clear')}),
-      jsx.jsx('button',{type:'button',className:'shine-queue-chevron-btn','aria-expanded':expanded,'aria-label':expanded?(zh()?'收起队列':'Collapse queue'):(zh()?'展开队列':'Expand queue'),onClick:()=>setOpenQueue(expanded?null:sessionId),children:expanded?'⌄':'›'})
+      jsx.jsx('button',{type:'button',className:'shine-queue-chevron-btn','aria-expanded':expanded,'aria-label':expanded?(zh()?'收起队列':'Collapse queue'):(zh()?'展开队列':'Expand queue'),onClick:()=>setCollapsedQueue(expanded?sessionId:null),children:expanded?'⌄':'›'})
      ]})
     ]}),
     expanded&&jsx.jsx('div',{'data-input-queue':true,className:'shine-queue-list',children:activeRows.map((item,index)=>renderQueueRow(item,index,activeRows.length))})

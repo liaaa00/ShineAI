@@ -2,7 +2,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const electron = require('electron');
+let electron = null;
+try {
+  electron = require('electron');
+} catch {}
 const upstream = require('../upstream108/features.cjs');
 const presets = require('../upstream108/presets.cjs');
 const {
@@ -11,9 +14,19 @@ const {
 const {
   installWebLlmState
 } = require('./web-llm-state.cjs');
+const {
+  syncWebLlmProvider: syncWebLlmProviderCore
+} = require('./web-llm-provider.cjs');
 const MCP_ID = 'shineai-web-llm';
+let activeWebLlmRuntime = null;
+function getWebLlmRuntime() {
+  return activeWebLlmRuntime;
+}
+function syncWebLlmProvider(database, storePath, driver = presets) {
+  return syncWebLlmProviderCore(database, storePath, driver, payload => broadcast('web-llm:provider-synced', payload));
+}
 function broadcast(channel, data) {
-  for (const w of electron.BrowserWindow.getAllWindows()) if (!w.isDestroyed() && w.webContents.getURL().includes('/renderer/')) w.webContents.send(channel, data);
+  for (const w of electron?.BrowserWindow?.getAllWindows?.() || []) if (!w.isDestroyed() && w.webContents.getURL().includes('/renderer/')) w.webContents.send(channel, data);
 }
 function configureSchema(db, directory) {
   if (!db?.prepare) throw Error('本地数据库尚未就绪。');
@@ -222,8 +235,7 @@ function register(deps, bridge) {
       mobileReady: false
     })
   });
-  scheduler.start();
-  electron.powerMonitor.on('resume', () => scheduler.onResume());
+  // Daily report auto-scheduling disabled per workspace preference.
   handle('dailyBoard:model', (_e, input) => {
     if (input) {
       const id = String(input.providerId || '');
@@ -274,6 +286,13 @@ function register(deps, bridge) {
     isGlobalEnabled: old.isGlobalEnabled
   });else database.createMcp(mcp);
   installWebLlmState(database, presets, storePath, MCP_ID);
+  activeWebLlmRuntime = {
+    storePath,
+    portFile,
+    ensurePort,
+    presets
+  };
+  syncWebLlmProvider(database, storePath);
   const web = new upstream.WebLlmService({
     storePath,
     driver: presets,
@@ -289,6 +308,7 @@ function register(deps, bridge) {
           ...store,
           enabled
         }));
+        syncWebLlmProvider(database, storePath);
         bridge.syncMcp(deps, enabled ? 'add' : 'remove', enabled ? database.getMcp(MCP_ID) : MCP_ID);
         if (enabled) ensurePort().catch(error => console.warn('[web-llm] ' + error.message));
       }
@@ -302,7 +322,12 @@ function register(deps, bridge) {
       send: async () => false
     }
   });
-  for (const [channel, method, key] of [['list', 'list'], ['save-site', 'saveSite'], ['delete-site', 'deleteSite', 'siteId'], ['set-default', 'setDefault', 'siteId'], ['test', 'test', 'siteId'], ['open-login', 'openLogin', 'siteId'], ['stop-login-watch', 'stopLoginWatch', 'siteId'], ['set-enabled', 'setEnabled'], ['set-sensitive-allowlist', 'setSensitiveAllowlist', 'paths'], ['refresh-presets', 'refreshPresets']]) handle('web-llm:' + channel, (_e, input) => web[method](key ? input?.[key] : input));
+  const syncAfterIpc = new Set(['save-site', 'delete-site', 'set-default', 'set-enabled']);
+  for (const [channel, method, key] of [['list', 'list'], ['save-site', 'saveSite'], ['delete-site', 'deleteSite', 'siteId'], ['set-default', 'setDefault', 'siteId'], ['test', 'test', 'siteId'], ['open-login', 'openLogin', 'siteId'], ['stop-login-watch', 'stopLoginWatch', 'siteId'], ['set-enabled', 'setEnabled'], ['set-sensitive-allowlist', 'setSensitiveAllowlist', 'paths'], ['refresh-presets', 'refreshPresets']]) handle('web-llm:' + channel, async (_e, input) => {
+    const result = await web[method](key ? input?.[key] : input);
+    if (syncAfterIpc.has(channel)) syncWebLlmProvider(database, storePath);
+    return result;
+  });
   handle('web-llm:pick', (_e, input) => web.pick(input?.siteId, input?.field));
   handle('browser:cookies:import', (event, input) => importCookies(electron, event, input));
   handle('browser:page-context', async (_event, tabId) => {
@@ -330,5 +355,7 @@ module.exports = {
   register,
   configureSchema,
   installWorkspaceOrder,
-  renderReport
+  renderReport,
+  getWebLlmRuntime,
+  syncWebLlmProvider
 };

@@ -90,6 +90,6 @@ try {
   const conversation = page.locator('[data-conversation-scope]:visible').first();
   await conversation.getByText('原型历史仍可阅读', { exact: true }).waitFor();
   await conversation.locator('[data-shine-retired-surface]').waitFor();
-  assert.equal(await conversation.locator('[data-shine-composer] textarea').count(), 0);
+  assert.equal(await conversation.locator('[data-shine-composer] [data-shine-composer-editor]').count(), 0);
   console.log(JSON.stringify({ checks: ['ordinary-session', 'blocked-retired-writes', 'retired-schedule', 'read-only-prototype'], profile }));
 } finally { if (app) await app.close(); }

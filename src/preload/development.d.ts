@@ -118,6 +118,9 @@ export interface Local108BridgeAdditions {
 declare global {
   interface Window {
     development: {
+      skills: {
+        cleanupDuplicates(): Promise<{ success?: boolean; removed: number; removedIds: string[]; removedNames: string[]; error?: string }>;
+      };
       pet: {
         importImage():Promise<{success:boolean;canceled?:boolean;error?:string;media?:AppearanceMedia}>;
         discardImage(id:string):Promise<{success:boolean;error?:string}>;
@@ -145,6 +148,10 @@ declare global {
         save(config:StartupConfig):Promise<StartupResult>;
         importAudio():Promise<StartupResult>;
         removeAudio():Promise<StartupResult>;
+      };
+      attachments: {
+        pick():Promise<string[]>;
+        cacheImages(sessionId:string, paths:string[]):Promise<{cached:number}>;
       };
       chatFiles: {
         readImage(path:string, context?:{sessionId?:string;workingDirectory?:string;workspaceId?:string;additionalDirectories?:string[]}):Promise<{kind:string;path?:string;dataUrl?:string;fromCache?:boolean;error?:string}>;

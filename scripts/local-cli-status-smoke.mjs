@@ -62,10 +62,9 @@ try {
   // state that actually carries counts instead of sampling the placeholder.
   await page.waitForFunction(() => /\d/.test(document.querySelector('[data-testid="local-cli-summary"]')?.textContent || ''), null, { timeout: 45000 });
   const summary = await page.locator('[data-testid="local-cli-summary"]').textContent();
-  assert.ok(/\d/.test(summary || ''), 'the collapsed strip reports probed counts');
-  await page.screenshot({ path: path.join(root, 'artifacts/local-cli-status-collapsed.png'), fullPage: false });
-  report.checks.collapsedByDefault = await panel.getAttribute('data-expanded') === 'false';
-  await page.getByRole('button', { name: /展开|Expand/ }).click();
+  assert.ok(/\d/.test(summary || ''), 'the strip reports probed counts');
+  report.checks.expandedByDefault = await panel.getAttribute('data-expanded') === 'true';
+  assert.equal(report.checks.expandedByDefault, true, 'local CLI panel must be expanded by default');
   // The panel probes asynchronously; wait for the real states rather than
   // reading the initial "checking" placeholder as a result.
   await page.waitForFunction(() => {

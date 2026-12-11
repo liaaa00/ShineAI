@@ -95,6 +95,8 @@ test('rebuild patches are idempotent and keep legacy cloud APIs disabled', async
   const { patchInstallerRenderer, patchInstallerPreload } = await import('../scripts/patch-installer-update.mjs');
   const renderer = await fs.readFile(path.join(__dirname, '../src/renderer/assets/index-0LVJEr5c.js'), 'utf8');
   const preload = await fs.readFile(path.join(__dirname, '../src/preload/index.js'), 'utf8');
+  const card = await fs.readFile(path.join(__dirname, '../src/renderer/assets/dev-installer-update.mjs'), 'utf8');
+  assert.doesNotMatch(card, /GitHub|liaaa00|state\?\.source/);
   assert.equal(patchInstallerRenderer(renderer), renderer); assert.equal(patchInstallerPreload(preload), preload);
   const { isRemovedChannel } = require('../src/main/security/official-cloud-policy.cjs');
   assert.equal(isRemovedChannel('update:check'), true); assert.equal(isRemovedChannel('dev:installer-update:check'), false);

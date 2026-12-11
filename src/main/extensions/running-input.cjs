@@ -11,6 +11,25 @@ const waiting = new Set(['dispatching','queued','submitted']);
 // A historical SDK handoff is not an owned queue. Keep deduplication scoped
 // to physical local queues and to a send that is still awaiting dispatch.
 const dispatchingInputs = new Set();
+const dispatchedTexts = new Map();
+const activeSingleDispatch = new Map();
+function dispatchKey(item) { return `${item.id}:${item.revision}`; }
+function trackDispatchedText(item, text) {
+  if (!item || typeof text !== 'string') return;
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  const key = dispatchKey(item);
+  let set = dispatchedTexts.get(key);
+  if (!set) {
+    if (dispatchedTexts.size >= 256) dispatchedTexts.delete(dispatchedTexts.keys().next().value);
+    set = new Set();
+    dispatchedTexts.set(key, set);
+  }
+  set.add(trimmed);
+}
+function forgetDispatchedText(item) {
+  if (item) dispatchedTexts.delete(dispatchKey(item));
+}
 let storageRoot;
 function validId(id) { if (typeof id !== 'string' || !id || id.length > 200) throw Error('Invalid session id'); }
 function directory() { return storageRoot || path.join(process.env.SHINEAI_USER_DATA_DIR, 'running-input'); }
@@ -249,7 +268,8 @@ function matchesInput(value,item) {
   const original=strip(text).trim(),expected=item.text.trim();
   // Never delete a recovery prompt, merged input, attachment or another message.
   const sdkThinkingSuffix=value?.type==='user'&&original===(item.text+'\nultrathink').trim();
-  return found.length===1&&found[0].id===item.id&&found[0].revision===item.revision&&(original===expected||sdkThinkingSuffix);
+  const trackedOutbound=dispatchedTexts.get(dispatchKey(item))?.has(text.trim())===true;
+  return found.length===1&&found[0].id===item.id&&found[0].revision===item.revision&&(original===expected||sdkThinkingSuffix||trackedOutbound);
 }
 function pendingLocations(id,item) {
   const manager=findManager(id),session=manager?.sessions.get(id);
@@ -287,6 +307,7 @@ function cancelInput(id,inputId,restoreToComposer=false) {
   // No await between checking and splicing: queue consumption cannot interleave.
   for(const {owner,key}of locations)for(let i=owner[key].length-1;i>=0;i--)if(matchesInput(owner[key][i],item))owner[key].splice(i,1);
   item.state='cancelled';item.cancelledAt=new Date().toISOString();delete item.error;
+  forgetDispatchedText(item);
   if(restoreToComposer)item.pendingDraftRestore=true;
   state.cancelledInputIds=[...new Set([...(state.cancelledInputIds||[]),item.id])];
   const manager=findManager(id),session=manager.sessions.get(id),adapter=manager.resolveAdapter(session.provider),a=adapter.sessions?.get(id);
@@ -296,13 +317,16 @@ function cancelInput(id,inputId,restoreToComposer=false) {
   save(state);manager.emit('queue-update',id,manager.getScheduledMessages(id));
   return {success:true,removed:true,text:item.text,inputId:item.id};
 }
+function notifySubscribers(id) {
+  const value=snapshot(id);
+  for (const [contents,ids] of subscribers) if (!contents.isDestroyed() && ids.has(id)) contents.send('dev:input-flow:changed', value);
+}
 function save(state) {
   state.version++;
   fs.mkdirSync(directory(), { recursive:true });
   const file=filename(state.sessionId), tmp=file+'.tmp';
   fs.writeFileSync(tmp, JSON.stringify(state));fs.renameSync(tmp,file);
-  const value=snapshot(state.sessionId);
-  for (const [contents,ids] of subscribers) if (!contents.isDestroyed() && ids.has(state.sessionId)) contents.send('dev:input-flow:changed', value);
+  notifySubscribers(state.sessionId);
 }
 function strip(text) { return typeof text === 'string' ? text.replace(marker,'') : text; }
 function tokens(text) {
@@ -361,7 +385,7 @@ function beginRequest(id,body) {
     if(!item)continue;
     state.requestRevision=Math.max(state.requestRevision,item.revision);
     if(['dispatching','queued','submitted','failed','interrupted'].includes(item.state)) {
-      item.state='sent';item.transport='native-api';item.sentAt=new Date().toISOString();delete item.error;attempt.push(item.id);
+      item.state='sent';item.transport='native-api';item.sentAt=new Date().toISOString();delete item.error;forgetDispatchedText(item);attempt.push(item.id);
     }
   }
   if(found.length)save(state);
@@ -376,8 +400,16 @@ function installAdapter(adapter) {
   const native=typeof adapter.takeRoundInput==='function';
   adapter.sendMessage=async function(id,text,options){
     const items=tracked(id,text);
+    if(items.length===1&&typeof text==='string'){
+      const active=activeSingleDispatch.get(id);
+      if(active&&active.id===items[0].id&&active.revision===items[0].revision)trackDispatchedText(items[0],text);
+    }
     for(const item of items)if(item.state!=='sent')change(id,item.id,{state:'submitted',transport:native?'native-api':'sdk'});
-    try{return await send.call(this,id,text,options);}
+    try{
+      const result=await send.call(this,id,text,options);
+      if(items.length&&ledgers.has(id))notifySubscribers(id);
+      return result;
+    }
     catch(error){for(const item of items)if(item.state!=='sent')change(id,item.id,{state:'failed',error:error?.message||'适配器投递失败，可重试'});throw error;}
   };
 }
@@ -396,6 +428,20 @@ function installManager(manager) {
     historySource=id=>get.call(database,id,500);
     // Ledgers read before the database was available get a second chance.
     for(const [id,state] of ledgers)if(reconcileFromHistory(id,state))save(state);
+  }
+  const origDispatch=manager.dispatchMessageToAdapter;
+  if(typeof origDispatch==='function'){
+    manager.dispatchMessageToAdapter=async function(id,session,rawText,options){
+      const found=tokens(rawText);
+      const hasPrevious=activeSingleDispatch.has(id);
+      const previous=activeSingleDispatch.get(id);
+      if(found.length===1){
+        const item=read(id).inputs.find(i=>i.id===found[0].id&&i.revision===found[0].revision);
+        if(item&&strip(rawText).trim()===item.text.trim())activeSingleDispatch.set(id,{id:item.id,revision:item.revision});
+      }
+      try{return await origDispatch.call(this,id,session,rawText,options);}
+      finally{if(hasPrevious)activeSingleDispatch.set(id,previous);else activeSingleDispatch.delete(id);}
+    };
   }
   const resolve=manager.resolveAdapter,send=manager.sendMessage,queued=manager.getScheduledMessages;
   manager.resolveAdapter=function(...args){const adapter=resolve.apply(this,args);installAdapter(adapter);return adapter;};
@@ -544,6 +590,7 @@ function updateInput(id, inputId, text) {
     owner[key] = owner[key].map(value => queueEntryMatches(value, old) ? queueValueForItem(value, next) : value);
   }
   old.state='cancelled'; old.cancelledAt=new Date().toISOString(); old.editedInto=next.id;
+  forgetDispatchedText(old);
   state.inputs.push(next); save(state);
   const manager=findManager(id); manager?.emit?.('queue-update', id, manager.getScheduledMessages?.(id) ?? []);
   return {success:true,inputId:next.id,previousInputId:old.id,text:next.text};
@@ -602,6 +649,7 @@ async function sendNow(id, inputId) {
   item.cancelledAt=new Date().toISOString();
   item.promotedAt=item.cancelledAt;
   delete item.error;
+  forgetDispatchedText(item);
   state.cancelledInputIds=[...new Set([...(state.cancelledInputIds||[]),item.id])];
   const adapter=manager.resolveAdapter?.(session.provider),native=adapter?.sessions?.get(id);
   for(const owner of [native,native?.adapter])if(Array.isArray(owner?.messages))owner.messages=withoutCancelled(id,owner.messages);
@@ -744,4 +792,4 @@ function register(ipcMain) {
 module.exports={installManager,register,strip,tokens,needsReview,review,beginRequest,requestFailed,snapshot,cancelInput,updateInput,moveInput,clearQueue,sendNow,
   // Isolated state tests use a temporary profile, never the live profile.
   reconcileDelivered, settleOrphans,
-  configureForTest(root,options={}){storageRoot=root;ledgers.clear();managers.clear();managerSet.clear();subscribers.clear();dispatchingInputs.clear();historySource=options.history;}};
+  configureForTest(root,options={}){storageRoot=root;ledgers.clear();managers.clear();managerSet.clear();subscribers.clear();dispatchingInputs.clear();dispatchedTexts.clear();activeSingleDispatch.clear();historySource=options.history;}};
