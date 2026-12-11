@@ -14,6 +14,8 @@ resources/runtime/
 resources/tools/
 resources/voice/
 **/node_modules/
+!/src/main/vendor/node_modules/
+!/src/main/vendor/node_modules/**
 .env
 .env.*
 !.env.example

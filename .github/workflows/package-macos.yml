@@ -14,7 +14,7 @@ on:
       dependency_sha256:
         description: Verified SHA-256 of runtime-dependencies-ci.zip
         required: false
-        default: '47c608438c97af8a96533e4ff66c6c78f90586d59cf0ec3cd9b396e71d47b015'
+        default: 'f5e0bca46fdd451fd04adf1a3f30305f9e190d36f471a0dee46c9fbb71ad67ff'
         type: string
       reuse_run_id:
         description: Optional previous run with identical application source (test-only fixes)
@@ -28,7 +28,7 @@ on:
         type: string
       dependency_sha256:
         required: false
-        default: '47c608438c97af8a96533e4ff66c6c78f90586d59cf0ec3cd9b396e71d47b015'
+        default: 'f5e0bca46fdd451fd04adf1a3f30305f9e190d36f471a0dee46c9fbb71ad67ff'
         type: string
       dependency_release_tag:
         required: false

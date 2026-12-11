@@ -19,6 +19,7 @@ const required=['better-sqlite3','node-pty','i18next','@anthropic-ai/claude-agen
 for(const name of required)if(!fs.existsSync(path.join(root,'node_modules',name,'package.json')))throw new Error('Missing required runtime dependency: '+name);
 const main=fs.readFileSync(path.join(root,'src/main/index.js'),'utf8');
 if(main.includes('"http://127.0.0.1:19210/auth/oauth/callback"'))throw new Error('Official OAuth port leaked into development runtime');
-const report={version:'1.0.6',outputFiles:manifest.files.length,outputMatchesSource:true,syntaxFiles,requiredRuntimePackages:required,buildFingerprint:manifest.fingerprint,scope:'Build integrity and entrypoint checks; real UI evidence is in smoke-report.json'};
+const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
+const report={version,outputFiles:manifest.files.length,outputMatchesSource:true,syntaxFiles,requiredRuntimePackages:required,buildFingerprint:manifest.fingerprint,scope:'Build integrity and entrypoint checks; real UI evidence is in smoke-report.json'};
 fs.writeFileSync(path.join(root,'artifacts/verification.json'),JSON.stringify(report,null,2)+'\n');
 console.log(JSON.stringify(report,null,2));
