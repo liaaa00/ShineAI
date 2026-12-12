@@ -1,4 +1,5 @@
 import { createRichComposerEditor } from "./dev-rich-composer.mjs";
+import { canProviderFetchModels, isCliFetchModelsAdapter as isCliFetchModelsAdapterDev, resolveFetchMode, isLocalEndpointUrl, partitionFetchedModels, addModelsToSelection } from "./dev-provider-fetch.mjs";
 import { createLiveStatusUI } from "./dev-live-status-card.mjs";
 import { deriveTaskProgress, displayRuntimeActivity, turnEndedWithError } from "./dev-task-progress.mjs";
 import { renderInstallerUpdateCard } from "./dev-installer-update.mjs";
@@ -33039,6 +33040,9 @@ const model$6 = {
   modelName: "Model name",
   noMatch: "No matching models",
   pickerHint: "Check the models to keep or add; uncheck to remove an already-added item from the list.",
+  newModelBadge: "New",
+  newModelsFound: "Discovered {{count}} new model(s) (listed at top)",
+  selectNewModels: "Select new ({{count}})",
   removeModelNamed: "Delete model {{name}}",
   removeModelPlain: "Delete model",
   selectModels: "Select models",
@@ -56768,6 +56772,9 @@ const model = {
   modelName: "模型名称",
   noMatch: "无匹配模型",
   pickerHint: "勾选要保留或添加的模型；取消勾选可从列表移除已添加项。",
+  newModelBadge: "新模型",
+  newModelsFound: "发现 {{count}} 个新模型（已置顶标出）",
+  selectNewModels: "勾选新模型 ({{count}})",
   removeModelNamed: "删除模型 {{name}}",
   removeModelPlain: "删除模型",
   selectModels: "选择模型",
@@ -157396,7 +157403,11 @@ const BUILTIN_CODEX_PROVIDER = {
   defaultModel: "gpt-6-astra",
   // 对齐自带 codex(@openai/codex) 的 `debug models` 目录：GPT-6 家族优先，其次 GPT-5.6 家族
   availableModels: [
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
     "gpt-6-astra",
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
     "gpt-6-sol",
     "gpt-6-luna",
     "gpt-5.6-sol",
@@ -395583,14 +395594,8 @@ function humanizeFetchModelsError(message2) {
   }
   return message2;
 }
-const CLI_FETCH_MODEL_ADAPTERS = [
-  "cursor-acp",
-  "grok-acp",
-  "mimo-acp",
-  "codex-appserver"
-];
 function isCliFetchModelsAdapter(adapterType) {
-  return CLI_FETCH_MODEL_ADAPTERS.includes(String(adapterType || ""));
+  return isCliFetchModelsAdapterDev(adapterType);
 }
 function relativeTime(iso) {
   if (!iso) return instance.t("common:status.unknown");
@@ -396499,6 +396504,7 @@ function FetchModelsPicker({
   onSelectVisible,
   onClearVisible,
   onInvertVisible,
+  onSelectNew,
   onConfirm,
   onClose
 }) {
@@ -396507,9 +396513,11 @@ function FetchModelsPicker({
   const onCloseRef = reactExports.useRef(onClose);
   onCloseRef.current = onClose;
   const existingSet = new Set(existing);
-  const showFilter = models.length >= 8;
+  const { ordered: orderedModels, newModels } = partitionFetchedModels(models, existing);
+  const newSet = new Set(newModels);
+  const showFilter = orderedModels.length >= 8;
   const filterQuery = showFilter ? filter2.trim().toLowerCase() : "";
-  const visible = models.filter((id2) => !filterQuery || id2.toLowerCase().includes(filterQuery));
+  const visible = orderedModels.filter((id2) => !filterQuery || id2.toLowerCase().includes(filterQuery));
   const selectedCount = models.reduce((count, id2) => count + (selected2.has(id2) ? 1 : 0), 0);
   const allAlreadyAdded = models.length > 0 && models.every((id2) => existingSet.has(id2));
   const { next: appliedModels } = applyFetchedSelection(existing, models, selected2);
@@ -396568,6 +396576,7 @@ function FetchModelsPicker({
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-2 px-4 py-3", children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption leading-relaxed text-text-secondary", children: instance.t("settingsProvider:model.pickerHint") }),
               allAlreadyAdded && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption text-text-muted", children: instance.t("settingsProvider:model.allAlreadyAdded") }),
+              !allAlreadyAdded && existing.length > 0 && newModels.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption text-accent-blue", "data-testid": "fetch-models-new-summary", children: instance.t("settingsProvider:model.newModelsFound", { count: newModels.length }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex gap-1", children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -396598,6 +396607,16 @@ function FetchModelsPicker({
                       className: "rounded border border-border bg-bg-hover px-2 py-1 text-tiny text-text-muted hover:text-text-primary btn-transition",
                       "data-testid": "fetch-models-picker-invert",
                       children: instance.t("settingsProvider:model.invert")
+                    }
+                  ),
+                  existing.length > 0 && newModels.length > 0 && onSelectNew && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => onSelectNew(newModels),
+                      className: "rounded border border-accent-blue/40 bg-accent-blue/10 px-2 py-1 text-tiny text-accent-blue hover:bg-accent-blue/20 btn-transition",
+                      "data-testid": "fetch-models-picker-select-new",
+                      children: instance.t("settingsProvider:model.selectNewModels", { count: newModels.length })
                     }
                   )
                 ] }),
@@ -396639,6 +396658,7 @@ function FetchModelsPicker({
                         }
                       ),
                       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate font-mono text-text-primary", children: id2 }),
+                      !alreadyAdded && existing.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 rounded bg-accent-blue/15 px-1.5 py-0.5 text-micro font-medium text-accent-blue", "data-testid": "fetch-models-new-badge", children: instance.t("settingsProvider:model.newModelBadge") }),
                       alreadyAdded && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 text-tiny text-text-muted", children: instance.t("settingsProvider:model.added") })
                     ]
                   },
@@ -396689,7 +396709,8 @@ function ProviderModelSection({
   lockModel = true,
   onFetchModelsFromPool,
   autoApplyFetchedModels = false,
-  compact = false
+  compact = false,
+  fetchMode
 }) {
   const [fetchStatus, setFetchStatus] = reactExports.useState("idle");
   const [fetchError, setFetchError] = reactExports.useState("");
@@ -396861,9 +396882,9 @@ function ProviderModelSection({
     onChange(patch2);
     closePicker();
   };
-  const isCliFetch = isCliFetchModelsAdapter(adapterType);
+  const isCliFetch = fetchMode ? fetchMode === "cli" : isCliFetchModelsAdapter(adapterType);
   const fetchButtonLabel = poolEnabled ? instance.t("settingsProvider:model.fetchFromPool") : isCliFetch ? instance.t("settingsProvider:model.fetchFromCli") : instance.t("settingsProvider:model.fetchFromUrl");
-  const fetchButtonTitle = poolEnabled ? instance.t("settingsProvider:model.fetchFromPoolTitle") : adapterType === "cursor-acp" ? instance.t("settingsProvider:model.fetchCursorTitle") : adapterType === "grok-acp" ? instance.t("settingsProvider:model.fetchGrokTitle") : adapterType === "mimo-acp" ? instance.t("settingsProvider:model.fetchMimoTitle") : adapterType === "codex-appserver" ? instance.t("settingsProvider:model.fetchCodexTitle") : instance.t("settingsProvider:model.fetchApiTitle");
+  const fetchButtonTitle = poolEnabled ? instance.t("settingsProvider:model.fetchFromPoolTitle") : !isCliFetch ? instance.t("settingsProvider:model.fetchApiTitle") : adapterType === "cursor-acp" ? instance.t("settingsProvider:model.fetchCursorTitle") : adapterType === "grok-acp" ? instance.t("settingsProvider:model.fetchGrokTitle") : adapterType === "mimo-acp" ? instance.t("settingsProvider:model.fetchMimoTitle") : adapterType === "codex-appserver" ? instance.t("settingsProvider:model.fetchCodexTitle") : instance.t("settingsProvider:model.fetchApiTitle");
   const canShowFetch = fetchable || poolEnabled && (!!onFetchModelsFromPool || !!onFetchModels);
   const addPlaceholder = MODEL_PLACEHOLDER[adapterType] ?? instance.t("settingsProvider:model.modelName");
   const showFilter = rows.length >= 8;
@@ -397027,6 +397048,7 @@ function ProviderModelSection({
         onSelectVisible: handlePickerSelectVisible,
         onClearVisible: handlePickerClearVisible,
         onInvertVisible: handlePickerInvertVisible,
+        onSelectNew: (ids2) => setPickerSelected((current) => addModelsToSelection(current, ids2)),
         onConfirm: handlePickerConfirm,
         onClose: closePicker
       }
@@ -398037,7 +398059,8 @@ ${apiBaseUrl}`;
   const isBuiltin = provider2?.isBuiltin ?? false;
   const claudeOpsBuiltin = provider2 ? isClaudeOpsBuiltin(provider2.id) : false;
   const isReadonlyProvider = !isCreating && (!!provider2?.managed || claudeOpsBuiltin);
-  const canFetchModels = !isReadonlyProvider && (isCliFetchModelsAdapter(adapterType) || !isBuiltin && ["openai-api", "claude-sdk", "codex-appserver", "gemini-headless"].includes(adapterType));
+  const canFetchModels = canProviderFetchModels({ isReadonlyProvider, adapterType });
+  const resolvedFetchMode = resolveFetchMode(adapterType, { apiBaseUrl: draft.apiBaseUrl });
   const defaultCtxTokens = getDefaultContextTokens(adapterType);
   const showSimpleCreate = isCreating && adapterType === "openai-api" && !createAdvancedOpen;
   const showStickyActionBar = !isReadonlyProvider;
@@ -398123,6 +398146,7 @@ ${apiBaseUrl}`;
                   },
                   adapterType,
                   fetchable: canFetchModels,
+                  fetchMode: resolvedFetchMode,
                   compact: true,
                   autoApplyFetchedModels: true,
                   onChange,
@@ -398268,6 +398292,7 @@ ${apiBaseUrl}`;
                   },
                   adapterType,
                   fetchable: canFetchModels,
+                  fetchMode: resolvedFetchMode,
                   autoApplyFetchedModels: isCreating,
                   onChange,
                   onFetchModels,
@@ -400297,7 +400322,8 @@ function ProviderManager({ onClose, embedded }) {
     }
   }, [refreshProviderList, resetSelection, selectedProviderId]);
   const handleFetchModels = reactExports.useCallback(async () => {
-    const result2 = isCliFetchModelsAdapter(activeAdapterType) ? await window.shineAI.provider.fetchModels({
+    const fetchMode = resolveFetchMode(activeAdapterType, { apiBaseUrl: draft.apiBaseUrl });
+    const result2 = fetchMode === "cli" ? await window.shineAI.provider.fetchModels({
       adapterType: activeAdapterType,
       command: hasText(draft.command) ? draft.command.trim() : void 0,
       nodeVersion: hasText(draft.nodeVersion) ? draft.nodeVersion.trim() : void 0
@@ -400307,7 +400333,7 @@ function ProviderManager({ onClose, embedded }) {
       if (!apiBaseUrl) {
         throw new Error(t2("providerManager.apiBaseUrlRequired"));
       }
-      if (!apiKey && activeAdapterType !== "gemini-headless") {
+      if (!apiKey && !isLocalEndpointUrl(apiBaseUrl)) {
         throw new Error(t2("providerManager.apiKeyRequired"));
       }
       return window.shineAI.provider.fetchModels({
