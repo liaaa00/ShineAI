@@ -1,3 +1,4 @@
+import { shouldAcceptSessionEvent, resolveAdaptiveDeltaFlushDelay } from "./dev-stream-isolation.mjs";
 import { createRichComposerEditor } from "./dev-rich-composer.mjs";
 import { canProviderFetchModels, isCliFetchModelsAdapter as isCliFetchModelsAdapterDev, resolveFetchMode, isLocalEndpointUrl, partitionFetchedModels, addModelsToSelection } from "./dev-provider-fetch.mjs";
 import { createLiveStatusUI } from "./dev-live-status-card.mjs";
@@ -64519,6 +64520,30 @@ function applyDeltaToSessionMessages(sessionMessages, sessionId, msg) {
   sessionMessages.push({ ...msg, id: draftId });
 }
 function createListeners(set2, get2) {
+  const flushSessionConversationDeltas = (targetSessionId) => {
+    const queuedMessages = _pendingConversationDeltas.get(targetSessionId);
+    if (!queuedMessages || queuedMessages.length === 0) {
+      _pendingConversationDeltas.delete(targetSessionId);
+      return;
+    }
+    _pendingConversationDeltas.delete(targetSessionId);
+    if (_pendingConversationDeltas.size === 0 && _deltaFlushTimer) {
+      clearTimeout(_deltaFlushTimer);
+      _deltaFlushTimer = null;
+    }
+    set2((state2) => {
+      const sessionMessages = [...state2.conversations[targetSessionId] || []];
+      queuedMessages.forEach((deltaMsg) => {
+        applyDeltaToSessionMessages(sessionMessages, targetSessionId, deltaMsg);
+      });
+      return {
+        conversations: {
+          ...state2.conversations,
+          [targetSessionId]: sessionMessages
+        }
+      };
+    });
+  };
   const flushPendingConversationDeltas = () => {
     if (_deltaFlushTimer) {
       clearTimeout(_deltaFlushTimer);
@@ -64548,6 +64573,7 @@ function createListeners(set2, get2) {
     });
   };
   const queueConversationDelta = (sessionId, msg) => {
+    if (!shouldAcceptSessionEvent(sessionId)) return;
     markStreamingSessionActive(sessionId, set2);
     if (_pendingConversationDeltas.size >= MAX_MAP_SIZE) {
       const firstKey = _pendingConversationDeltas.keys().next().value;
@@ -64560,9 +64586,13 @@ function createListeners(set2, get2) {
       _pendingConversationDeltas.set(sessionId, [msg]);
     }
     if (!_deltaFlushTimer) {
+      const delayMs = resolveAdaptiveDeltaFlushDelay({
+        activeStreamCount: get2().streamingSessions.size,
+        isHidden: typeof document !== "undefined" && document.hidden
+      });
       _deltaFlushTimer = setTimeout(() => {
         flushPendingConversationDeltas();
-      }, 50);
+      }, delayMs);
     }
   };
   return {
@@ -64639,6 +64669,7 @@ function createListeners(set2, get2) {
         }
       }));
       _sessionListenerUnsubs.push(window.shineAI.session.onActivity((sessionId, activity2) => {
+        if (!shouldAcceptSessionEvent(sessionId)) return;
         const planModeEnabled = activity2.metadata?.planModeEnabled;
         if (typeof planModeEnabled === "boolean") {
           set2((state2) => ({
@@ -64692,6 +64723,7 @@ function createListeners(set2, get2) {
         get2().addActivity(sessionId, activity2);
       }));
       _sessionListenerUnsubs.push(window.shineAI.session.onIntervention((sessionId, intervention2) => {
+        if (!shouldAcceptSessionEvent(sessionId)) return;
         const type = intervention2?.type;
         if (type === "startup-stuck" || type === "possible-stuck" || type === "stuck") {
           set2((state2) => ({
@@ -64712,6 +64744,7 @@ function createListeners(set2, get2) {
         void get2().requestSessionRefresh("session:onRefresh");
       }));
       const tokenUnsub = window.shineAI.session.onTokenUpdate?.((sessionId, usage2) => {
+        if (!shouldAcceptSessionEvent(sessionId)) return;
         set2((state2) => ({
           tokenUsageBySession: {
             ...state2.tokenUsageBySession,
@@ -64728,6 +64761,7 @@ function createListeners(set2, get2) {
       });
       if (tokenUnsub) _sessionListenerUnsubs.push(tokenUnsub);
       const toolStatusUnsub = window.shineAI.session.onToolStatus?.((sessionId, toolStatus2) => {
+        if (!shouldAcceptSessionEvent(sessionId)) return;
         if (toolStatus2.status === "completed") {
           set2((state2) => ({
             toolStatuses: { ...state2.toolStatuses, [sessionId]: { ...toolStatus2, status: "completed" } }
@@ -64761,6 +64795,7 @@ function createListeners(set2, get2) {
       });
       if (toolStatusUnsub) _sessionListenerUnsubs.push(toolStatusUnsub);
       const contextUpdateUnsub = window.shineAI.session.onContextUpdate?.((sessionId, info2) => {
+        if (!shouldAcceptSessionEvent(sessionId)) return;
         get2().setContextInfo(sessionId, info2);
       });
       if (contextUpdateUnsub) _sessionListenerUnsubs.push(contextUpdateUnsub);
@@ -64812,6 +64847,7 @@ function createListeners(set2, get2) {
       _conversationListenerUnsubs = [];
       const conversationMessageUnsub = window.shineAI.session.onConversationMessage?.(
         (sessionId, msg) => {
+          if (!shouldAcceptSessionEvent(sessionId)) return;
           if (msg.role === "user" && get2().suppressNextEcho.has(sessionId)) {
             set2((state2) => {
               const next2 = new Set(state2.suppressNextEcho);
@@ -64844,12 +64880,14 @@ function createListeners(set2, get2) {
       if (conversationMessageUnsub) _conversationListenerUnsubs.push(conversationMessageUnsub);
       const todosUnsub = window.shineAI.session.onTodosUpdate?.(
         (sessionId, todos) => {
+          if (!shouldAcceptSessionEvent(sessionId)) return;
           get2().setSessionTodos(sessionId, todos);
         }
       );
       if (todosUnsub) _conversationListenerUnsubs.push(todosUnsub);
       const initDataUnsub = window.shineAI.session.onInitData?.(
         (sessionId, data) => {
+          if (!shouldAcceptSessionEvent(sessionId)) return;
           get2().setSessionInitData(sessionId, data);
         }
       );
@@ -64886,6 +64924,7 @@ function createListeners(set2, get2) {
       });
     },
     addConversationMessage: (sessionId, msg) => {
+      if (!shouldAcceptSessionEvent(sessionId)) return;
       if (msg.isDraftSnapshot) {
         _pendingConversationDeltas.delete(sessionId);
         markStreamingSessionActive(sessionId, set2);
@@ -64962,7 +65001,7 @@ function createListeners(set2, get2) {
         queueConversationDelta(sessionId, msg);
         return;
       }
-      flushPendingConversationDeltas();
+      flushSessionConversationDeltas(sessionId);
       set2((state2) => {
         const existing = state2.conversations[sessionId] || [];
         const assistantDraftId = `delta-${sessionId}`;
@@ -153358,6 +153397,7 @@ const createMarkdownComponents = (variant, decisionTable) => ({
     );
   }
 });
+const EMPTY_REHYPE_PLUGINS = [];
 const MarkdownRenderer = ({
   content: content2,
   variant = "default",
@@ -153367,10 +153407,14 @@ const MarkdownRenderer = ({
   markdownClassName,
   style: style2,
   enableDecisionTable = false,
-  onDecisionTableTrigger
+  onDecisionTableTrigger,
+  streaming = false
 }) => {
   const theme2 = useUIStore((s2) => s2.theme);
-  const normalizedContent = sanitizeChatMarkdown(content2 ?? "");
+  const normalizedContent = reactExports.useMemo(
+    () => sanitizeChatMarkdown(content2 ?? ""),
+    [content2]
+  );
   const [bodyElement, setBodyElement] = reactExports.useState(null);
   const [expanded, setExpanded] = reactExports.useState(false);
   const [needsCollapse, setNeedsCollapse] = reactExports.useState(false);
@@ -153381,13 +153425,14 @@ const MarkdownRenderer = ({
     }),
     [variant, enableDecisionTable, onDecisionTableTrigger]
   );
+  const activeRehypePlugins = streaming && normalizedContent.length >= 1200 ? EMPTY_REHYPE_PLUGINS : rehypePlugins$1;
   const markdownBody = reactExports.useMemo(() => jsxRuntimeExports.jsx(Markdown, {
     urlTransform: chatImageUrlTransform,
     remarkPlugins: remarkPlugins$2,
-    rehypePlugins: rehypePlugins$1,
+    rehypePlugins: activeRehypePlugins,
     components: markdownComponents2,
     children: normalizedContent
-  }), [markdownComponents2, normalizedContent]);
+  }), [markdownComponents2, normalizedContent, activeRehypePlugins]);
   const handleBodyRef = reactExports.useCallback((node2) => {
     setBodyElement(node2);
   }, []);
@@ -153405,7 +153450,10 @@ const MarkdownRenderer = ({
       link3.rel = "stylesheet";
       document.head.appendChild(link3);
     }
-    link3.href = isDark ? darkCssUrl : lightCssUrl;
+    const nextHref = isDark ? darkCssUrl : lightCssUrl;
+    if (link3.getAttribute("href") !== nextHref) {
+      link3.href = nextHref;
+    }
   }, [theme2]);
   reactExports.useEffect(() => {
     setExpanded(false);
@@ -155185,6 +155233,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
                       collapsible: isTeamWorkspace,
                       collapsedHeight: isUser ? 224 : 240,
                       style: { fontSize: `${fontSize}px` },
+                      streaming: Boolean(isStreamingDraft || message2.isDelta),
                       enableDecisionTable: role === "assistant" && !isStreamingDraft && !isStreaming,
                       onDecisionTableTrigger
                     }
@@ -280142,7 +280191,7 @@ const TerminalTabs = ({ showNewSessionEntry = false }) => {
         {
           className: "absolute inset-0",
           style: { display: session2.id === currentTabId ? "block" : "none" },
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalPanel, { sessionId: session2.id, onAfterClose: handleTempPanelClose })
+          children: /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalPanel, { sessionId: session2.id, isVisible: session2.id === currentTabId, onAfterClose: handleTempPanelClose })
         },
         session2.id
       );
@@ -280356,22 +280405,22 @@ const SessionSplitView = () => {
 SessionSplitView.displayName = "SessionSplitView";
 function SessionDisplayGrid({ columns, rows, mode: mode2 }) {
   const { t: t2 } = useTranslation("terminal");
-  const { sessions: sessions2, selectedSessionId, selectSession } = useSessionStore((state2) => ({
+  const { sessions: sessions2, selectedSessionId, selectSession } = useSessionStore(useShallow((state2) => ({
     sessions: state2.sessions,
     selectedSessionId: state2.selectedSessionId,
     selectSession: state2.selectSession
-  }));
+  })));
   const {
     focusedProjectKey,
     sessionDisplayPages,
     setSessionDisplayMode,
     setSessionDisplayPage
-  } = useUIStore((state2) => ({
+  } = useUIStore(useShallow((state2) => ({
     focusedProjectKey: state2.focusedProjectKey,
     sessionDisplayPages: state2.sessionDisplayPages,
     setSessionDisplayMode: state2.setSessionDisplayMode,
     setSessionDisplayPage: state2.setSessionDisplayPage
-  }));
+  })));
   const activeSessions = reactExports.useMemo(
     () => getActiveDisplayableSessions(sessions2, { focusedProjectKey }),
     [sessions2, focusedProjectKey]
@@ -403498,18 +403547,18 @@ function StepAction({ form: form2, setField, errors: errors2 }) {
   const providers = useProviders();
   const teamDefinitions = useTeamStore((state2) => state2.teamDefinitions);
   const loadTeamDefinitions = useTeamStore((state2) => state2.loadTeamDefinitions);
-  const { skills: skills2, fetchAll: fetchSkills } = useSkillStore((state2) => ({
+  const { skills: skills2, fetchAll: fetchSkills } = useSkillStore(useShallow((state2) => ({
     skills: state2.skills,
     fetchAll: state2.fetchAll
-  }));
-  const { workflows, fetchWorkflows } = useWorkflowStore((state2) => ({
+  })));
+  const { workflows, fetchWorkflows } = useWorkflowStore(useShallow((state2) => ({
     workflows: state2.workflows,
     fetchWorkflows: state2.fetchWorkflows
-  }));
-  const { sessions: sessions2, fetchSessions } = useSessionStore((state2) => ({
+  })));
+  const { sessions: sessions2, fetchSessions } = useSessionStore(useShallow((state2) => ({
     sessions: state2.sessions,
     fetchSessions: state2.fetchSessions
-  }));
+  })));
   reactExports.useEffect(() => {
     void loadTeamDefinitions();
     void fetchSkills();

@@ -192,18 +192,83 @@ function refresh() {
     }
   }
 }
+let scrollThrottleTimer = null;
+let lastPointerCheckAt = 0;
+const streamingBodySelector = '.wb-stream-body,.markdown-renderer__body,[data-shine-message-list],.monaco-editor';
+const hoverCandidateSelector = '[data-workbench-goals],.cn-peek,[role="tooltip"],[data-shine-floating]';
+const ignoredRootSelector = '#dev-background,#dev-edition-banner,#shine-startup';
+const withoutDevVars = value => (value || '').replace(/--dev-(?:occlusion-(?:clip|z)|inline-(?:background|gradient))\s*:[^;]*;?/g, '').trim();
+const isElement = node => Boolean(node && node.nodeType === 1 && typeof node.matches === 'function');
+function nodeTouchesCandidate(node, selector = candidates) {
+  if (!isElement(node)) return false;
+  if (typeof node.closest === 'function' && node.closest(ignoredRootSelector)) return false;
+  if (node.matches(selector)) return true;
+  return Boolean(node.childElementCount > 0 && typeof node.querySelector === 'function' && node.querySelector(selector));
+}
+export function shouldScheduleOcclusion(records, { materialOn = true, hasActive = false, selector = candidates } = {}) {
+  if (!materialOn && !hasActive) return false;
+  for (const record of records) {
+    if (record.type === 'attributes') {
+      if (record.attributeName === 'style' && withoutDevVars(record.oldValue) === withoutDevVars(record.target?.getAttribute?.('style'))) continue;
+      if (nodeTouchesCandidate(record.target, selector)) return true;
+      if (hasActive && !(isElement(record.target) && record.target.closest?.(streamingBodySelector))) return true;
+      continue;
+    }
+    if (record.type === 'childList') {
+      for (const node of record.addedNodes || []) {
+        if (nodeTouchesCandidate(node, selector)) return true;
+      }
+      if (hasActive) {
+        for (const node of record.removedNodes || []) {
+          if (nodeTouchesCandidate(node, selector)) return true;
+        }
+        if (!(isElement(record.target) && record.target.closest?.(streamingBodySelector))) return true;
+      }
+    }
+  }
+  return false;
+}
 function schedule() { if (!pending) { pending = true; requestAnimationFrame(refresh); } }
-const withoutClip = value => (value || '').replace(/--dev-occlusion-(?:clip|z)\s*:[^;]*;?/g, '').trim();
+function scheduleThrottled(delayMs = 80) {
+  if (pending || scrollThrottleTimer !== null) return;
+  scrollThrottleTimer = setTimeout(() => {
+    scrollThrottleTimer = null;
+    schedule();
+  }, delayMs);
+}
 export function registerOcclusion() {
   if (registered) return;
   registered = true;
   new MutationObserver(records => {
-    if (records.some(record => record.type !== 'attributes' || record.attributeName !== 'style' ||
-      withoutClip(record.oldValue) !== withoutClip(record.target.getAttribute('style')))) schedule();
+    const materialOn = document.documentElement.dataset.devMaterial === 'on';
+    const hasActive = clipped.size > 0 || raised.size > 0;
+    if (shouldScheduleOcclusion(records, { materialOn, hasActive })) schedule();
   }).observe(document.body, {childList: true, subtree: true, attributes: true, attributeOldValue: true,
     attributeFilter: ['class', 'style', 'hidden', 'open', 'role']});
   new MutationObserver(schedule).observe(document.documentElement, {attributes: true, attributeFilter: ['data-dev-material']});
-  for (const event of ['resize', 'scroll', 'pointermove', 'transitionend', 'animationend'])
-    window.addEventListener(event, schedule, {passive: true, capture: true});
+  window.addEventListener('resize', () => {
+    if (document.documentElement.dataset.devMaterial === 'on' || clipped.size > 0 || raised.size > 0) schedule();
+  }, {passive: true, capture: true});
+  for (const event of ['transitionend', 'animationend']) {
+    window.addEventListener(event, ev => {
+      const materialOn = document.documentElement.dataset.devMaterial === 'on';
+      const hasActive = clipped.size > 0 || raised.size > 0;
+      if (!materialOn && !hasActive) return;
+      if (hasActive || nodeTouchesCandidate(ev.target)) schedule();
+    }, {passive: true, capture: true});
+  }
+  window.addEventListener('scroll', ev => {
+    if (clipped.size === 0 && raised.size === 0) return;
+    if (document.documentElement.dataset.devMaterial !== 'on') return;
+    if (isElement(ev.target) && ev.target.closest?.(streamingBodySelector)) return;
+    scheduleThrottled(64);
+  }, {passive: true, capture: true});
+  window.addEventListener('pointermove', () => {
+    if (document.documentElement.dataset.devMaterial !== 'on') return;
+    const now = performance.now();
+    if (now - lastPointerCheckAt < 120) return;
+    lastPointerCheckAt = now;
+    if (clipped.size > 0 || raised.size > 0 || document.querySelector(hoverCandidateSelector)) schedule();
+  }, {passive: true, capture: true});
   schedule();
 }

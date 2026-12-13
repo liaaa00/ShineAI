@@ -118,8 +118,12 @@ function rebuild() {
   if (sheet.textContent !== output) sheet.textContent = output;
 }
 function schedule() { if (!scheduled) { scheduled = true; requestAnimationFrame(rebuild); } }
+const withoutInternalStyleVars = value => (value || '').replace(/--dev-(?:occlusion-(?:clip|z)|inline-(?:background|gradient))\s*:[^;]*;?/g, '').trim();
 function adaptInline(element) {
-  if (!(element instanceof HTMLElement) || element.closest('#shine-startup,#dev-background,#dev-edition-banner') || element.matches('.dev-preview-picture,.dev-preview-mask,[role="img"],[role="progressbar"],.cn-dot,.cn-last')) return;
+  if (!(element instanceof HTMLElement)) return;
+  const rawStyle = element.getAttribute('style');
+  if (!rawStyle && !inline.has(element)) return;
+  if (element.closest('#shine-startup,#dev-background,#dev-edition-banner') || element.matches('.dev-preview-picture,.dev-preview-mask,[role="img"],[role="progressbar"],.cn-dot,.cn-last')) return;
   let color = element.style.backgroundColor;
   if (!color && CSS.supports('color', element.style.background)) color = element.style.background;
   const image = element.style.backgroundImage;
@@ -152,10 +156,15 @@ export function registerMaterials() {
   document.body.querySelectorAll('[style]').forEach(adaptInline);
   new MutationObserver(records => {
     for (const record of records) {
-      if (record.type === 'attributes') adaptInline(record.target);
+      if (record.type === 'attributes') {
+        if (withoutInternalStyleVars(record.oldValue) === withoutInternalStyleVars(record.target?.getAttribute?.('style'))) continue;
+        adaptInline(record.target);
+        continue;
+      }
       for (const node of record.addedNodes) if (node instanceof HTMLElement) {
-        adaptInline(node); node.querySelectorAll('[style]').forEach(adaptInline);
+        adaptInline(node);
+        if (node.childElementCount > 0) node.querySelectorAll('[style]').forEach(adaptInline);
       }
     }
-  }).observe(document.body, {childList:true,subtree:true,attributes:true,attributeFilter:['style']});
+  }).observe(document.body, {childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['style']});
 }
