@@ -1,3 +1,5 @@
+import { formatOperationStepLabel } from './dev-task-progress.mjs';
+
 function stepIcon(status, jsx) {
   if (status === 'completed') {
     return jsx('span', { className: 'wb-step-icon wb-step-icon--done', 'aria-hidden': true, children: '✓' });
@@ -18,7 +20,7 @@ function stepIcon(status, jsx) {
   return jsx('span', { className: 'wb-step-icon wb-step-icon--pending', 'aria-hidden': true });
 }
 
-export function deriveLiveSteps({ sessionTodos, progress, liveLabel, waitingFirstReply }) {
+export function deriveLiveSteps({ sessionTodos, progress, liveLabel, waitingFirstReply, zh = true }) {
   if (Array.isArray(sessionTodos?.items) && sessionTodos.items.length > 0) {
     return sessionTodos.items.slice(0, 6).map(item => ({
       label: String(item?.content || '').trim() || liveLabel,
@@ -28,7 +30,7 @@ export function deriveLiveSteps({ sessionTodos, progress, liveLabel, waitingFirs
   const ops = Array.isArray(progress?.operations) ? progress.operations : [];
   if (ops.length > 0) {
     return ops.slice(-4).map(op => ({
-      label: String(op?.label || op?.name || liveLabel),
+      label: String(op?.label || formatOperationStepLabel(op, zh) || op?.name || liveLabel),
       status: op?.state === 'done' ? 'completed' : op?.state === 'failed' ? 'error' : 'in_progress',
     }));
   }
@@ -77,7 +79,7 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
     });
     const steps = recoveringActive
       ? []
-      : deriveLiveSteps({ sessionTodos, progress, liveLabel: liveStatus?.label || '', waitingFirstReply });
+      : deriveLiveSteps({ sessionTodos, progress, liveLabel: liveStatus?.label || '', waitingFirstReply, zh });
 
     const statusLine = (() => {
       if (recoveringActive) {

@@ -202,3 +202,14 @@ test('failed preview renders compact reason bar without repeating full message b
   assert.deepEqual(retried,[{text:'什么意思？',opts:{deepThinking:true}}]);
  }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
 });
+
+test('unsettled sending preview hides once unmarked user echo renders during slow send IPC',async()=>{
+ const s=createSendPreviewStore(),id=s.begin('web','做个初音未来.html',[]);
+ assert.equal(s.visible('web',[]).length,1);
+ const echo=message('web-user-1','做个初音未来.html');
+ assert.equal(s.visible('web',[echo]).length,0);
+ assert.equal(s.read('web').length,1);
+ s.settle('web',id,{dispatched:true,scheduled:false});
+ s.reconcile('web',[echo]);
+ assert.equal(s.read('web').length,0);
+});

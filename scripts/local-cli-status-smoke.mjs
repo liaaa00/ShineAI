@@ -63,8 +63,10 @@ try {
   await page.waitForFunction(() => /\d/.test(document.querySelector('[data-testid="local-cli-summary"]')?.textContent || ''), null, { timeout: 45000 });
   const summary = await page.locator('[data-testid="local-cli-summary"]').textContent();
   assert.ok(/\d/.test(summary || ''), 'the strip reports probed counts');
-  report.checks.expandedByDefault = await panel.getAttribute('data-expanded') === 'true';
-  assert.equal(report.checks.expandedByDefault, true, 'local CLI panel must be expanded by default');
+  report.checks.collapsedByDefault = await panel.getAttribute('data-expanded') === 'false';
+  assert.equal(report.checks.collapsedByDefault, true, 'local CLI panel must be collapsed by default');
+  await panel.locator('button[aria-expanded="false"]').click();
+  assert.equal(await panel.getAttribute('data-expanded'), 'true', 'local CLI panel must expand on click');
   // The panel probes asynchronously; wait for the real states rather than
   // reading the initial "checking" placeholder as a result.
   await page.waitForFunction(() => {

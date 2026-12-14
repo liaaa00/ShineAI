@@ -10,6 +10,7 @@ import {
   summarizeToolSegment, runningToolSummary, FALLBACK_SUMMARY,
   formatCompactFileChangePath, computeLiveProcessWindow,
   deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH,
+  isBenignSearchMiss, classifyOperationOutcome,
 } from '../src/renderer/assets/dev-tool-summary.mjs';
 import { patchChatNoiseRenderer } from '../scripts/patch-chat-noise.mjs';
 
@@ -232,5 +233,31 @@ test('live footer status derives phase-aware action labels and formats elapsed t
   assert.equal(generating.phase, 'generating');
   assert.equal(generating.label, '正在生成回复');
 });
+
+test('non-fatal search misses and recovered retries are separated from hard failures', () => {
+  const rgMiss = op('Bash', { command: 'cd "/d/AI/SpeceAppDate/工单系统" && rg -n -A3 "PAYROLL" backend' }, { isError: true, toolResult: 'Exit code 1' });
+  const rgRealErr = op('Bash', { command: 'cd "/d/AI/missing" && rg -n "PAYROLL"' }, { isError: true, toolResult: 'bash: cd: /d/AI/missing: No such file or directory\nExit code 1' });
+  const rgSyntaxErr = op('Bash', { command: 'rg --bad-flag foo' }, { isError: true, toolResult: 'rg: unrecognized flag --bad-flag\nExit code 2' });
+  const nonSearchErr = op('Bash', { command: 'npm test' }, { isError: true, toolResult: 'Exit code 1' });
+
+  assert.equal(isBenignSearchMiss(rgMiss), true);
+  assert.equal(classifyOperationOutcome(rgMiss), 'benign_miss');
+  assert.equal(isBenignSearchMiss(rgRealErr), false);
+  assert.equal(classifyOperationOutcome(rgRealErr), 'failed');
+  assert.equal(isBenignSearchMiss(rgSyntaxErr), false);
+  assert.equal(isBenignSearchMiss(nonSearchErr), false);
+
+  const readFail = op('Read', { file_path: '' }, { isError: true, toolResult: '<tool_use_error>InputValidationError: Missing required arguments: file_path</tool_use_error>' });
+  const readOk = op('Read', { file_path: 'style.md' }, { isError: false, toolResult: 'ok' });
+  const mcpFail = op('call_mcp_tool', { server_id: 'ssh', tool_name: 'ssh_exec' }, { isError: true, toolResult: 'Gateway Error: disconnect' });
+
+  const seg = summarizeToolSegment([rgMiss, readFail, readOk, mcpFail]);
+  assert.equal(seg.failed, 1);
+  assert.equal(seg.softFailed, 2);
+  assert.equal(classifyOperationOutcome(readFail, 1, [rgMiss, readFail, readOk, mcpFail]), 'recovered');
+  assert.equal(classifyOperationOutcome(mcpFail, 3, [rgMiss, readFail, readOk, mcpFail]), 'failed');
+  assert.match(bundle, /classifyOperationOutcome/);
+});
+
 
 

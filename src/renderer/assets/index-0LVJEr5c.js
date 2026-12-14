@@ -25,7 +25,7 @@ import { createPetPersonaUI } from "./dev-pet-persona.mjs";
 import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } from "./dev-butler-overview.mjs";
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
-import { describeToolGroup, summarizeToolSegment, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
+import { describeToolGroup, summarizeToolSegment, classifyOperationOutcome, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
@@ -153860,7 +153860,8 @@ const BackgroundToolUI = createBackgroundToolUI({React:reactExports,jsx:jsxRunti
 const BackgroundResultsUI = createBackgroundResultsUI({jsx:jsxRuntimeExports,language:()=>instance.language});
 const ToolUseCard = ({ message: message2, operation, compact = false, backgroundReveal }) => {
   const { t: t2 } = useTranslation("conversationSessionToolbar");
-  const [expanded, setExpanded] = reactExports.useState(() => !compact && Boolean(operation?.result?.isError || message2?.isError));
+  const outcomeStatus = operation?.outcomeStatus;
+  const [expanded, setExpanded] = reactExports.useState(false);
   const [ctxMenu, setCtxMenu] = reactExports.useState({ visible: false, x: 0, y: 0 });
   const openFileInTab = useFileManagerStore((s2) => s2.openFileInTab);
   const resolvedOperation = reactExports.useMemo(() => normalizeOperation(message2, operation), [message2, operation]);
@@ -153884,6 +153885,11 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
   const isPending = !backgroundJob && Boolean(resolvedOperation.toolUse && !resolvedOperation.liveResult && !resolvedOperation.result);
   const isResult = Boolean(backgroundJob || resolvedOperation.result) || primaryMessage?.role === "tool_result";
   const isError = backgroundJob ? backgroundState(backgroundJob).failed : (resolvedOperation.result?.isError ?? primaryMessage?.isError);
+  const effectiveOutcome = reactExports.useMemo(
+    () => outcomeStatus || classifyOperationOutcome(resolvedOperation),
+    [outcomeStatus, resolvedOperation]
+  );
+  const isHardError = Boolean(isError && effectiveOutcome === "failed");
   const consultNames = isConsultExpertsToolName(effectiveToolName) ? readConsultExpertNames(effectiveToolInput) : [];
   const spawnName = isSpawnAgentToolName(effectiveToolName) ? readSpawnAgentName(effectiveToolInput) : "";
   const humanInfo = operationInfo(resolvedOperation,instance.language.startsWith("zh"));
@@ -153908,6 +153914,17 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
     }),
     [backgroundJob, command2, effectiveToolInput, effectiveToolName, effectiveToolResult, isError, isPending, isStreamingResult, primaryMessage?.content]
   );
+  const effectiveSummary2 = reactExports.useMemo(() => {
+    if (!isResult || !isError || isHardError || !command2) return summary2;
+    const commandText = truncateInline$1(command2.trim(), 120);
+    if (effectiveOutcome === "benign_miss") {
+      return instance.language.startsWith("zh") ? `未找到匹配 · ${commandText}` : `No matches · ${commandText}`;
+    }
+    if (effectiveOutcome === "recovered") {
+      return instance.language.startsWith("zh") ? `已重试 · ${commandText}` : `Retried · ${commandText}`;
+    }
+    return summary2;
+  }, [command2, effectiveOutcome, isError, isHardError, isResult, summary2]);
   const displayResult = reactExports.useMemo(
     () => truncateToolOutput(effectiveToolResult, isStreamingResult ? 16e3 : 12e3),
     [effectiveToolResult, isStreamingResult]
@@ -153919,10 +153936,10 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
   const hasFinalResult = Boolean(!backgroundJob && !isStreamingResult && isResult && displayResult);
   const inputPreview = reactExports.useMemo(() => formatToolInput(effectiveToolInput), [effectiveToolInput]);
   reactExports.useEffect(() => {
-    if (isError && !compact) {
+    if (isHardError && !compact) {
       setExpanded(true);
     }
-  }, [compact, isError]);
+  }, [compact, isHardError]);
   const menuItems = reactExports.useMemo(() => {
     const items = [
       {
@@ -154010,7 +154027,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
           e3.stopPropagation();
           setCtxMenu({ visible: true, x: e3.clientX, y: e3.clientY });
         },
-        type: "button", "aria-expanded": expanded, className: `wb-tool-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors ${getHeaderClass({ isStreamingResult, isPending, isResult, isError })}`,
+        type: "button", "aria-expanded": expanded, className: `wb-tool-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors ${getHeaderClass({ isStreamingResult, isPending, isResult, isError: isHardError })}`,
         children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny", children: expanded ? "▼" : "▶" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(wbToolIcon, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
@@ -154034,8 +154051,8 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
                 children: fileName
               }
             ),
-            summary2 && summary2 !== filePath ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-2", children: summary2 }) : null
-          ] }) : summary2 }),
+            effectiveSummary2 && effectiveSummary2 !== filePath ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-2", children: effectiveSummary2 }) : null
+          ] }) : effectiveSummary2 }),
           isHtmlFile && filePath && /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "span",
             {
@@ -154056,7 +154073,9 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
           latestStream && isStreamingResult && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-tiny font-bold ${latestStream === "stderr" ? "text-accent-red" : "text-accent-purple"}`, children: latestStream.toUpperCase() }),
           isStreamingResult && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny font-bold text-accent-purple", children: "LIVE" }),
           isPending && !isStreamingResult && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny font-bold text-text-muted", children: "RUN" }),
-          isResult && isError && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: instance.language.startsWith("zh") ? "失败" : "Failed" }),
+          isResult && isHardError && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: instance.language.startsWith("zh") ? "失败" : "Failed" }),
+          isResult && isError && effectiveOutcome === "benign_miss" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-miss text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "无匹配" : "No matches" }),
+          isResult && isError && effectiveOutcome === "recovered" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-retried text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "已重试" : "Retried" }),
           compact && /* @__PURE__ */ jsxRuntimeExports.jsx(expanded ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
         ]
       }
@@ -154229,7 +154248,8 @@ function truncateInline$1(result2, maxLength) {
 }
 function firstMeaningfulLine$1(value) {
   const line2 = value.split(/\r?\n/).find((item) => item.trim().length > 0);
-  return truncateInline$1(line2 || value, 120);
+  const formatted = formatToolResultSummary(line2 || value, instance.language.startsWith("zh"));
+  return truncateInline$1(formatted || line2 || value, 120);
 }
 function getHeaderClass({
   isStreamingResult,
@@ -157692,7 +157712,6 @@ const BUILTIN_PROVIDERS = [
   BUILTIN_CLAUDEOPS_PROVIDER,
   BUILTIN_CLAUDE_PROVIDER,
   BUILTIN_CODEX_PROVIDER,
-  BUILTIN_GEMINI_PROVIDER,
   BUILTIN_IFLOW_PROVIDER,
   BUILTIN_MIMO_PROVIDER,
   BUILTIN_GROK_PROVIDER,
@@ -205119,14 +205138,15 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
   const { pendingCount, failedCount } = reactExports.useMemo(() => {
     let pending2 = 0;
     let failed2 = 0;
-    for (const op of operations) {
+    for (let idx = 0; idx < operations.length; idx++) {
+      const op = operations[idx];
       if (!op.toolUse) {
         pending2++;
         continue;
       }
       if (op.result) {
         const toolName = getOperationName(op);
-        if (op.result.isError && !DENY_AS_RESPONSE_TOOLS.has(toolName)) {
+        if (op.result.isError && !DENY_AS_RESPONSE_TOOLS.has(toolName) && classifyOperationOutcome(op, idx, operations) === "failed") {
           failed2++;
         }
       } else {
@@ -205199,6 +205219,10 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
     () => showLiveToolPreview ? getCollapsedLiveSummary(operations, effectiveActive) : "",
     [showLiveToolPreview, operations, effectiveActive]
   );
+  const annotatedOperations = reactExports.useMemo(
+    () => operations.map((op, idx) => op?.result?.isError ? { ...op, outcomeStatus: classifyOperationOutcome(op, idx, operations) } : op),
+    [operations]
+  );
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", "data-all-failed": allFailed ? "true" : "false", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "button",
@@ -205236,7 +205260,7 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
       }
     ),
     !expanded && collapsedLiveSummary && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pl-3.5 pb-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/50 font-mono truncate block", children: collapsedLiveSummary }) }),
-    expanded && operations.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, className: "border-t border-border-faint/50", children: operations.map((operation) => /* @__PURE__ */ jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal }, operation.id)) }),
+    expanded && annotatedOperations.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, className: "border-t border-border-faint/50", children: annotatedOperations.map((operation) => /* @__PURE__ */ jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal }, operation.id)) }),
     expanded && groupImages.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-tool-group-images", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChatToolResultImages, { paths: groupImages }) })
   ] });
 });
@@ -388902,9 +388926,9 @@ function MarketplaceToolbar({
   extraFilters,
   rightSlot
 }) {
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col gap-2 flex-shrink-0 mb-3", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex-1", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col gap-2 flex-shrink-0 mb-3 min-w-0 w-full", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex-1 min-w-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           "svg",
           {
@@ -391395,7 +391419,6 @@ const SKILL_PROVIDER_OPTIONS = [
   { value: "all", label: instance.t("settingsProviderGuideCatalog:skillManager.market.all") },
   { value: "claude-code", label: "Claude" },
   { value: "codex", label: "Codex" },
-  { value: "gemini-cli", label: "Gemini" },
   { value: "openai-api", label: "OpenAI" }
 ];
 function MarketplaceTab({ installedSkills, onInstalled }) {
@@ -391972,19 +391995,19 @@ function SkillManager({ initialTab = "mine" } = {}) {
       return next2;
     });
   };
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between mb-4 flex-shrink-0", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0 min-w-0 w-full", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between gap-3 mb-4 flex-shrink-0 min-w-0", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-base font-semibold text-text-primary", children: t2("skillManager.library") }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-text-muted mt-0.5", children: t2("skillManager.librarySubtitle") })
       ] }),
-      mainTab === "mine" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
+      mainTab === "mine" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-shrink-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative", ref: importMenuRef, children: [
           /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "button",
             {
               onClick: () => setShowImportMenu((v2) => !v2),
-              className: "px-3 py-1.5 border border-border hover:border-accent-blue/30 text-text-secondary hover:text-text-primary text-sm rounded-md transition-colors flex items-center gap-1",
+              className: "px-3 py-1.5 border border-border hover:border-accent-blue/30 text-text-secondary hover:text-text-primary text-sm rounded-md transition-colors flex items-center gap-1 whitespace-nowrap",
               children: [
                 t2("skillManager.importMenu.import"),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { className: `w-3.5 h-3.5 transition-transform ${showImportMenu ? "rotate-180" : ""}`, fill: "none", viewBox: "0 0 24 24", stroke: "currentColor", strokeWidth: 2, children: /* @__PURE__ */ jsxRuntimeExports.jsx("path", { strokeLinecap: "round", strokeLinejoin: "round", d: "M19 9l-7 7-7-7" }) })
@@ -392066,7 +392089,7 @@ function SkillManager({ initialTab = "mine" } = {}) {
               setEditingSkill(null);
               setShowEditor(true);
             },
-            className: "px-3 py-1.5 bg-accent-blue hover:bg-accent-blue/85 text-white text-sm rounded-md transition-colors",
+            className: "px-3 py-1.5 bg-accent-blue hover:bg-accent-blue/85 text-white text-sm rounded-md transition-colors whitespace-nowrap flex-shrink-0",
             children: t2("skillManager.importMenu.newSkill")
           }
         )
@@ -392107,7 +392130,7 @@ function SkillManager({ initialTab = "mine" } = {}) {
         }
       )
     ] }),
-    mainTab === "mine" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0", children: [
+    mainTab === "mine" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col min-h-0 min-w-0 w-full", children: [
       duplicateUserSkills.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "duplicate-skills-banner", className: "mb-3 px-3.5 py-2.5 rounded-lg border border-accent-yellow/30 bg-accent-yellow/10 flex items-center justify-between gap-3 flex-shrink-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-text-secondary leading-relaxed", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium text-text-primary", children: instance.language.startsWith("zh") ? `检测到 ${duplicateUserSkills.length} 个与内置重复的技能：` : `Found ${duplicateUserSkills.length} duplicate skills matching built-ins: ` }),
@@ -392140,31 +392163,42 @@ function SkillManager({ initialTab = "mine" } = {}) {
           search: searchQuery,
           onSearchChange: setSearchQuery,
           placeholder: t2("skillManager.searchPlaceholder"),
-          categories: SKILL_TYPES.filter((t22) => t22.id !== "builtin").map((t22) => ({ value: t22.id, label: t22.label, count: skillTypeCounts[t22.id] })),
+          categories: SKILL_TYPES.filter((t22) => t22.id !== "builtin" && (t22.id === "all" || (skillTypeCounts[t22.id] || 0) > 0 || activeType === t22.id)).map((t22) => ({ value: t22.id, label: t22.label, count: skillTypeCounts[t22.id] })),
           activeCategory: activeType,
           onCategoryChange: setActiveType,
-          extraFilters: /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mr-1", children: t2("skillManager.statusLabel") }),
-            ["all", "enabled", "disabled"].map((v2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "button",
-              {
-                onClick: () => setEnabledFilter(v2),
-                className: `px-2 py-0.5 text-xs rounded-md transition-colors ${enabledFilter === v2 ? "bg-accent-blue text-white" : "bg-bg-hover text-text-muted hover:text-text-secondary"}`,
-                children: v2 === "all" ? t2("skillManager.filterAll") : v2 === "enabled" ? t2("skillManager.filterEnabled") : t2("skillManager.filterDisabled")
-              },
-              v2
-            )),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mx-1", children: "|" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mr-1", children: instance.language.startsWith("zh") ? "适用模型：" : "Provider:" }),
-            ["all", "claude-code", "codex", "gemini-cli", "iflow", "mimo", "grok", "kimi-code", "opencode"].map((v2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "button",
-              {
-                onClick: () => setProviderFilter(v2),
-                className: `px-2 py-0.5 text-xs rounded-md transition-colors ${providerFilter === v2 ? "bg-accent-blue text-white" : "bg-bg-hover text-text-muted hover:text-text-secondary"}`,
-                children: v2 === "all" ? t2("skillManager.filterAll") : PROVIDER_LABELS[v2] || v2
-              },
-              v2
-            ))
+          extraFilters: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mr-0.5", children: t2("skillManager.statusLabel") }),
+              ["all", "enabled", "disabled"].map((v2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "button",
+                {
+                  onClick: () => setEnabledFilter(v2),
+                  className: `px-2 py-0.5 text-xs rounded-md transition-colors ${enabledFilter === v2 ? "bg-accent-blue text-white" : "bg-bg-hover text-text-muted hover:text-text-secondary"}`,
+                  children: v2 === "all" ? t2("skillManager.filterAll") : v2 === "enabled" ? t2("skillManager.filterEnabled") : t2("skillManager.filterDisabled")
+                },
+                v2
+              ))
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "flex items-center gap-1.5 text-xs text-text-muted", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language.startsWith("zh") ? "适用模型：" : "Provider:" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "select",
+                {
+                  "data-testid": "skills-provider-filter",
+                  value: providerFilter,
+                  onChange: (e3) => setProviderFilter(e3.target.value),
+                  className: "px-2 py-0.5 text-xs rounded-md bg-bg-secondary border border-border text-text-secondary focus:outline-none focus:border-accent-blue",
+                  children: ["all", "claude-code", "codex", "iflow", "mimo", "grok", "kimi-code", "opencode"].map((v2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "option",
+                    {
+                      value: v2,
+                      children: v2 === "all" ? t2("skillManager.filterAll") : PROVIDER_LABELS[v2] || v2
+                    },
+                    v2
+                  ))
+                }
+              )
+            ] })
           ] }),
           rightSlot: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs text-text-muted whitespace-nowrap flex-shrink-0", children: [
             filteredSkills.length,
@@ -392201,7 +392235,7 @@ function SkillManager({ initialTab = "mine" } = {}) {
             }
           )
         ] })
-      ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 overflow-y-auto space-y-2", children: filteredSkills.map((skill2) => {
+      ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 overflow-y-auto overflow-x-hidden space-y-2 pr-1 min-w-0", children: filteredSkills.map((skill2) => {
         if (skill2.isPackageRoot) {
           const pkgId = skill2.id;
           const children2 = childrenByPackage[pkgId] || [];
@@ -392417,31 +392451,34 @@ function SkillManager({ initialTab = "mine" } = {}) {
 function SkillCard({ skill: skill2, onToggle, onEdit, onDelete }) {
   const { t: t2 } = useTranslation("settingsProviderGuideCatalog");
   const isBuiltin = skill2.source === "builtin";
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `border rounded-lg px-4 py-3 flex items-center gap-3 transition-colors ${skill2.isEnabled ? "border-border/50 bg-bg-secondary" : "border-border bg-bg-tertiary opacity-60"}`, children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0 text-xs font-mono text-accent-blue bg-accent-blue/10 px-2 py-1 rounded border border-accent-blue/20 min-w-[80px] text-center", children: skill2.slashCommand ? `/${skill2.slashCommand}` : "—" }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-w-0", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-medium text-text-primary truncate", children: skill2.name }),
-        isBuiltin && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs px-1.5 py-0.5 rounded bg-bg-hover text-text-secondary", children: t2("skillManager.badgeBuiltin") }),
-        skill2.source === "marketplace" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs px-1.5 py-0.5 rounded bg-accent-orange/15 text-accent-orange", children: t2("skillManager.badgeMarket") }),
-        skill2.autoGenerated && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs px-1.5 py-0.5 rounded bg-accent-yellow/15 text-accent-yellow border border-accent-yellow/30", children: t2("skillManager.badgeAuto") }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-xs px-1.5 py-0.5 rounded ${TYPE_COLORS[skill2.type] || "bg-bg-hover text-text-secondary"}`, children: skill2.type })
+  const scopedProviders = Array.isArray(skill2.compatibleProviders) && skill2.compatibleProviders.length > 0 && !skill2.compatibleProviders.includes("all")
+    ? skill2.compatibleProviders.map((p2) => PROVIDER_LABELS[p2] || p2).join(" · ")
+    : "";
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "skill-card", className: `w-full min-w-0 border rounded-xl px-4 py-3 flex items-start justify-between gap-4 transition-colors ${skill2.isEnabled ? "border-border/50 bg-bg-secondary" : "border-border bg-bg-tertiary opacity-60"}`, children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-w-0 space-y-1", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-wrap min-w-0", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-medium text-text-primary truncate", style: { maxWidth: 260 }, title: skill2.name, children: skill2.name }),
+        skill2.slashCommand && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block truncate text-xs font-mono text-accent-blue bg-accent-blue/10 px-1.5 py-0.5 rounded border border-accent-blue/20", style: { maxWidth: 240 }, title: `/${skill2.slashCommand}`, children: `/${skill2.slashCommand}` }),
+        isBuiltin && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny px-1.5 py-0.5 rounded bg-bg-hover text-text-secondary flex-shrink-0", children: t2("skillManager.badgeBuiltin") }),
+        skill2.source === "marketplace" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny px-1.5 py-0.5 rounded bg-accent-orange/15 text-accent-orange flex-shrink-0", children: t2("skillManager.badgeMarket") }),
+        skill2.autoGenerated && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny px-1.5 py-0.5 rounded bg-accent-yellow/15 text-accent-yellow border border-accent-yellow/30 flex-shrink-0", children: t2("skillManager.badgeAuto") }),
+        skill2.type && skill2.type !== "prompt" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-tiny px-1.5 py-0.5 rounded flex-shrink-0 ${TYPE_COLORS[skill2.type] || "bg-bg-hover text-text-secondary"}`, children: skill2.type })
       ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted truncate mt-0.5", children: skill2.description }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1 mt-1", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted", children: t2("skillManager.compatibleLabel") }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted", children: skill2.compatibleProviders === "all" ? t2("skillManager.form.allProviders") : Array.isArray(skill2.compatibleProviders) ? skill2.compatibleProviders.map((p2) => PROVIDER_LABELS[p2] || p2).join(", ") : t2("skillManager.form.allProviders") })
+      skill2.description && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted leading-relaxed line-clamp-2 break-words", children: skill2.description }),
+      scopedProviders && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1 text-tiny text-text-muted pt-0.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("skillManager.compatibleLabel") }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: scopedProviders })
       ] })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 flex-shrink-0", children: [
-      !isBuiltin && /* @__PURE__ */ null,
-      !isBuiltin && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: onEdit, className: "text-text-muted hover:text-text-secondary text-sm", title: t2("skillManager.edit"), children: "✎" }),
-      !isBuiltin && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: onDelete, className: "text-text-muted hover:text-accent-red text-sm", title: t2("skillManager.delete"), children: "✕" }),
-      isBuiltin ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted", title: t2("skillManager.builtinNoDisable"), children: "🔒" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 flex-shrink-0 pt-0.5", children: [
+      !isBuiltin && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: onEdit, className: "px-1.5 py-1 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover text-xs transition-colors", title: t2("skillManager.edit"), children: "✎" }),
+      !isBuiltin && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: onDelete, className: "px-1.5 py-1 rounded-md text-text-muted hover:text-accent-red hover:bg-bg-hover text-xs transition-colors", title: t2("skillManager.delete"), children: "✕" }),
+      isBuiltin ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted px-1", title: t2("skillManager.builtinNoDisable"), children: "🔒" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
         "button",
         {
+          type: "button",
           onClick: () => onToggle(!skill2.isEnabled),
-          className: `relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${skill2.isEnabled ? "bg-accent-blue" : "bg-bg-hover"}`,
+          className: `relative inline-flex h-5 w-9 items-center rounded-full transition-colors ml-1 ${skill2.isEnabled ? "bg-accent-blue" : "bg-bg-hover"}`,
           children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${skill2.isEnabled ? "translate-x-4" : "translate-x-1"}` })
         }
       )
@@ -411480,7 +411517,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
             style: { WebkitAppRegion: "drag" }
           }
         ),
-        showSubTabs && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0 border-b border-border px-8", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `mx-auto ${contentWidth}`, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-1 -mb-px py-1 overflow-x-auto", style: { scrollbarWidth: "thin" }, children: currentCat.subTabs.map((tab2) => {
+        showSubTabs && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0 border-b border-border px-8", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `w-full min-w-0 mx-auto ${contentWidth}`, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-1 -mb-px py-1 overflow-x-auto", style: { scrollbarWidth: "thin" }, children: currentCat.subTabs.map((tab2) => {
           const isTabActive = activeNav === tab2.id;
           return /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "button",
@@ -411502,7 +411539,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
             tab2.id
           );
         }) }) }) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `mx-auto px-8 ${isFlexPage ? `pt-6 pb-0 ${contentWidth} flex-1 flex flex-col min-h-0` : `py-8 ${contentWidth}`}`, children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `w-full min-w-0 mx-auto px-8 ${isFlexPage ? `pt-6 pb-0 ${contentWidth} flex-1 flex flex-col min-h-0` : `py-8 ${contentWidth}`}`, children: [
           activeNav === "resident" && jsxRuntimeExports.jsx(residentUI.ResidentPanel, {}),
           activeNav === "web-llm" && jsxRuntimeExports.jsx(local108Upstream.WebLlmSettingsSection, {}),
           activeNav === "general" && /* @__PURE__ */ jsxRuntimeExports.jsx(GeneralContent, { isNoviceMode }),
@@ -412139,11 +412176,11 @@ function McpContent() {
         description: t2("mcp.description")
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex flex-col min-h-0 mt-6", children: /* @__PURE__ */ jsxRuntimeExports.jsx(McpManager, {}) })
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex flex-col min-h-0 min-w-0 w-full mt-6", children: /* @__PURE__ */ jsxRuntimeExports.jsx(McpManager, {}) })
   ] });
 }
 function SkillsContent({ initialTab = "mine" } = {}) {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex flex-col min-h-0 pb-6", children: /* @__PURE__ */ jsxRuntimeExports.jsx(SkillManager, { initialTab }) });
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex flex-col min-h-0 min-w-0 w-full pb-6", children: /* @__PURE__ */ jsxRuntimeExports.jsx(SkillManager, { initialTab }) });
 }
 function BuiltinSkillsContent() {
   const { t: t2 } = useTranslation("settingsStorageDataSettings");

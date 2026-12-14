@@ -53,3 +53,15 @@ test('renderer bundle retains key UX regression guards across all 11 fixes', () 
   assert.ok(bundle.includes('"data-testid": "composer-attach-file"'), 'composer has explicit attach file button');
   assert.ok(bundle.includes('legacyVisibleQueue = typeof window !== "undefined" && window.development?.inputFlow ? queuedMessages.filter(isInternalQueuedMessage) : queuedMessages'), 'legacy scheduled-queue hides user queued items handled by InputFlowStatus');
 });
+
+test('local CLI panel defaults collapsed, built-in Gemini CLI is removed, and Capabilities Skills layout prevents right-edge clipping', () => {
+  const cliUi = fs.readFileSync(new URL('src/renderer/assets/dev-local-cli.mjs', root), 'utf8');
+  assert.match(cliUi, /const \[expanded, setExpanded\] = reactExports\.useState\(false\);/);
+  const builtinStart = bundle.indexOf('const BUILTIN_PROVIDERS = [');
+  const builtinEnd = bundle.indexOf('];', builtinStart);
+  assert.ok(builtinStart > 0 && builtinEnd > builtinStart);
+  assert.equal(bundle.slice(builtinStart, builtinEnd).includes('BUILTIN_GEMINI_PROVIDER'), false);
+  assert.ok(bundle.includes('w-full min-w-0 mx-auto px-8'), 'settings content wrapper constrains width to prevent horizontal clipping');
+  assert.ok(bundle.includes('"data-testid": "skills-provider-filter"'), 'skills provider filter uses compact select control');
+  assert.ok(bundle.includes('"data-testid": "skill-card"'), 'skills card uses aligned min-w-0 layout');
+});

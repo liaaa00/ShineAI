@@ -128,8 +128,9 @@ export function createLocalCliStatusUI({ reactExports, jsxRuntimeExports, langua
     const { statuses, checking, recheck } = useLocalCli(candidates);
     const [busyId, setBusyId] = reactExports.useState(null);
     const [error, setError] = reactExports.useState('');
-    // Expanded by default so built-in CLI availability is visible immediately.
-    const [expanded, setExpanded] = reactExports.useState(true);
+    // Collapsed by default so the AI models list stays clean and accessible;
+    // the header summary still surfaces probed availability counts.
+    const [expanded, setExpanded] = reactExports.useState(false);
     if (!candidates.length) return null;
 
     const pick = async provider => {

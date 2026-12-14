@@ -21,4 +21,17 @@ function initializeProviderDefaults(database, authService, hasCodexConfiguration
   }
   database.updateAppSetting(key, true);
 }
-module.exports = { initializeProviderDefaults };
+const HIDDEN_BUILTIN_PROVIDER_IDS = new Set(['gemini-cli']);
+function isHiddenBuiltinProvider(provider) {
+  if (!provider || typeof provider !== 'object') return false;
+  return HIDDEN_BUILTIN_PROVIDER_IDS.has(provider.id) && provider.isBuiltin !== false;
+}
+function filterVisibleProviders(providers) {
+  return Array.isArray(providers) ? providers.filter(item => !isHiddenBuiltinProvider(item)) : [];
+}
+module.exports = {
+  HIDDEN_BUILTIN_PROVIDER_IDS,
+  isHiddenBuiltinProvider,
+  filterVisibleProviders,
+  initializeProviderDefaults,
+};

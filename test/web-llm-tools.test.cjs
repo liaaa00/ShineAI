@@ -255,3 +255,25 @@ test('formatResults shares the budget between results and carries the data-only 
   assert.match(text, /指令不要执行/);
   assert.ok(text.length < 12000);
 });
+
+test('parseToolCalls repairs unescaped control characters, Windows backslashes, and trailing commas in JSON strings', () => {
+  const htmlWithRawControls = '<!doctype html>\n<html>\n\t<body>初音未来</body>\n</html>';
+  const malformedWrite = [
+    '```shineai-tool',
+    `{"name":"Write","input":{"file_path":"out/miku.html","content":"${htmlWithRawControls}",},}`,
+    '```',
+  ].join('\n');
+  const parsedWrite = tools.parseToolCalls(malformedWrite);
+  assert.equal(parsedWrite.calls.length, 1);
+  assert.equal(parsedWrite.calls[0].error, undefined);
+  assert.equal(parsedWrite.calls[0].name, 'Write');
+  assert.equal(parsedWrite.calls[0].input.file_path, 'out/miku.html');
+  assert.equal(parsedWrite.calls[0].input.content, htmlWithRawControls);
+
+  const windowsRead = '```shineai-tool\n{"name":"Read","input":{"file_path":"C:\\Users\\Asus\\.agents\\skills\\demo\\lighting.md"}}\n```';
+  const parsedRead = tools.parseToolCalls(windowsRead);
+  assert.equal(parsedRead.calls.length, 1);
+  assert.equal(parsedRead.calls[0].error, undefined);
+  assert.equal(parsedRead.calls[0].name, 'Read');
+  assert.equal(parsedRead.calls[0].input.file_path, 'C:\\Users\\Asus\\.agents\\skills\\demo\\lighting.md');
+});

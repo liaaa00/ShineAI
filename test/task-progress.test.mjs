@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { displayToolName, displayRuntimeActivity, formatTaskElapsed, deriveTaskProgress } from '../src/renderer/assets/dev-task-progress.mjs';
+import { displayToolName, displayRuntimeActivity, formatTaskElapsed, deriveTaskProgress, formatOperationStepLabel } from '../src/renderer/assets/dev-task-progress.mjs';
+import { deriveLiveSteps } from '../src/renderer/assets/dev-live-status-card.mjs';
 import { patchTaskProgressMain, patchTaskProgressRenderer, patchTaskProgressHtml } from '../scripts/patch-task-progress.mjs';
 const user = { role: 'user', timestamp: 100000, content: '检查项目' };
 const use = (id, toolName = 'Bash') => ({ role: 'tool_use', toolUseId: id, toolName, timestamp: 101000 });
@@ -145,3 +146,33 @@ test('patches reproduce without duplication and distinguish plan completion', ()
     }
   }
 });
+
+test('live step card operations get readable Chinese labels and concise summaries', () => {
+  const skillUse = { ...use('sk1', 'invoke_skill'), toolInput: JSON.stringify({ name: 'windows-font-check' }) };
+  const shell1 = { ...use('sh1', 'shell'), toolInput: JSON.stringify({ command: 'cd "C:\\Windows" && Get-HotFix | Select-Object -First 5' }) };
+  const shell2 = { ...use('sh2', 'shell'), toolInput: JSON.stringify({ command: 'reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"' }) };
+  const p = derive({ messages: [user, skillUse, result('sk1'), shell1, shell2] });
+  assert.equal(p.operations.length, 3);
+  assert.equal(p.operations[0].label, '加载技能 · windows-font-check');
+  assert.equal(p.operations[1].label, '执行命令 · Get-HotFix | Select-Object -First 5');
+  assert.match(p.operations[2].label, /^执行命令 · reg query /);
+  assert.notEqual(p.operations[1].label, p.operations[2].label);
+
+  const steps = deriveLiveSteps({ progress: p, liveLabel: '正在运行命令', waitingFirstReply: false, zh: true });
+  assert.equal(steps.length, 3);
+  assert.equal(steps[0].label, '加载技能 · windows-font-check');
+  assert.equal(steps[0].status, 'completed');
+  assert.equal(steps[1].status, 'in_progress');
+  assert.doesNotMatch(steps.map(s => s.label).join('\n'), /^(?:invoke_skill|shell)$/m);
+
+  // Even direct deriveLiveSteps input without precomputed .label gets formatted
+  const direct = deriveLiveSteps({
+    progress: { operations: [{ name: 'shell', input: { command: 'whoami' }, state: 'running' }] },
+    liveLabel: '正在运行命令',
+    waitingFirstReply: false,
+    zh: true,
+  });
+  assert.equal(direct[0].label, '执行命令 · whoami');
+  assert.equal(formatOperationStepLabel({ name: 'Read', input: { file_path: 'D:/a/b/font.css' } }, true), '读取文件 · font.css');
+});
+

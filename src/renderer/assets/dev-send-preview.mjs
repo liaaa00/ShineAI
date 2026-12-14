@@ -69,21 +69,21 @@ export function createSendPreviewStore() {
  function read(id){return sessions.get(id)||[];}
  const time=value=>typeof value==='number'?value:typeof value==='string'?Date.parse(value):NaN;
  const inputIds=content=>typeof content==='string'?[...content.matchAll(/<context-reminder data-shine-input="([^"]+)" revision="\d+">/g)].map(m=>m[1]):[];
- function match(id,messages){
+ function match(id,messages,{includeUnsettledUnmarked=false}={}){
   const used=new Set(claimed.get(id));
   const remaining=read(id).filter(item=>{
-   if(!item.settled)return true;
+   if(!item.settled&&!includeUnsettledUnmarked)return true;
    const hit=messages.find(m=>{
     if(m.role!=='user'||!m.id||used.has(m.id)||item.before.has(m.id))return false;
     const ids=inputIds(m.content);
-    if(ids.length)return !!item.inputId&&ids.includes(item.inputId);
+    if(ids.length)return item.settled&&!!item.inputId&&ids.includes(item.inputId);
     return time(m.timestamp)>=item.createdAt&&clean(m.content)===clean(item.text);
    });
    if(!hit)return true;used.add(hit.id);return false;
   });
   return {remaining,used};
  }
- const visible=(id,messages)=>match(id,messages).remaining;
+ const visible=(id,messages)=>match(id,messages,{includeUnsettledUnmarked:true}).remaining;
  return {
   read,visible,
   subscribe(id,fn){if(!listeners.has(id))listeners.set(id,new Set());listeners.get(id).add(fn);return()=>{listeners.get(id)?.delete(fn);if(!listeners.get(id)?.size)listeners.delete(id);};},

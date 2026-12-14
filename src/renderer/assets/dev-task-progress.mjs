@@ -4,11 +4,11 @@ const aliases = {
   read: '读取文件', read_file: '读取文件', shineai_read_file: '读取文件',
   write: '写入文件', write_file: '写入文件', shineai_write_file: '写入文件',
   edit: '修改文件', edit_file: '修改文件', apply_patch: '修改文件', shineai_edit_file: '修改文件',
-  bash: '执行命令', powershell: '执行命令', shell: '执行命令', exec_command: '执行命令', execute_command: '执行命令',
-  grep: '搜索内容', search: '搜索内容', search_files: '搜索内容', glob: '查找文件',
+  bash: '执行命令', powershell: '执行命令', shell: '执行命令', exec_command: '执行命令', execute_command: '执行命令', execute: '执行命令', run_command: '执行命令',
+  grep: '搜索内容', search: '搜索内容', search_content: '搜索内容', search_files: '搜索内容', glob: '查找文件', search_file: '查找文件', list_dir: '查看目录',
   websearch: '搜索网页', web_search: '搜索网页', webfetch: '读取网页', web_fetch: '读取网页',
   agent: '运行子任务', task: '运行子任务', spawn_agent: '启动子任务', consult_experts: '咨询专家',
-  skill: '加载技能', invoke_skill: '加载技能', search_skills: '查找技能',
+  skill: '加载技能', invoke_skill: '加载技能', use_skill: '加载技能', search_skills: '查找技能',
   todowrite: '更新任务计划', todoread: '读取任务计划', update_plan: '更新任务计划',
   view_image: '查看图片', imageview: '查看图片', screenshot: '截图', browser_screenshot: '截图',
   browser_navigate: '打开网页', browser_click: '操作网页', browser_snapshot: '检查网页',
@@ -78,7 +78,44 @@ export function currentTurn(messages = []) {
   return { user: messages[start], messages: messages.slice(start + 1) };
 }
 
-function operations(messages, jobs, sessionId) {
+function truncateStepText(value, max = 38) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function compactPathTail(value) {
+  const text = String(value || '').trim().replace(/[\\/]+$/, '');
+  if (!text) return '';
+  return truncateStepText(text.split(/[\\/]/).pop() || text, 32);
+}
+
+function stripLeadingCd(command) {
+  const raw = String(command || '').replace(/\s+/g, ' ').trim();
+  const stripped = raw.replace(/^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/i, '').trim();
+  return stripped || raw;
+}
+
+export function formatOperationStepLabel(op, zh = true) {
+  const input = op?.input && typeof op.input === 'object' ? op.input : parse(op?.input ?? op?.use?.toolInput);
+  const action = operationLabel({ ...op, input }, zh);
+  const cmd = input.command || input.cmd;
+  const skill = input.skill || input.skill_name || (short(op?.name).toLowerCase().includes('skill') ? input.name : '');
+  const filePath = input.file_path || input.filePath || input.path || input.target_file || input.image_path;
+  const query = input.pattern || input.query;
+  const url = input.url;
+  const desc = input.description || input.subagent_name || input.agent;
+  let target = '';
+  if (typeof skill === 'string' && skill.trim()) target = truncateStepText(skill, 32);
+  else if (typeof cmd === 'string' && cmd.trim()) target = truncateStepText(stripLeadingCd(cmd), 38);
+  else if (typeof filePath === 'string' && filePath.trim()) target = compactPathTail(filePath);
+  else if (typeof query === 'string' && query.trim()) target = truncateStepText(query, 32);
+  else if (typeof url === 'string' && url.trim()) target = truncateStepText(url.replace(/^https?:\/\//i, ''), 34);
+  else if (typeof desc === 'string' && desc.trim()) target = truncateStepText(desc, 32);
+  return target ? `${action} · ${target}` : action;
+}
+
+function operations(messages, jobs, sessionId, zh = true) {
   const uses = new Map(), results = new Map();
   for (const message of messages) {
     const id = message?.toolUseId || message?.tool_use_id;
@@ -92,20 +129,24 @@ function operations(messages, jobs, sessionId) {
     const failedJob = job && (job.status === 'error' || job.status === 'exited' && Number.isInteger(job.exitCode) && job.exitCode !== 0);
     const state = job ? job.status === 'running' ? 'background' : failedJob ? 'failed' : job.status === 'exited' && job.exitCode === 0 ? 'done' : 'unknown'
       : result ? result.isError ? 'failed' : result.isDelta ? 'running' : 'done' : 'running';
-    return { id, name: use.toolName, input: parse(use.toolInput), use, result, state, at: timestamp(use.timestamp) };
+    const input = parse(use.toolInput);
+    const op = { id, name: use.toolName, input, use, result, state, at: timestamp(use.timestamp) };
+    return { ...op, label: formatOperationStepLabel(op, zh) };
   });
 }
 
 function operationLabel(op, zh) {
   const input = op?.input || {};
-  return displayToolName(input.tool_name || input.name || op?.name, zh);
+  const rawName = short(op?.name).toLowerCase();
+  const wrapped = input.tool_name || ((rawName === 'call_mcp_tool' || rawName === 'mcp_call_tool' || !rawName) ? input.name : '');
+  return displayToolName(wrapped || op?.name, zh);
 }
 
 export function deriveTaskProgress(input = {}) {
   const zh = input.zh !== false, now = input.now || Date.now(), status = input.status || '';
   const turn = currentTurn(input.messages);
   const jobs = (input.jobs || []).filter(item => item.sessionId === input.sessionId);
-  const ops = operations(turn.messages, jobs, input.sessionId);
+  const ops = operations(turn.messages, jobs, input.sessionId, zh);
   const background = jobs.filter(job => job.status === 'running');
   const relatedFailures = jobs.filter(job => job.status === 'error' || job.status === 'exited' && Number.isInteger(job.exitCode) && job.exitCode !== 0);
   const hasAnswer = turn.messages.some(message => message.role === 'assistant' && !message.isThinking && !message.isDelta && String(message.content || '').trim());

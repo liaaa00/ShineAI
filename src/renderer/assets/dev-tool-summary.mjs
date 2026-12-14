@@ -128,17 +128,84 @@ export function describeToolGroup(operations) {
   return GROUP_NO_TOPIC[largest.group];
 }
 
-// 渲染层用：一行摘要 + 决定图标的主组 + 失败数（失败行标红）。
+function operationResultText(op) {
+  return String(
+    op?.result?.toolResult ?? op?.result?.content ?? op?.liveResult?.toolResult ?? op?.liveResult?.content ?? op?.toolResult ?? op?.content ?? ''
+  ).replace(/<\/?tool_use_error>/gi, ' ').trim();
+}
+function operationHasResult(op) {
+  return Boolean(op?.result) || op?.role === 'tool_result' || op?.toolResult !== undefined;
+}
+function trailingShellSegment(command) {
+  const parts = String(command || '').split(/(?:&&|\|\||;)/);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const seg = parts[i].trim();
+    if (seg) return seg;
+  }
+  return '';
+}
+const SEARCH_CLI_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*(?:(?:env|command)\s+)*(?:(?:["']?(?:[^"'\\/\s]*[\\/])?)?(?:rg|grep|egrep|fgrep|ag|ack|findstr|select-string|sls)(?:\.exe)?\b|git(?:\.exe)?\s+grep\b)/i;
+const REAL_SEARCH_ERR_RE = /(?:No such file or directory|cannot find the path|not recognized|command not found|Permission denied|Access is denied|os error|regex parse error|unrecognized|unknown flag|invalid option|Exit code (?!1(?:\D|$))\d+|exited with code (?!1(?:\D|$))\d+|exit status (?!1(?:\D|$))\d+|SyntaxError|fatal:|Segmentation fault)/i;
+const EXIT_CODE_ONE_RE = /^(?:(?:Command\s+)?exited with code 1|Exit code 1(?:\s*\(no output\))?)\.?$/i;
+
+/**
+ * Detect expected non-match exit code 1 from search tools (`rg`, `grep`, etc.)
+ * with no OS/CLI error output so normal codebase probing does not look broken.
+ */
+export function isBenignSearchMiss(op) {
+  if (!operationFailed(op)) return false;
+  const spec = findSpec(operationName(op));
+  if (spec.category !== 'command' && spec.category !== 'content_search' && spec.category !== 'file_search') {
+    return false;
+  }
+  if (spec.category === 'command') {
+    const input = operationInput(op);
+    const tail = trailingShellSegment(input?.command || input?.cmd || '');
+    if (!tail || !SEARCH_CLI_RE.test(tail)) return false;
+  }
+  const text = operationResultText(op);
+  if (REAL_SEARCH_ERR_RE.test(text)) return false;
+  return !text || EXIT_CODE_ONE_RE.test(text);
+}
+
+/**
+ * Classify a tool operation outcome as `ok`, `benign_miss` (e.g. `rg` exit 1
+ * with zero matches), `recovered` (failed step retried cleanly later in the
+ * same batch), or `failed` (genuine unresolved failure).
+ */
+export function classifyOperationOutcome(op, index = -1, operations = null) {
+  if (!operationFailed(op)) return 'ok';
+  if (isBenignSearchMiss(op)) return 'benign_miss';
+  if (Array.isArray(operations) && index >= 0) {
+    const category = findSpec(operationName(op)).category;
+    if (category !== 'unknown') {
+      for (let j = index + 1; j < operations.length; j++) {
+        const later = operations[j];
+        if (!later || !operationHasResult(later) || operationFailed(later)) continue;
+        if (findSpec(operationName(later)).category === category) return 'recovered';
+      }
+    }
+  }
+  return 'failed';
+}
+
+// 渲染层用：一行摘要 + 决定图标的主组 + 失败数（仅未自愈的真实失败标红）。
 export function summarizeToolSegment(operations) {
   const list = operations || [];
   const counts = new Map();
-  for (const op of list) {
+  let failed = 0;
+  let softFailed = 0;
+  for (let i = 0; i < list.length; i++) {
+    const op = list[i];
     const group = findSpec(operationName(op)).group;
     counts.set(group, (counts.get(group) || 0) + 1);
+    const outcome = classifyOperationOutcome(op, i, list);
+    if (outcome === 'failed') failed++;
+    else if (outcome === 'benign_miss' || outcome === 'recovered') softFailed++;
   }
   let group = 'other', best = 0;
   for (const [key, count] of counts) if (count > best) { group = key; best = count; }
-  return { text: describeToolGroup(list), group, failed: list.filter(operationFailed).length };
+  return { text: describeToolGroup(list), group, failed, softFailed };
 }
 
 // 进行中统一写作「正在…」，未知工具兜底同样给出明确的进行中反馈。
@@ -429,4 +496,27 @@ export function deriveLiveFooterStatus({
   };
 }
 
+/**
+ * Strip raw SDK XML tags like `<tool_use_error>...</tool_use_error>` and
+ * turn common JSON/schema validation traces into a concise row summary.
+ */
+export function formatToolResultSummary(value, zh = true) {
+  const raw = String(value ?? '')
+    .replace(/<\/?tool_use_error>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+  if (/InputValidationError:\s*(?:\S+\s+)?was called with input that could not be parsed as JSON/i.test(raw)) {
+    return zh ? '参数 JSON 格式异常（模型可自动重试）' : 'Invalid tool JSON arguments (auto-retrying)';
+  }
+  const missingMatch = raw.match(/InputValidationError:\s*(?:[^\n.]+\.)?\s*Missing required arguments:\s*(.+?)(?:\.\s*Call it again|$)/i);
+  if (missingMatch) {
+    return zh ? `缺少必填参数：${missingMatch[1].trim()}` : `Missing required arguments: ${missingMatch[1].trim()}`;
+  }
+  const genericInputErr = raw.match(/^InputValidationError:\s*(.+)$/i);
+  if (genericInputErr) {
+    return genericInputErr[1].trim();
+  }
+  return raw;
+}
 
