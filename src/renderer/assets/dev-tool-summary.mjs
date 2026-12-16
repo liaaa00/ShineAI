@@ -520,3 +520,46 @@ export function formatToolResultSummary(value, zh = true) {
   return raw;
 }
 
+/**
+ * Shorten verbose leading executable paths and shell wrappers in command rows
+ * (e.g. `"C:\Users\...\Microsoft\WindowsApps\python.exe" script.py`) so
+ * parallel/sequential commands remain distinguishable in narrow UI rows.
+ */
+export function formatCommandSummary(command, maxLength = 120) {
+  let text = String(command ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+
+  // Unwrap redundant cmd /c or powershell -Command wrappers when followed by inner command
+  text = text.replace(
+    /^(?:"[^"]*?(?:cmd|powershell|pwsh)(?:\.exe)?"|(?:[A-Za-z]:[\\/][^\s"]*|[^\s\\/]+)?(?:cmd|powershell|pwsh)(?:\.exe)?)\s+(?:\/[ck]|-(?:NoProfile|NonInteractive|ExecutionPolicy\s+\S+|WindowStyle\s+\S+|Command|c))\s+(?:-(?:NoProfile|NonInteractive|ExecutionPolicy\s+\S+|WindowStyle\s+\S+|Command|c)\s+)*/i,
+    ''
+  ).trim() || text;
+
+  // Strip surrounding quotes if the whole unwrapped command was quoted
+  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+    const inner = text.slice(1, -1).trim();
+    if (inner) text = inner;
+  }
+
+  // Shorten a leading quoted path: "C:\...\python.exe" args -> python.exe args
+  text = text.replace(/^"([^"]*?[\\/][^\\/"]+)"(?=\s|$)/, (_, exePath) => {
+    const base = exePath.split(/[\\/]/).pop();
+    return base || exePath;
+  });
+
+  // Shorten a leading unquoted path: C:\...\node.exe args -> node.exe args
+  text = text.replace(/^((?:[A-Za-z]:)?[\\/][^\s]*[\\/][^\s\\/]+)(?=\s|$)/, (_, exePath) => {
+    const base = exePath.split(/[\\/]/).pop();
+    return base || exePath;
+  });
+
+  // If still long, compact deep Windows/POSIX paths inside arguments to basename
+  if (text.length > 48) {
+    text = text.replace(/(?:[A-Za-z]:[\\/]|~[\\/]|\/(?:Users|home|var|tmp|opt|usr)[\\/])[^\s"']*[\\/]([^\s"'\\/]+)/g, '…/$1');
+  }
+
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, maxLength)}...`;
+}
+
+

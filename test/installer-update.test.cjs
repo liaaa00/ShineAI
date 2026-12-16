@@ -5,7 +5,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { InstallerUpdater, selectRelease, compareVersions, parseChecksum, busySessions, installScript } = require('../src/main/extensions/installer-update.cjs');
+const { EventEmitter } = require('node:events');
+const { InstallerUpdater, selectRelease, compareVersions, parseChecksum, busySessions, installScript, createElectronNetFetch, formatUpdateError } = require('../src/main/extensions/installer-update.cjs');
 const bytes = Buffer.from('MZ local fake installer; never execute');
 const digest = crypto.createHash('sha256').update(bytes).digest('hex');
 function release(version = '1.0.8', extra = {}) {
@@ -100,4 +101,91 @@ test('rebuild patches are idempotent and keep legacy cloud APIs disabled', async
   assert.equal(patchInstallerRenderer(renderer), renderer); assert.equal(patchInstallerPreload(preload), preload);
   const { isRemovedChannel } = require('../src/main/security/official-cloud-policy.cjs');
   assert.equal(isRemovedChannel('update:check'), true); assert.equal(isRemovedChannel('dev:installer-update:check'), false);
+});
+test('formatUpdateError translates fetch/proxy timeouts and createElectronNetFetch supports manual redirects and streaming', async () => {
+  const timeoutErr = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) });
+  assert.match(formatUpdateError(timeoutErr), /超时.*代理/);
+  assert.match(formatUpdateError(new TypeError('fetch failed')), /无法连接到更新服务器/);
+  assert.match(formatUpdateError(new Error('net::ERR_PROXY_CONNECTION_FAILED')), /无法连接到更新服务器/);
+
+  let aborted = 0;
+  const fakeNet = {
+    request({ url }) {
+      const req = new EventEmitter();
+      req.setHeader = () => {};
+      req.abort = () => { aborted++; };
+      req.end = () => {
+        if (url.includes('redirect-hop')) {
+          req.emit('redirect', 302, 'GET', 'https://release-assets.githubusercontent.com/file.bin');
+          return;
+        }
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = { 'content-length': '5' };
+        res.pause = () => {};
+        res.resume = () => {};
+        req.emit('response', res);
+        res.emit('data', Buffer.from('hello'));
+        res.emit('end');
+      };
+      return req;
+    },
+  };
+  const netFetch = createElectronNetFetch(fakeNet);
+  const hop = await netFetch('https://github.com/redirect-hop', { signal: AbortSignal.timeout(5000) });
+  assert.equal(hop.status, 302);
+  assert.equal(hop.headers.get('location'), 'https://release-assets.githubusercontent.com/file.bin');
+  assert.equal(aborted, 1);
+
+  const ok = await netFetch('https://release-assets.githubusercontent.com/file.bin', { signal: AbortSignal.timeout(5000) });
+  assert.equal(ok.status, 200);
+  const chunks = [];
+  for await (const chunk of ok.body) chunks.push(Buffer.from(chunk));
+  assert.equal(Buffer.concat(chunks).toString('utf8'), 'hello');
+
+  // Shared proxy 403 rate-limit on api.github.com falls back to directFetch
+  let directHits = 0;
+  const rateLimitedNet = {
+    request() {
+      const req = new EventEmitter();
+      req.setHeader = () => {};
+      req.abort = () => {};
+      req.end = () => {
+        const res = new EventEmitter();
+        res.statusCode = 403;
+        res.headers = { 'x-ratelimit-remaining': '0' };
+        res.pause = () => {};
+        res.resume = () => {};
+        req.emit('response', res);
+        res.emit('end');
+      };
+      return req;
+    },
+  };
+  const fallbackFetch = createElectronNetFetch(rateLimitedNet, async () => {
+    directHits++;
+    return new Response('[{"ok":true}]', { status: 200 });
+  });
+  const apiRes = await fallbackFetch('https://api.github.com/repos/liaaa00/ShineAI/releases', { signal: AbortSignal.timeout(5000) });
+  assert.equal(apiRes.status, 200);
+  assert.equal(directHits, 1);
+});
+test('check reuses verified cached installer on restart and installScript launches visible installer wizard', async t => {
+  const f = await fixture(t);
+  await f.updater.check();
+  await f.updater.download();
+  const savedFile = f.updater.downloaded.file;
+
+  // Simulate app restart with a fresh InstallerUpdater pointing at the same cacheDir
+  const f2 = await fixture(t, { cacheDir: f.directory });
+  const res = await f2.updater.check();
+  assert.equal(res.success, true);
+  assert.equal(f2.updater.getState().status, 'downloaded');
+  assert.equal(f2.updater.getState().installReady, true);
+  assert.equal(f2.updater.downloaded.file, savedFile);
+  assert.equal(f2.calls.length, 1, 'check() must not re-download cached verified installer');
+
+  const script = installScript({ file: savedFile, checksum: digest, executable: 'E:\\AI\\ShineAI\\ShineAI.exe', pid: 123, logFile: 'E:\\logs\\err.log' });
+  assert.doesNotMatch(script, /'\/S'/, 'installer should launch visibly instead of hidden silent mode');
+  assert.match(script, /Where-Object \{ \$_\.Path -eq 'E:\\AI\\ShineAI\\ShineAI\.exe' \}/);
 });

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { Readable } = require('node:stream');
 const { spawn } = require('node:child_process');
 const REPO = 'liaaa00/ShineAI';
 const RELEASES = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
@@ -71,11 +72,37 @@ function busySessions(manager = globalThis.__shineaiSessionManager) {
     return hasQueue(adapter?.sessions?.get(session.id)) || (adapter?.inputStreams?.get(session.id)?.queue?.length || 0) > 0;
   }).length;
 }
+async function findCachedInstaller(cacheDir, selected, expectedChecksum) {
+  if (!cacheDir || !selected?.name || !selected?.size || !expectedChecksum) return null;
+  let entries;
+  try { entries = await fsp.readdir(cacheDir, { withFileTypes: true }); } catch { return null; }
+  const dirs = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('download-')) continue;
+    const candidate = path.join(cacheDir, entry.name, selected.name);
+    try {
+      const info = await fsp.lstat(candidate);
+      if (info.isFile() && !info.isSymbolicLink() && info.size === selected.size) {
+        dirs.push({ candidate, mtimeMs: info.mtimeMs });
+      }
+    } catch {}
+  }
+  dirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const { candidate } of dirs) {
+    try {
+      if (await hashFile(candidate) === expectedChecksum) {
+        return { file: candidate, checksum: expectedChecksum, size: selected.size };
+      }
+    } catch {}
+  }
+  return null;
+}
 function installScript({ file, checksum, executable, pid, logFile }) {
   const quote = text => "'" + String(text).replaceAll("'", "''") + "'";
   const directory = path.dirname(executable);
-  // A separate process waits for normal app shutdown; it never kills the app.
-  return `$ErrorActionPreference = 'Stop'\ntry {\n  $parent = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue\n  if ($parent -and -not $parent.WaitForExit(60000)) { throw 'ShineAI did not exit; installation cancelled.' }\n  if ((Get-FileHash -LiteralPath ${quote(file)} -Algorithm SHA256).Hash.ToLowerInvariant() -ne ${quote(checksum)}) { throw 'Installer checksum mismatch.' }\n  $installer = Start-Process -FilePath ${quote(file)} -ArgumentList @('/S', '--force-run', ${quote('/D=' + directory)}) -Wait -PassThru\n  if ($installer.ExitCode -ne 0) { throw ('Installer failed: ' + $installer.ExitCode) }\n} catch {\n  $_.Exception.Message | Out-File -LiteralPath ${quote(logFile)} -Encoding utf8\n  Add-Type -AssemblyName PresentationFramework\n  [System.Windows.MessageBox]::Show('更新未完成，原会话数据未被更新器修改。请重新打开 ShineAI 后重试。详情：' + ${quote(logFile)}, 'ShineAI 更新') | Out-Null\n  exit 1\n}\n`;
+  // A separate process waits for normal app shutdown (main + helper processes);
+  // it never kills the app and launches the visible installer UI so progress is clear.
+  return `$ErrorActionPreference = 'Stop'\ntry {\n  $parent = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue\n  if ($parent -and -not $parent.WaitForExit(60000)) { throw 'ShineAI did not exit; installation cancelled.' }\n  $exeName = [System.IO.Path]::GetFileNameWithoutExtension(${quote(executable)})\n  $deadline = (Get-Date).AddSeconds(15)\n  while ((Get-Date) -lt $deadline) {\n    $others = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n    if ($others.Count -eq 0) { break }\n    Start-Sleep -Milliseconds 300\n  }\n  if ((Get-FileHash -LiteralPath ${quote(file)} -Algorithm SHA256).Hash.ToLowerInvariant() -ne ${quote(checksum)}) { throw 'Installer checksum mismatch.' }\n  $installer = Start-Process -FilePath ${quote(file)} -ArgumentList @('--force-run', ${quote('/D=' + directory)}) -Wait -PassThru\n  if ($installer.ExitCode -ne 0) { throw ('Installer failed: ' + $installer.ExitCode) }\n} catch {\n  $_.Exception.Message | Out-File -LiteralPath ${quote(logFile)} -Encoding utf8\n  Add-Type -AssemblyName PresentationFramework\n  [System.Windows.MessageBox]::Show('更新未完成或已取消，原会话数据未被更新器修改。请重新打开 ShineAI 后重试。详情：' + ${quote(logFile)}, 'ShineAI 更新') | Out-Null\n  exit 1\n}\n`;
 }
 async function launchInstaller(payload) {
   const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
@@ -84,11 +111,135 @@ async function launchInstaller(payload) {
   await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
   child.unref();
 }
+function formatUpdateError(error) {
+  const raw = String(error?.message || '');
+  const causeMsg = String(error?.cause?.message || '');
+  const code = String(error?.code || error?.cause?.code || '');
+  const combined = `${raw} ${causeMsg} ${code}`;
+  if (/timeout|abort|ERR_TIMED_OUT|UND_ERR_CONNECT_TIMEOUT/i.test(combined)) {
+    return '连接更新服务超时，请检查网络或系统代理后重试。';
+  }
+  if (/fetch failed|ERR_CONNECTION|ERR_PROXY|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|ERR_TUNNEL_CONNECTION_FAILED|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN/i.test(combined)) {
+    return '无法连接到更新服务器，请检查网络连接或系统代理设置后重试。';
+  }
+  return raw || '更新失败，请重试。';
+}
+// Use Electron's Chromium network stack (`net.request`) so updater downloads
+// automatically follow Windows/macOS system proxy and PAC rules while keeping
+// manual redirect inspection intact.
+function createElectronNetFetch(electronNet, directFetch = globalThis.fetch) {
+  function rawElectronFetch(url, { signal, headers } = {}) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let stream = null;
+      const req = electronNet.request({ method: 'GET', url, redirect: 'manual' });
+      for (const [key, value] of Object.entries(headers || {})) req.setHeader(key, value);
+      const cleanupAbort = () => { if (signal) signal.removeEventListener('abort', onAbort); };
+      const onAbort = () => {
+        const abortErr = new Error('Request aborted');
+        try { req.abort(); } catch {}
+        if (!settled) {
+          settled = true;
+          cleanupAbort();
+          reject(abortErr);
+        } else if (stream && !stream.destroyed) {
+          cleanupAbort();
+          stream.destroy(abortErr);
+        }
+      };
+      if (signal) {
+        if (signal.aborted) { onAbort(); return; }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      req.on('redirect', (statusCode, _method, redirectUrl) => {
+        if (settled) return;
+        settled = true;
+        cleanupAbort();
+        try { req.abort(); } catch {}
+        const responseHeaders = new Headers();
+        if (redirectUrl) responseHeaders.set('location', redirectUrl);
+        resolve({ status: statusCode, ok: false, headers: responseHeaders, body: { cancel: async () => {} } });
+      });
+      req.on('response', res => {
+        if (settled) return;
+        settled = true;
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(res.headers || {})) {
+          responseHeaders.set(key, Array.isArray(value) ? value.join(', ') : String(value));
+        }
+        stream = new Readable({
+          read() { try { res.resume(); } catch {} },
+        });
+        res.on('data', chunk => {
+          if (!stream.push(chunk)) { try { res.pause(); } catch {} }
+        });
+        res.on('end', () => { cleanupAbort(); stream.push(null); });
+        res.on('error', err => { cleanupAbort(); stream.destroy(err); });
+        stream.cancel = async () => {
+          cleanupAbort();
+          try { req.abort(); } catch {}
+          if (!stream.destroyed) stream.destroy();
+        };
+        resolve({
+          status: res.statusCode,
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          headers: responseHeaders,
+          body: stream,
+        });
+      });
+      req.on('error', err => {
+        cleanupAbort();
+        if (!settled) {
+          settled = true;
+          reject(err);
+        } else if (stream && !stream.destroyed) {
+          stream.destroy(err);
+        }
+      });
+      req.end();
+    });
+  }
+  return async function electronNetFetch(url, options = {}) {
+    const isGithubApi = (() => { try { return new URL(url).hostname === 'api.github.com'; } catch { return false; } })();
+    try {
+      const response = await rawElectronFetch(url, options);
+      // Shared proxy exit IPs frequently hit GitHub's 60/hr unauthenticated API limit;
+      // fall back to direct fetch (user's own IP) when api.github.com returns 403/429.
+      if (isGithubApi && (response.status === 403 || response.status === 429) && typeof directFetch === 'function') {
+        try {
+          const direct = await directFetch(url, options);
+          if (direct.ok) {
+            await response.body?.cancel().catch(() => {});
+            return direct;
+          }
+          await direct.body?.cancel().catch(() => {});
+        } catch {}
+      }
+      return response;
+    } catch (error) {
+      if (isGithubApi && typeof directFetch === 'function' && !options.signal?.aborted) {
+        try { return await directFetch(url, options); } catch {}
+      }
+      throw error;
+    }
+  };
+}
+function resolveDefaultFetch(explicitFetch, explicitNet) {
+  if (typeof explicitFetch === 'function') return explicitFetch;
+  let electronNet = explicitNet;
+  if (!electronNet && process.versions?.electron) {
+    try { electronNet = require('electron')?.net; } catch {}
+  }
+  if (electronNet && typeof electronNet.request === 'function') {
+    return createElectronNetFetch(electronNet);
+  }
+  return globalThis.fetch;
+}
 class InstallerUpdater extends EventEmitter {
   constructor(options) {
     super();
     this.options = options;
-    this.fetch = options.fetch || globalThis.fetch;
+    this.fetch = resolveDefaultFetch(options.fetch, options.net);
     this.state = { status: 'idle', currentVersion: options.version, enabled: true, isForcedUpgrade: false,
       canInstall: !!options.packaged && (options.platform || process.platform) === 'win32' && (options.arch || process.arch) === 'x64',
       source: `GitHub · ${REPO}`, message: '点击检查更新，下载新版完整安装包。', percent: 0 };
@@ -110,7 +261,12 @@ class InstallerUpdater extends EventEmitter {
         url = new URL(location, target).href;
         continue;
       }
-      if (!response.ok) { await response.body?.cancel(); throw Error(`更新服务请求失败（HTTP ${response.status}）`); }
+      if (!response.ok) {
+        const rateLimited = target.hostname === 'api.github.com' && (response.status === 403 || response.status === 429) && response.headers?.get?.('x-ratelimit-remaining') === '0';
+        await response.body?.cancel();
+        if (rateLimited) throw Error('GitHub 更新接口限流（共享代理 IP 常见），请稍后重试或切换代理节点。');
+        throw Error(`更新服务请求失败（HTTP ${response.status}）`);
+      }
       return response;
     }
     throw Error('下载服务重定向次数过多');
@@ -130,7 +286,7 @@ class InstallerUpdater extends EventEmitter {
     this.operation = action;
     try { await action(); return { success: true, state: this.getState() }; }
     catch (error) {
-      const message = /timeout|abort/i.test(error.message || '') ? '更新请求超时，请检查网络后重试。' : error.message || '更新失败，请重试。';
+      const message = formatUpdateError(error);
       this.setState({ status: 'error', message });
       return { success: false, error: message, state: this.getState() };
     } finally { this.operation = null; }
@@ -142,7 +298,14 @@ class InstallerUpdater extends EventEmitter {
       const releases = JSON.parse(await this.text(RELEASES, 2 * 1024 ** 2));
       const selected = selectRelease(releases, this.options.version);
       this.selected = selected;
-      this.downloaded = null;
+      const cached = selected?.digest ? await findCachedInstaller(this.options.cacheDir, selected, selected.digest) : null;
+      this.downloaded = cached;
+      if (cached) {
+        this.setState({ status: 'downloaded', latestVersion: selected.version, releaseNotes: selected.notes || '',
+          size: selected.size || 0, percent: 100, transferred: selected.size || 0, checkedAt: new Date().toISOString(),
+          message: this.state.canInstall ? `发现新版本 ${selected.version}，已找到本地校验通过的安装包，可直接退出并安装。` : `发现新版本 ${selected.version}，本地安装包已就绪。开发版不执行安装。` });
+        return;
+      }
       this.setState({ status: selected ? 'available' : 'not-available', latestVersion: selected?.version || null,
         releaseNotes: selected?.notes || '', size: selected?.size || 0, checkedAt: new Date().toISOString(),
         message: selected ? `发现新版本 ${selected.version}，可下载完整安装包。` : '当前发布列表中没有更高版本的 Windows 安装包。' });
@@ -156,6 +319,13 @@ class InstallerUpdater extends EventEmitter {
       this.setState({ status: 'downloading', percent: 0, transferred: 0, message: '正在下载安装包…' });
       const checksum = parseChecksum(await this.text(selected.checksumUrl, 2048), selected.name);
       if (selected.digest && checksum !== selected.digest) throw Error('发布资源摘要与校验文件不一致');
+      const cached = await findCachedInstaller(this.options.cacheDir, selected, checksum);
+      if (cached) {
+        this.downloaded = cached;
+        this.setState({ status: 'downloaded', percent: 100, transferred: selected.size,
+          message: this.state.canInstall ? '已复用本地校验通过的安装包。任务结束后可退出并安装。' : '已复用本地校验通过的安装包。开发版不执行安装，请使用安装版完成更新。' });
+        return;
+      }
       await fsp.mkdir(this.options.cacheDir, { recursive: true });
       const stat = await fsp.statfs(this.options.cacheDir);
       if (stat.bavail * stat.bsize < selected.size + 64 * 1024 ** 2) throw Error('更新缓存所在磁盘空间不足');
@@ -163,7 +333,7 @@ class InstallerUpdater extends EventEmitter {
       const partial = path.join(dir, selected.name + '.part'), file = path.join(dir, selected.name);
       let handle, timer;
       const controller = new AbortController();
-      const resetTimeout = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), 30000); timer.unref?.(); };
+      const resetTimeout = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), 45000); timer.unref?.(); };
       try {
         resetTimeout();
         const response = await this.request(selected.url, controller.signal);
@@ -222,4 +392,4 @@ function registerInstallerUpdate({ app, ipcMain, BrowserWindow, ...overrides }) 
   service.on('state', state => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(CHANNEL + 'changed', state); });
   return service;
 }
-module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, compareVersions, parseChecksum, busySessions, installScript, CHANNEL };
+module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, compareVersions, parseChecksum, busySessions, installScript, findCachedInstaller, createElectronNetFetch, formatUpdateError, CHANNEL };

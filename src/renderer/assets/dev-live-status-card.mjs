@@ -153,18 +153,6 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
       className: 'wb-live-turn-block',
       'data-testid': 'live-turn-status-block',
       children: [
-        steps.length > 0 && jsx('div', {
-          className: 'wb-live-step-card',
-          'data-testid': 'live-step-card',
-          children: steps.map((step, idx) => jsxs('div', {
-            className: `wb-live-step-row wb-live-step-row--${step.status}`,
-            'data-step-status': step.status,
-            children: [
-              stepIcon(step.status, jsx),
-              jsx('span', { className: 'wb-live-step-label', children: step.label }),
-            ],
-          }, `${idx}-${step.label}`)),
-        }),
         statusLine,
       ],
     });

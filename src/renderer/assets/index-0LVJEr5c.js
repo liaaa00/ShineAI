@@ -25,7 +25,7 @@ import { createPetPersonaUI } from "./dev-pet-persona.mjs";
 import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } from "./dev-butler-overview.mjs";
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
-import { describeToolGroup, summarizeToolSegment, classifyOperationOutcome, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
+import { describeToolGroup, summarizeToolSegment, classifyOperationOutcome, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
@@ -31679,12 +31679,12 @@ const builtinBrowser$1 = {
 };
 const memory$5 = {
   hotInject: {
-    title: "Hot memory injection",
-    description: "On by default. New sessions hard-inject a small hot-memory block into the system prompt: user + confirmed feedback only, up to 18 items / 3500 characters (up to 6 pinned and 12 regular). project memories still go through memory_recall. Turn off to stop hard-injecting new sessions."
+    title: "Carry preferences into new sessions",
+    description: "On by default. Automatically includes your personal preferences and confirmed rules when starting a new conversation (up to 18 items)."
   },
   autoRecall: {
-    title: "Auto-recall memories",
-    description: "When enabled, the system injects a short hint block after matching constraint terms or compact. Off by default. Memories are hints, not commands. When off, zero overhead — same behavior as today."
+    title: "Auto-recall related memories",
+    description: "On by default. Automatically brings in relevant saved memories during conversation when matching topics, preferences, or rules come up."
   }
 };
 const general$3 = {
@@ -42840,7 +42840,7 @@ const composer$1 = {
   placeholderAnswerQuestion: "请在上方回答 Claude 的问题...",
   placeholderApprovePlan: "请在上方审批 Claude 的计划...",
   placeholderCustomAnswer: "可点击上方选项，或直接输入自定义答案...",
-  placeholderDefault: "输入消息，Enter 发送，/ 命令，@ 引用，Shift+Enter 换行",
+  placeholderDefault: "输入任何问题，输入 @ 提及，输入 / 执行操作",
   placeholderLiveRunning: "AI 正在执行中，仍可发送新消息，消息将排队等待处理。",
   placeholderPrototype: "描述页面或修改…",
   placeholderResumingContext: "正在恢复会话上下文…",
@@ -55411,12 +55411,12 @@ const builtinBrowser = {
 };
 const memory$1 = {
   hotInject: {
-    title: "热记忆硬注入",
-    description: "默认开启。新建会话时把少量热记忆硬注入 system prompt：仅 user 与已确认 feedback，最多 18 条 / 3500 字（置顶最多 6 条、普通最多 12 条）。project 记忆仍走 memory_recall，不会硬塞。关闭后，新会话不再硬注入。"
+    title: "新会话自动带上我的偏好",
+    description: "默认开启。新建会话时自动带入个人偏好与已确认规则（最多 18 条），让 AI 从第一句就懂你的习惯。"
   },
   autoRecall: {
-    title: "自动召回记忆",
-    description: "开启后，系统会在命中偏好/规则词或 compact 之后，把少量相关记忆作为 hint 前缀注入当前轮。默认关闭。记忆是候选提示不是命令，可随时关闭。关闭时零开销，行为与现在完全一致。"
+    title: "对话中自动关联相关记忆",
+    description: "默认开启。聊到相关项目、偏好或规则时，自动把匹配的记忆作为参考补充进当前对话，可随时关闭。"
   }
 };
 const general$1 = {
@@ -67111,7 +67111,7 @@ const MORE_WORKSPACES = ["knowledge", "experts", "teams", "workflow", "design", 
 const DEFAULT_WORKSPACE_ORDER = [...PRIMARY_WORKSPACES, ...MORE_WORKSPACES];
 const DEFAULT_ACTIVITY_BAR_PINS = ["workbench", "project", "terminal"];
 const ALWAYS_PINNED_WORKSPACES = [...PRIMARY_WORKSPACES];
-const HOME_WORKSPACE = "workbench";
+const HOME_WORKSPACE = "project";
 function isVisibleInActivityBar(panelId) {
   return panelId !== "team" && !DEFAULT_HIDDEN_ACTIVITY_BAR_PANEL_IDS.includes(panelId);
 }
@@ -82802,7 +82802,7 @@ function isPointerInsideWindow(x2, y2) {
 function isSurfaceViewEntry(id2) {
   return isWorkspaceSurfaceEntry(id2);
 }
-function ActivityBar({ onOpenSettings }) {
+function ActivityBar({ onOpenSettings, variant = "rail" }) {
   const { t: t2 } = useTranslation("kanban");
   const activeWorkspace = useUIStore((s2) => s2.activeWorkspace);
   const focusedSurface = useUIStore((s2) => getActiveSurface(s2.layoutSpec, s2.focusedPaneId));
@@ -83020,6 +83020,94 @@ function ActivityBar({ onOpenSettings }) {
     setDragMode("reorder");
   };
   const draggedItem = activeDragId && !isActivityBarAuxiliaryId(activeDragId) ? WORKSPACE_ITEM_MAP[activeDragId] : null;
+  if (variant === "sidebar") {
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
+      "data-shine-unified-nav": "true",
+      className: "shine-ag2-sidebar-footer shrink-0 border-t border-border/50 px-2.5 py-2 flex items-center gap-2",
+      children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
+          "data-local-identity": "true",
+          onClick: () => handleWorkspaceClick("settings"),
+          title: hasPendingUpdate ? updateLabel ?? t2("activityBar.updateAvailable") : SETTINGS_MENU_ITEM.label,
+          className: "shine-ag2-profile-btn flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-bg-hover",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-ag2-avatar", "aria-hidden": true }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate text-[11.5px] font-medium text-text-muted", children: "ShineAI 本地开发版" })
+          ]
+        }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-0.5 shrink-0", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+            ref: moreBtnRef,
+            type: "button",
+            "aria-label": t2("common:actions.more"),
+            title: t2("common:actions.more"),
+            "aria-expanded": moreOpen,
+            onClick: () => {
+              setRailMenu(null);
+              setMoreOpen((open) => !open);
+            },
+            className: `shine-ag2-footer-icon-btn ${moreOpen || overflowActive ? "is-active" : ""}`,
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Ellipsis, { className: "h-4 w-4" }),
+              overflowHasWorkflowPulse && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent-green animate-pulse" })
+            ]
+          }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+            type: "button",
+            "aria-label": SETTINGS_MENU_ITEM.label,
+            title: hasPendingUpdate ? updateLabel ?? t2("activityBar.updateAvailable") : SETTINGS_MENU_ITEM.label,
+            "data-shine-workspace-active": activeWorkspace === "settings" ? "true" : void 0,
+            onClick: () => handleWorkspaceClick("settings"),
+            className: `shine-ag2-footer-icon-btn ${activeWorkspace === "settings" ? "is-active" : ""}`,
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Settings, { className: "h-4 w-4" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sr-only", children: SETTINGS_MENU_ITEM.label }),
+              hasPendingUpdate && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent-red" })
+            ]
+          })
+        ] }),
+        moreOpen && moreBtnRef.current && reactDomExports.createPortal(
+          /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            "div",
+            {
+              ref: morePanelRef,
+              role: "menu",
+              "data-shine-floating": "true",
+              className: "fixed z-[90] w-[228px] overflow-hidden rounded-xl border border-border bg-bg-secondary py-1.5 shadow-2xl",
+              style: {
+                left: Math.min(moreBtnRef.current.getBoundingClientRect().right + 8, window.innerWidth - 240),
+                bottom: Math.max(12, window.innerHeight - moreBtnRef.current.getBoundingClientRect().bottom)
+              },
+              children: [
+                overflowIds.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-3 py-1.5 text-caption font-medium text-text-muted", children: t2("common:actions.more") }),
+                overflowIds.map((id2) => {
+                  const item = activityBarEntryItem(id2);
+                  const lock2 = isActivityBarAuxiliaryId(id2) ? { locked: false, lockTitle: void 0 } : getItemLockState(id2);
+                  const Icon2 = item.icon;
+                  return /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                    type: "button",
+                    title: lock2.locked ? lock2.lockTitle ?? t2("activityBar.lockedTitle", { label: item.label }) : item.label,
+                    onClick: () => {
+                      setMoreOpen(false);
+                      if (id2 === "terminal") handleClickTerminal();
+                      else if (id2 === "browser") handleClickBrowser(false);
+                      else handleWorkspaceClick(id2);
+                    },
+                    className: "flex w-full min-w-0 items-center gap-2.5 px-3 py-1.5 text-left text-ui text-text-primary hover:bg-bg-hover/70",
+                    children: [
+                      /* @__PURE__ */ jsxRuntimeExports.jsx(Icon2, { className: ["h-4 w-4 shrink-0", isHighlighted(id2) ? "text-accent-blue" : "text-text-muted"].join(" ") }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate", children: item.label })
+                    ]
+                  }, id2);
+                })
+              ]
+            }
+          ),
+          document.body
+        )
+      ]
+    });
+  }
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
     { "data-appearance-surface": "shell",
@@ -83850,29 +83938,168 @@ function Brand() {
 }
 function TitleBar() {
   const { t: t2 } = useTranslation("layoutTypes");
+  const activeWorkspace = useUIStore((s2) => s2.activeWorkspace);
+  const sidebarCollapsed = useUIStore((s2) => s2.projectLeftPaneCollapsed);
+  const layoutSpec = useUIStore((s2) => s2.layoutSpec);
+  const splitActive = useUIStore((s2) => s2.sessionDisplayMode === "split-2");
+  const selectedSessionId = useSessionStore((s2) => s2.selectedSessionId);
+  const selectedSession = useSessionStore((s2) => s2.sessions.find((item) => item.id === selectedSessionId) || null);
+  const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
+  const secPane = secondaryPane(layoutSpec);
+  const secOpen = Boolean(secPane && !isPaneCollapsed(secPane));
+  const previewPaneActive = secOpen && secPane.active === "files";
+  const browserPaneActive = secOpen && secPane.active === "browser";
+  const toggleRightSurface = (kind2) => {
+    const ui2 = useUIStore.getState();
+    const curSec = secondaryPane(ui2.layoutSpec);
+    if (curSec && !isPaneCollapsed(curSec) && curSec.active === kind2) {
+      ui2.setPaneCollapsed(curSec.id, true);
+    } else {
+      ui2.openViewBesideMain(kind2);
+    }
+  };
+  const workDir = selectedSession?.config?.workingDirectory || "";
+  const dirBase = workDir ? workDir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : "";
+  const sessionTitle = selectedSession?.name || "";
+  const statusPill = selectedSession
+    ? selectedSession.status === "waiting_input"
+      ? { label: "待确认", cls: "is-waiting" }
+      : selectedSession.status === "error"
+        ? { label: "需处理", cls: "is-error" }
+        : selectedSession.status === "running" || selectedSession.status === "starting" || selectedSession.status === "thinking"
+          ? { label: "运行中", cls: "is-running" }
+          : null
+    : null;
+  const isZh = instance.language?.startsWith("zh");
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
     { "data-shine-titlebar": true, "data-appearance-surface": "chrome",
-      className: "flex h-9 flex-shrink-0 items-center border-b border-transparent bg-bg-secondary select-none",
+      className: "shine-ag2-titlebar flex h-10 flex-shrink-0 items-center border-b border-transparent bg-bg-secondary select-none",
       style: { WebkitAppRegion: "drag" },
       children: [
         isMac$1 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-[72px] flex-shrink-0" }) : null,
-        /* @__PURE__ */ jsxRuntimeExports.jsx(Brand, {}),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 items-center justify-center px-4", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-title-left flex items-center gap-1 flex-shrink-0", style: { WebkitAppRegion: "no-drag" }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(Brand, {}),
+          activeWorkspace === "project" ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                "data-shine-sidebar-toggle": "true",
+                "aria-label": sidebarCollapsed ? "展开侧边栏" : "收起侧边栏",
+                title: sidebarCollapsed ? "展开侧边栏" : "收起侧边栏",
+                onClick: () => useUIStore.getState().toggleSidebar(),
+                className: "shine-ag-title-icon-btn",
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(SidebarIcon, { className: "h-4 w-4" })
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                "data-shine-command-entry": true,
+                title: `${t2("titleBar.searchPlaceholder")} (${toPlatformShortcutLabel("Ctrl+K")})`,
+                "aria-label": "搜索与命令面板",
+                onClick: () => useUIStore.getState().setCommandPaletteOpen(true),
+                className: "shine-ag-title-icon-btn",
+                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "h-3.5 w-3.5" })
+              }
+            )
+          ] }) : activeWorkspace !== "settings" ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              "aria-label": "项目会话",
+              "data-shine-back-sessions": "true",
+              onClick: () => useUIStore.getState().setActiveWorkspace("project"),
+              className: "shine-ag-title-back-btn",
+              children: "← 返回会话"
+            }
+          ) : null
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 min-w-0 items-center gap-2 px-3", children: activeWorkspace === "project" ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 items-center gap-2", style: { WebkitAppRegion: "no-drag" }, children: [
+          selectedSession ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-breadcrumb flex min-w-0 items-center gap-1.5 text-[13px]", children: [
+            dirBase && dirBase !== sessionTitle && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate max-w-[160px] text-text-muted font-medium", title: workDir, children: dirBase }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-muted/50", children: "/" })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate max-w-[320px] text-text-primary font-semibold", title: sessionTitle, children: sessionTitle })
+          ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[13px] font-medium text-text-muted", children: "新会话" }),
+          statusPill && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `shine-ag2-status-pill ${statusPill.cls}`, children: statusPill.label })
+        ] }) : activeWorkspace === "workbench" ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 flex-1 items-center justify-between gap-2", style: { WebkitAppRegion: "no-drag" }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[13px] font-semibold text-text-primary", children: "工作台" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              "aria-label": "设置",
+              title: "设置",
+              onClick: () => useUIStore.getState().setActiveWorkspace("settings"),
+              className: "shine-ag-title-icon-btn",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(Settings, { className: "h-4 w-4" })
+            }
+          )
+        ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 items-center justify-center", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "button",
           {
             type: "button",
             "data-shine-command-entry": true, title: "命令面板",
             onClick: () => useUIStore.getState().setCommandPaletteOpen(true),
             style: { WebkitAppRegion: "no-drag" },
-            className: "flex h-6 w-full max-w-[440px] items-center gap-2 rounded-md border border-transparent bg-bg-hover/50 px-2.5 text-xs text-text-muted btn-transition hover:border-border/30 hover:bg-bg-hover hover:text-text-secondary",
+            className: "flex h-6 w-full max-w-[380px] items-center gap-2 rounded-md border border-transparent bg-bg-hover/50 px-2.5 text-xs text-text-muted btn-transition hover:border-border/30 hover:bg-bg-hover hover:text-text-secondary",
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { size: 12, className: "flex-shrink-0" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-1 truncate text-left", children: t2("titleBar.searchPlaceholder") }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("kbd", { className: "flex-shrink-0 rounded border-0 bg-bg-hover/70 px-1.5 py-0.5 text-tiny font-sans text-text-muted", children: toPlatformShortcutLabel("Ctrl+K") })
             ]
           }
-        ) }),
+        ) }) }),
+        activeWorkspace === "project" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-title-tools flex items-center gap-1 pr-1.5", style: { WebkitAppRegion: "no-drag" }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "data-testid": "toggle-preview-pane",
+            "aria-pressed": previewPaneActive,
+            title: isZh ? "预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle Preview pane",
+            onClick: () => toggleRightSurface("files"),
+            className: `shine-ag2-title-tool-btn ${previewPaneActive ? "is-active" : ""}`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 15 })
+          }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "data-testid": "toggle-browser-pane",
+            "aria-pressed": browserPaneActive,
+            title: isZh ? "内置浏览器" : "Toggle Browser pane",
+            onClick: () => toggleRightSurface("browser"),
+            className: `shine-ag2-title-tool-btn ${browserPaneActive ? "is-active" : ""}`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 15 })
+          }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "data-shine-title-split": "1",
+            "aria-label": "分屏对比会话",
+            title: "分屏对比会话（Ctrl+Shift+S）",
+            "data-shine-split-active": splitActive ? "true" : void 0,
+            onClick: () => {
+              const ui2 = useUIStore.getState();
+              const ss2 = useSessionStore.getState();
+              const triggerSide = () => {
+                window.dispatchEvent(new KeyboardEvent("keydown", { key: "S", code: "KeyS", ctrlKey: true, shiftKey: true, bubbles: true }));
+              };
+              toggleSplitPaneState({ uiState: ui2, sessionState: ss2, openSideChat: triggerSide });
+            },
+            className: `shine-ag2-title-tool-btn ${splitActive ? "is-active" : ""}`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(ShineSplitSideChatIcon, { size: 15, active: splitActive })
+          }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "aria-label": "终端",
+            title: "打开终端",
+            onClick: () => useUIStore.getState().openViewFromSidebar("terminal"),
+            className: "shine-ag2-title-tool-btn",
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Terminal, { size: 14.5 })
+          }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-ag2-title-sep", "aria-hidden": true })
+        ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsx(TitleBarGlobalEntries, {}),
         !isMac$1 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-36 flex-shrink-0" }) : null
       ]
@@ -149831,7 +150058,7 @@ const useButlerStore = create$5((set2, get2) => ({
     optimizerModelId: void 0,
     enableAssistant: false,
     injectMemoriesToSessions: true,
-    autoRecallMemoriesEnabled: false
+    autoRecallMemoriesEnabled: true
   },
   detections: [],
   decisions: [],
@@ -152928,7 +153155,11 @@ function encodeSpacedMarkdownFileLinks(text2) {
 }
 function sanitizeChatMarkdown(content2) {
   if (!content2) return content2;
-  return neutralizeFences(content2).split(FENCED_BLOCK_RE).map((part) => {
+  const cleaned = String(content2)
+    .replace(/<(?:redacted_)?think(?:ing)?>[\s\S]*?<\/(?:redacted_)?think(?:ing)?>/gi, "")
+    .replace(/<(?:redacted_)?think(?:ing)?>[\s\S]*$/gi, "")
+    .replace(/^[\s\S]*?<\/(?:redacted_)?think(?:ing)?>\s*/i, "");
+  return neutralizeFences(cleaned).split(FENCED_BLOCK_RE).map((part) => {
     if (part.startsWith("```")) return part;
     return closeUnbalancedInlineTicks(escapeUnsafeHtmlTags(encodeSpacedMarkdownFileLinks(escapeWindowsPathEscapes(part))));
   }).join("");
@@ -153916,7 +154147,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
   );
   const effectiveSummary2 = reactExports.useMemo(() => {
     if (!isResult || !isError || isHardError || !command2) return summary2;
-    const commandText = truncateInline$1(command2.trim(), 120);
+    const commandText = formatCommandSummary(command2, 120);
     if (effectiveOutcome === "benign_miss") {
       return instance.language.startsWith("zh") ? `未找到匹配 · ${commandText}` : `No matches · ${commandText}`;
     }
@@ -154930,16 +155161,30 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     ] });
   }
   if (message2.isThinking) {
-    if (!isStreaming) return null;
+    const liveThinkingText = String(message2.thinkingText || message2.content || "").trim();
+    if (!isStreaming) {
+      if (!liveThinkingText) return null;
+      return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-start mb-1.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ThinkingBlock, { text: liveThinkingText, fontSize, durationMs: message2.thinkingDurationMs }) });
+    }
     const elapsedLabel = thinkingElapsed >= 60 ? `${Math.floor(thinkingElapsed / 60)}m ${thinkingElapsed % 60}s` : `${thinkingElapsed}s`;
-    return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-start mb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-caption text-text-muted/70", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),
-      thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
-        "· ",
-        elapsedLabel
-      ] })
-    ] }) });
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-thinking-block my-1 flex flex-col items-start", "data-expanded": "true", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-caption text-text-muted", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),
+        thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
+          "· ",
+          elapsedLabel
+        ] })
+      ] }),
+      liveThinkingText && /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "div",
+        {
+          className: "wb-thinking-body mt-1 pl-3 text-caption text-text-secondary whitespace-pre-wrap",
+          style: { lineHeight: 1.55, wordBreak: "break-word", overflowWrap: "anywhere" },
+          children: liveThinkingText
+        }
+      )
+    ] });
   }
   const isUser = role === "user";
   const isTurnFinalAssistant = isTurnFinalAssistantMessage(role, turnDurationMeta);
@@ -155420,7 +155665,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
 });
 const ThinkingBlock = ({ text: text2, fontSize, durationMs }) => {
   const { t: t2 } = useTranslation("conversationMessageBubble");
-  const [expanded, setExpanded] = reactExports.useState(false);
+  const [expanded, setExpanded] = reactExports.useState(true);
   const durationLabel = durationMs != null && durationMs > 0 ? (() => {
     const totalSec = Math.round(durationMs / 1e3);
     if (totalSec < 60) return `${totalSec}s`;
@@ -155542,18 +155787,34 @@ function escapeSelectorValue(value) {
 function tickClassName() {
   return "h-px w-2 bg-text-muted dark:bg-text-muted group-hover:h-[2px] group-hover:w-3.5 group-hover:bg-text-muted";
 }
-function MessageNavRail() { return null; }
-function _DisabledMessageNavRail({
+function MessageNavRail({
   items,
   scrollContainerRef,
-  maxItems = 15,
+  maxItems = 24,
   onJumpToMessage
 }) {
   const { t: t2 } = useTranslation("conversationMessageBubble");
   const ticks2 = reactExports.useMemo(() => sampleNavItems(items, maxItems), [items, maxItems]);
-  const positions = reactExports.useMemo(() => layoutRailTicks(ticks2.length), [ticks2.length]);
-  const [hoveredId, setHoveredId] = reactExports.useState(null);
+  const [railHovered, setRailHovered] = reactExports.useState(false);
+  const [activeId, setActiveId] = reactExports.useState(null);
+  const closeTimerRef = reactExports.useRef(null);
+  const openRail = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setRailHovered(true);
+  };
+  const scheduleCloseRail = () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => setRailHovered(false), 120);
+  };
+  reactExports.useEffect(() => () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+  }, []);
   const scrollToMessage = reactExports.useCallback((id2) => {
+    setActiveId(id2);
+    setRailHovered(false);
     if (onJumpToMessage) {
       onJumpToMessage(id2);
       return;
@@ -155563,45 +155824,77 @@ function _DisabledMessageNavRail({
     const el2 = root2?.querySelector(selector2) ?? document.querySelector(selector2);
     el2?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [onJumpToMessage, scrollContainerRef]);
+  const formatTime = (ts) => {
+    if (!ts) return "";
+    try {
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return "";
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    } catch {
+      return "";
+    }
+  };
   if (ticks2.length === 0) return null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+  const currentActiveId = activeId || ticks2[ticks2.length - 1]?.id;
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "nav",
     {
-      className: "group/rail pointer-events-none absolute inset-y-0 left-2 z-30 min-h-full w-4",
+      className: "pointer-events-auto absolute left-2 top-1/2 z-30 -translate-y-1/2 flex items-center",
       "aria-label": t2("navRail.quickJump"),
-      children: ticks2.map((item, index2) => {
-        const isHovered = hoveredId === item.id;
-        const top = positions[index2] ?? 50;
-        return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
+      onMouseEnter: openRail,
+      onMouseLeave: scheduleCloseRail,
+      children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "div",
           {
-            type: "button",
-            style: { top: `${top}%` },
-            className: "pointer-events-auto group absolute left-0 flex h-4 w-full -translate-y-1/2 items-center justify-center",
-            onClick: () => scrollToMessage(item.id),
-            onMouseEnter: () => setHoveredId(item.id),
-            onMouseLeave: () => setHoveredId(null),
-            "aria-label": t2("navRail.jumpTo", { preview: item.preview }),
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "span",
+            className: "flex flex-col items-center gap-1.5 py-2 px-1",
+            children: ticks2.map((item) => {
+              const isCurrent = item.id === currentActiveId;
+              return /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "button",
                 {
-                  className: `block rounded-sm transition-[width,background-color,height] duration-150 ease-out ${tickClassName()}`
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "span",
+                  type: "button",
+                  onClick: () => scrollToMessage(item.id),
+                  "aria-label": t2("navRail.jumpTo", { preview: item.preview }),
+                  className: "flex items-center justify-center w-3 py-0.5 cursor-pointer",
+                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "span",
+                    {
+                      className: `block w-1 rounded-full transition-all duration-150 ${isCurrent ? "h-3.5 bg-text-primary" : "h-1.5 bg-text-muted/45 hover:bg-text-muted"}`
+                    }
+                  )
+                },
+                item.id
+              );
+            })
+          }
+        ),
+        railHovered && /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "div",
+          {
+            className: "ml-1.5 max-h-[360px] w-[280px] overflow-y-auto rounded-xl border border-border bg-bg-primary/95 p-1.5 shadow-xl backdrop-blur-md",
+            onMouseEnter: openRail,
+            onMouseLeave: scheduleCloseRail,
+            children: ticks2.map((item) => {
+              const isCurrent = item.id === currentActiveId;
+              const timeStr = formatTime(item.timestamp);
+              return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "button",
                 {
-                  className: `pointer-events-none absolute left-full top-1/2 z-30 ml-2 w-max max-w-[220px] -translate-y-1/2 rounded-md border border-border bg-white px-2.5 py-1.5 text-xs leading-snug text-zinc-700 shadow-sm transition-opacity duration-150 ease-out line-clamp-3 dark:border-border dark:bg-bg-secondary dark:text-text-primary ${isHovered ? "opacity-100" : "pointer-events-none opacity-0"}`,
-                  role: "tooltip",
-                  children: item.preview
-                }
-              )
-            ]
-          },
-          item.id
-        );
-      })
+                  type: "button",
+                  onClick: () => scrollToMessage(item.id),
+                  className: `flex w-full items-baseline gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${isCurrent ? "bg-bg-hover font-medium text-text-primary" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"}`,
+                  children: [
+                    timeStr && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 tabular-nums text-[11px] text-text-muted", children: timeStr }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate", children: item.preview })
+                  ]
+                },
+                `pop-${item.id}`
+              );
+            })
+          }
+        )
+      ]
     }
   );
 }
@@ -157427,7 +157720,7 @@ const BUILTIN_CLAUDE_PROVIDER = {
   name: "Claude Code",
   command: "claude",
   isBuiltin: true,
-  enabled: false,
+  enabled: true,
   icon: "claude",
   adapterType: "claude-sdk",
   maxContextTokens: 2e5,
@@ -157465,7 +157758,7 @@ const BUILTIN_CODEX_PROVIDER = {
   name: "Codex CLI",
   command: "codex",
   isBuiltin: true,
-  enabled: false,
+  enabled: true,
   icon: "codex",
   adapterType: "codex-appserver",
   maxContextTokens: 128e3,
@@ -193870,6 +194163,41 @@ const useMemoryManageStore = create$5((set2, get2) => ({
       stats: buildStats(nextMemories),
       relations: buildLocalRelations(nextMemories, get2().selectedMemoryId)
     });
+  },
+  createMemory: async (input) => {
+    const api2 = getButlerApi();
+    if (typeof api2.createMemory !== "function") {
+      throw new Error("当前版本暂不支持手动新增记忆");
+    }
+    const result2 = await api2.createMemory(input);
+    if (!result2 || !result2.success || !result2.memory) {
+      throw new Error(result2?.error || "保存记忆失败，请稍后重试");
+    }
+    const created = normalizeMemory(result2.memory);
+    await get2().loadMemories();
+    await get2().selectMemory(created.id);
+    await get2().refreshMemoryInjectionStatus();
+    return created;
+  },
+  updateMemory: async (memoryId, input) => {
+    const api2 = getButlerApi();
+    if (typeof api2.updateMemory !== "function") {
+      throw new Error("当前版本暂不支持编辑记忆");
+    }
+    const result2 = await api2.updateMemory(memoryId, input);
+    if (!result2 || !result2.success || !result2.memory) {
+      throw new Error(result2?.error || "更新记忆失败，请稍后重试");
+    }
+    const updated = normalizeMemory(result2.memory);
+    const nextMemories = get2().memories.map((m2) => m2.id === memoryId ? updated : m2);
+    set2({
+      memories: nextMemories,
+      stats: buildStats(nextMemories),
+      projects: buildProjects(nextMemories),
+      relations: buildLocalRelations(nextMemories, get2().selectedMemoryId)
+    });
+    await get2().refreshMemoryInjectionStatus();
+    return updated;
   }
 }));
 const OPEN_GOAL_RUNTIME_EVENT = "shineai:open-goal-runtime";
@@ -196909,6 +197237,7 @@ const SessionToolbar = ({
             className: `inline-flex items-center gap-1 px-2 py-1 rounded-lg text-caption
               transition-all cursor-pointer select-none flex-shrink-0 ${chipMeta.cls}`,
             children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Shield, { size: 12, className: "flex-shrink-0 opacity-70" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium whitespace-nowrap", children: chipMeta.label }),
               /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 10, className: "flex-shrink-0 opacity-70" })
             ]
@@ -198347,6 +198676,7 @@ const SessionToolbar = ({
         "button",
         {
           ref: providerBtnRef,
+          "data-shine-provider-menu": true,
           onClick: () => {
             if (!isProviderSwitching) setProviderPopoverOpen((o2) => !o2);
           },
@@ -198466,6 +198796,7 @@ const SessionToolbar = ({
               ${isProviderSwitching ? COMPOSER_CHIP_MODEL_SWITCHING_CLASS : modelPopoverOpen ? COMPOSER_CHIP_MODEL_OPEN_CLASS : COMPOSER_CHIP_IDLE_CLASS}`,
           title: isProviderSwitching ? instance.t("conversationSessionToolbar:provider.switching") : instance.t("conversationSessionToolbar:model.switchWithCurrent", { name: modelButtonLabel }),
           children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Sparkles, { size: 12.5, className: "flex-shrink-0 opacity-70" }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `whitespace-nowrap truncate ${draft?.compactChips ? "max-w-[140px]" : "max-w-[220px]"}`, children: modelButtonLabel }),
             isProviderSwitching ? /* @__PURE__ */ jsxRuntimeExports.jsx(LoaderCircle, { size: 10, className: "flex-shrink-0 animate-spin" }) : /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { width: "10", height: "10", viewBox: "0 0 10 10", fill: "none", className: "flex-shrink-0 opacity-60", children: /* @__PURE__ */ jsxRuntimeExports.jsx("path", { d: "M2.5 4L5 6.5L7.5 4", stroke: "currentColor", strokeWidth: "1.2", strokeLinecap: "round", strokeLinejoin: "round" }) })
           ]
@@ -200496,8 +200827,9 @@ function ContextHaloButton({
   const compactEntries = reactExports.useMemo(() => buildCompactEntries(contextInfo), [contextInfo]);
   const supportsManualCompact = contextInfo?.supportsManualCompact ?? supportsManualCompactProvider(providerId, adapterType);
   const isCumulativeEstimateOnly = isCumulative && snapshot2.currentTokens == null && snapshot2.currentTokenSource == null && contextInfo?.currentTokens == null;
-  const cumulativeCompactDisabledReason = isCumulativeEstimateOnly ? t2("contextHalo.cumulativeOnlyReason") : null;
-  const manualCompactDisabled = compacting || isCumulativeEstimateOnly;
+  const isNoContextForCompact = isUnknown && (snapshot2.lifetimeTokens == null || snapshot2.lifetimeTokens === 0) && !snapshot2.isPostCompactPending;
+  const cumulativeCompactDisabledReason = isCumulativeEstimateOnly ? t2("contextHalo.cumulativeOnlyReason") : isNoContextForCompact ? "暂无可压缩的对话上下文" : null;
+  const manualCompactDisabled = compacting || isCumulativeEstimateOnly || isNoContextForCompact;
   const ratioText = isCumulative && snapshot2.cumulativeTokens != null && snapshot2.maxTokens != null ? t2("contextHalo.ratioCumulative", { used: formatTokens$1(snapshot2.cumulativeTokens), total: formatTokens$1(snapshot2.maxTokens) }) : usageTokens != null && snapshot2.maxTokens != null ? t2("contextHalo.ratioUsed", { used: formatTokens$1(usageTokens), total: formatTokens$1(snapshot2.maxTokens) }) : snapshot2.maxTokens != null ? t2("contextHalo.ratioTotal", { total: formatTokens$1(snapshot2.maxTokens) }) : t2("contextHalo.windowUnknown");
   const title2 = isUnknown ? snapshot2.isPostCompactPending ? t2("contextHalo.current", { ratio: ratioText }) : t2("contextHalo.currentUnknown", { ratio: ratioText }) : isCumulative ? t2("contextHalo.currentEstimated", { ratio: ratioText }) : t2("contextHalo.current", { ratio: ratioText });
   const handleCompact = reactExports.useCallback(async () => {
@@ -200507,8 +200839,8 @@ function ContextHaloButton({
       snapshotMode: snapshot2.mode,
       currentTokenSource: snapshot2.currentTokenSource
     });
-    if (isCumulativeEstimateOnly) {
-      console.info("[ContextHaloButton] Manual compact skipped for cumulative estimate:", {
+    if (isCumulativeEstimateOnly || isNoContextForCompact) {
+      console.info("[ContextHaloButton] Manual compact skipped:", {
         sessionId: targetSession,
         snapshotMode: snapshot2.mode,
         currentTokenSource: snapshot2.currentTokenSource
@@ -200526,7 +200858,7 @@ function ContextHaloButton({
       } else {
         console.warn("[ContextHaloButton] Manual compact failed:", { sessionId: targetSession, result: result2 });
       }
-      setCompactResult(result2.success ? "ok" : result2.error || t2("contextHalo.failed"));
+      setCompactResult(result2.success ? "ok" : pct != null && pct >= 100 ? "上下文已超限，建议新建会话继续" : result2.error || t2("contextHalo.failed"));
     } catch (error2) {
       if (compactSessionRef.current !== targetSession) return;
       const message2 = error2?.message || t2("contextHalo.failed");
@@ -253840,6 +254172,7 @@ function buildTurnCollapseData(groups2, turnDurationMetaByMessageId, isStreaming
       }
       continue;
     }
+    continue; /* ag2-keep-progress-visible */
     for (let i2 = 0; i2 < turnGroups.length; i2++) {
       if (i2 === summaryLocalIdx || backgroundVisible.has(turnGroups[i2].message?.id)) continue;
       hiddenGroupKeys.add(getGroupKey(turnGroups[i2]));
@@ -255779,6 +256112,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       items.push({
         id: m2.id,
         preview: previewMessageContent(content2),
+        timestamp: m2.timestamp,
         kind: "user"
       });
     }
@@ -256674,7 +257008,7 @@ if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
                                     hidePrototypeArtifacts: isPrototypeSession2,
                                     hideThinking: hideOpenAiThinking,
                                     turnDurationMeta: bubbleTurnDurationMeta,
-                                    hideTurnDurationChip: hideDurationChip,
+                                    hideTurnDurationChip: hideDurationChip || Boolean(bubbleTurnDurationMeta?.isTurnInProgress),
                                     onInsertToInput: setExternalInsert,
                                     onDecisionTableTrigger: setDecisionPanelItems,
                                     onDerive: handleDerive,
@@ -266000,11 +266334,21 @@ function FilePane() {
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "h-full flex flex-col bg-bg-primary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(FileTabs, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 relative", children: tabs2.length === 0 ? (
-      /* 空状态：引导用户从文件树打开文件 */
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "h-full flex flex-col items-center justify-center gap-3 text-text-muted select-none", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-5xl opacity-30", children: "📄" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-sm", children: t2("empty.openFromTree") }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs opacity-60", children: t2("empty.editHint", { shortcut: toPlatformShortcutLabel("Ctrl+S") }) })
+      /* 空状态：Antigravity 极简文件预览引导 + 一键展开项目文件树 */
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "h-full flex flex-col items-center justify-center gap-2.5 px-6 text-center text-text-muted select-none", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-empty-emblem", "aria-hidden": "true", children: /* @__PURE__ */ jsxRuntimeExports.jsx(FolderTree, { className: "h-5 w-5" }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-sm font-medium text-text-primary", children: t2("empty.openFromTree") }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-text-muted", children: t2("empty.editHint", { shortcut: toPlatformShortcutLabel("Ctrl+S") }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+          type: "button",
+          onClick: () => {
+            const ui2 = useUIStore.getState();
+            ui2.setProjectSidebarTab("explorer");
+            ui2.setProjectLeftPaneCollapsed(false);
+          },
+          className: "mt-2 rounded-full border border-border bg-bg-secondary px-4 py-1.5 text-xs font-medium text-text-primary hover:bg-bg-hover transition-colors cursor-pointer",
+          children: instance.language.startsWith("zh") ? "打开左侧文件树" : "Open file explorer"
+        })
       ] })
     ) : (
       tabs2.filter((tab2) => tab2.id === activeTabId || mountedTabsRef.current.has(tab2.id)).map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -361646,7 +361990,7 @@ function BrowserTabStrip({
                   className: cn(
                     // 压缩下限 132px：低于这个宽度标题只剩 3~4 个字，看不出是哪个页面；
                     // 再挤就让标签条横向滚动（见 4px 滚动条 + 滚轮接管）。
-                    "group flex h-7 w-44 min-w-[132px] shrink cursor-default items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
+                    "group flex h-7 w-44 min-w-[132px] shrink-0 overflow-hidden cursor-default items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
                     active ? "bg-bg-primary text-text-primary shadow-sm" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary",
                     aiActive && "ring-1 ring-accent-purple"
                   ),
@@ -361656,11 +362000,11 @@ function BrowserTabStrip({
                     sessionOwner && /* @__PURE__ */ jsxRuntimeExports.jsxs(
                       "span",
                       {
-                        className: "flex shrink-0 items-center gap-0.5 rounded bg-accent-blue/15 px-1 text-tiny font-medium text-accent-blue",
+                        className: "flex min-w-0 max-w-[76px] shrink-0 items-center gap-0.5 overflow-hidden rounded bg-accent-blue/15 px-1 text-tiny font-medium text-accent-blue",
                         title: copy2.sessionTabTooltip(sessionLabel2 || sessionOwner),
                         children: [
-                          /* @__PURE__ */ jsxRuntimeExports.jsx(Bot, { className: "h-3 w-3" }),
-                          !compact && sessionLabel2
+                          /* @__PURE__ */ jsxRuntimeExports.jsx(Bot, { className: "h-3 w-3 shrink-0" }),
+                          !compact && sessionLabel2 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate", children: sessionLabel2 })
                         ]
                       }
                     ),
@@ -362118,6 +362462,11 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
     if (pane2) closeSurfaceInPane(pane2.id, "browser");
   }, [onClose]);
   const embedReady = typeof bridge?.attachEmbed === "function" && typeof bridge?.setEmbedRect === "function";
+  const isBlankPage = !activeTab || !activeTab.url || activeTab.url === "about:blank";
+  const isBlankPageRef = reactExports.useRef(isBlankPage);
+  isBlankPageRef.current = isBlankPage;
+  const [isSplitDragging, setIsSplitDragging] = reactExports.useState(false);
+  const isSplitDraggingRef = reactExports.useRef(false);
   const lastRectRef = reactExports.useRef(null);
   const sendRect = reactExports.useCallback(
     (next2) => {
@@ -362129,16 +362478,23 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
         bridge.setEmbedRect(null);
         return;
       }
-      if (prev && prev.x === next2.x && prev.y === next2.y && prev.width === next2.width && prev.height === next2.height) {
+      const rounded = {
+        x: Math.round(next2.x),
+        y: Math.round(next2.y),
+        width: Math.round(next2.width),
+        height: Math.round(next2.height)
+      };
+      if (prev && prev.x === rounded.x && prev.y === rounded.y && prev.width === rounded.width && prev.height === rounded.height) {
         return;
       }
-      lastRectRef.current = next2;
-      bridge.setEmbedRect(next2);
+      lastRectRef.current = rounded;
+      bridge.setEmbedRect(rounded);
     },
     [bridge]
   );
   const isHostOccluded = reactExports.useCallback(() => {
     if (typeof document === "undefined" || typeof document.elementFromPoint !== "function") return false;
+    if (!document.querySelector('[role="dialog"], [role="menu"], [data-shine-floating="true"], [data-shine-composer-popover]')) return false;
     const el2 = hostRef.current;
     if (!el2) return false;
     const rect = el2.getBoundingClientRect();
@@ -362154,6 +362510,10 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       return;
     }
     if (isEmbeddedBrowserSuppressed()) {
+      sendRect(null);
+      return;
+    }
+    if (isBlankPageRef.current || isSplitDraggingRef.current) {
       sendRect(null);
       return;
     }
@@ -362174,6 +362534,36 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
     }
     sendRect({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
   }, [activeError, bridge, isHostOccluded, sendRect]);
+  reactExports.useEffect(() => {
+    report2();
+  }, [isBlankPage, report2]);
+  reactExports.useEffect(() => {
+    const startDrag = (event2) => {
+      const target2 = event2.target;
+      if (!(target2 instanceof Element)) return;
+      if (target2.closest(".sash, .split-view-sash, [data-shine-resize-handle], [class*='cursor-col-resize'], [class*='cursor-row-resize']")) {
+        isSplitDraggingRef.current = true;
+        setIsSplitDragging(true);
+        sendRect(null);
+      }
+    };
+    const endDrag = () => {
+      if (!isSplitDraggingRef.current) return;
+      isSplitDraggingRef.current = false;
+      setIsSplitDragging(false);
+      requestAnimationFrame(() => report2());
+    };
+    document.addEventListener("pointerdown", startDrag, true);
+    window.addEventListener("pointerup", endDrag, true);
+    window.addEventListener("pointercancel", endDrag, true);
+    window.addEventListener("blur", endDrag);
+    return () => {
+      document.removeEventListener("pointerdown", startDrag, true);
+      window.removeEventListener("pointerup", endDrag, true);
+      window.removeEventListener("pointercancel", endDrag, true);
+      window.removeEventListener("blur", endDrag);
+    };
+  }, [report2, sendRect]);
   const scheduledRafRef = reactExports.useRef(0);
   const scheduleReport2 = reactExports.useCallback(() => {
     if (scheduledRafRef.current) return;
@@ -362239,7 +362629,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
     setFitWidth(true);
   }, [fitWidth, setZoom]);
   const ZOOM_BTN = "flex h-6 items-center justify-center text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent";
-  const zoomControls = canZoom ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mr-1 flex h-6 shrink-0 items-center overflow-hidden rounded-md border border-border bg-bg-secondary", children: [
+  const zoomControls = canZoom ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-browser-zoom": "true", className: "mr-1 flex h-6 shrink-0 items-center overflow-hidden rounded-md border border-border bg-bg-secondary", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       "button",
       {
@@ -362324,7 +362714,8 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(BrowserPolicyBar, { policy: policy2, copy: copy2, onResolve: resolvePolicy }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", "data-shine-browser-toolbar": "true", className: "flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-bg-primary px-2 py-1", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", "data-shine-browser-toolbar": "true", className: "relative flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-bg-primary px-2 py-1", children: [
+      activeTab?.isLoading && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-ag-browser-progress", "aria-hidden": "true" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-browser-ai-send": "true", className: "shrink-0", children: jsxRuntimeExports.jsx(local108Controls.BrowserPageToChat,{compact:true,tabId:activeTabId}) }),
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         "button",
@@ -362423,8 +362814,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
                   )
                 ]
               }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "submit", title: copy2.go, "aria-label": copy2.go, className: TOOL_BTN, children: /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "h-4 w-4" }) })
+            )
           ]
         }
       ),
@@ -362488,7 +362878,8 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       )
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex min-h-0 flex-1", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: hostRef, className: "relative min-h-0 flex-1 bg-white", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative flex min-h-0 flex-1", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: hostRef, className: "relative min-h-0 flex-1 bg-white", children: [
         !embedReady && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute inset-0 flex items-center justify-center px-8 text-center text-xs leading-6 text-text-muted", children: t2("browser.embedRestartHint") }),
         activeError && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-testid": "browser-page-error", className: "absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-bg-primary px-8 text-center", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx(TriangleAlert, { className: "h-9 w-9 text-accent-yellow" }),
@@ -362525,6 +362916,30 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
                   })
                 ] })
               ] })
+      ] }),
+      embedReady && isSplitDragging && !isBlankPage && !activeError && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag-browser-resizing", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { className: "h-5 w-5 opacity-60" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language.startsWith("zh") ? "松开鼠标完成画面适配" : "Release to fit viewport" })
+      ] }),
+      embedReady && isBlankPage && !activeError && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-browser-start": "true", className: "shine-ag-browser-start", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-empty-emblem", "aria-hidden": "true", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { className: "h-6 w-6" }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-base font-medium text-text-primary", children: instance.language.startsWith("zh") ? "内置浏览器" : "Built-in Browser" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-text-muted max-w-[300px] text-center leading-relaxed", children: instance.language.startsWith("zh") ? "支持实时预览本地服务、浏览网页或直接把页面内容发给 AI 分析" : "Preview localhost apps, browse docs, or send page content straight to AI." }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-ag-browser-quick-section", children: [
+          { label: "localhost:3000", url: "http://localhost:3000" },
+          { label: "localhost:5173", url: "http://localhost:5173" },
+          { label: "localhost:8080", url: "http://localhost:8080" },
+          { label: "GitHub", url: "https://github.com" },
+          { label: "DeepSeek", url: "https://chat.deepseek.com" },
+          { label: "Kimi", url: "https://kimi.moonshot.cn" },
+          { label: "豆包", url: "https://www.doubao.com" }
+        ].map((entry) => /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+          type: "button",
+          className: "shine-ag-browser-chip",
+          onClick: () => void openUrl(entry.url),
+          children: entry.label
+        }, entry.url)) })
+      ] })
       ] }),
       panel2 !== "none" && bridge && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-appearance-surface": "chrome", className: "flex shrink-0 border-l border-border bg-bg-primary", style: { width: PANEL_WIDTH }, children: panel2 === "ai" ? /* @__PURE__ */ jsxRuntimeExports.jsx(
         AiActivityDrawer,
@@ -375747,6 +376162,38 @@ const downloadMemory = (memory2) => {
   anchor.click();
   URL.revokeObjectURL(url);
 };
+const MEMORY_STARTER_TEMPLATES = [
+  {
+    key: "style",
+    type: "user",
+    badge: "个人偏好",
+    title: "回复语言与风格",
+    summary: "固定中文回复、先给结论、少废话",
+    name: "回复语言与风格",
+    description: "默认使用简洁中文回答，先给结论再给关键步骤，不写客套寒暄。",
+    tags: "风格, 语言"
+  },
+  {
+    key: "engineering",
+    type: "feedback",
+    badge: "反馈规则",
+    title: "代码与工程规范",
+    summary: "先读文件再修改，改完跑测试验证",
+    name: "代码与工程规范",
+    description: "修改代码前先阅读相关文件，保持最小必要改动，完成后运行测试确认无回归。",
+    tags: "工程, 规范"
+  },
+  {
+    key: "project",
+    type: "project",
+    badge: "项目上下文",
+    title: "当前项目约束",
+    summary: "记录技术栈、目录约定或禁止改动项",
+    name: "当前项目约束",
+    description: "在本项目开发中保持既有架构与样式一致，不随意引入未声明的新依赖。",
+    tags: "项目, 约束"
+  }
+];
 function MemoryManagePanel() {
   const { t: t2 } = useTranslation("butlerMemoryManagePanel");
   const initialize2 = useMemoryManageStore((state2) => state2.initialize);
@@ -375761,6 +376208,8 @@ function MemoryManagePanel() {
   const selectedMemoryId = useMemoryManageStore((state2) => state2.selectedMemoryId);
   const injectionStatus = useMemoryManageStore((state2) => state2.injectionStatus);
   const semanticSearch = useMemoryManageStore((state2) => state2.semanticSearch);
+  const createMemory = useMemoryManageStore((state2) => state2.createMemory);
+  const updateMemory = useMemoryManageStore((state2) => state2.updateMemory);
   const deleteMemory = useMemoryManageStore((state2) => state2.deleteMemory);
   const archiveMemory = useMemoryManageStore((state2) => state2.archiveMemory);
   useMemoryManageStore((state2) => state2.restoreMemory);
@@ -375779,8 +376228,12 @@ function MemoryManagePanel() {
   const currentSessionId = useSessionStore((state2) => state2.selectedSessionId);
   const [keyword, setKeyword] = reactExports.useState("");
   const [actionMessage, setActionMessage] = reactExports.useState("");
+  const [showAdvanced, setShowAdvanced] = reactExports.useState(false);
   const [showOverview, setShowOverview] = reactExports.useState(false);
   const [pendingOnly, setPendingOnly] = reactExports.useState(false);
+  const [editorState, setEditorState] = reactExports.useState(null);
+  const [editorSaving, setEditorSaving] = reactExports.useState(false);
+  const [editorError, setEditorError] = reactExports.useState("");
   reactExports.useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -375804,16 +376257,31 @@ function MemoryManagePanel() {
   reactExports.useEffect(() => {
     const timer2 = window.setTimeout(() => {
       void setSearchQuery(keyword);
-    }, 240);
+    }, 220);
     return () => window.clearTimeout(timer2);
   }, [keyword, setSearchQuery]);
+  reactExports.useEffect(() => {
+    if (!actionMessage) return;
+    const timer2 = window.setTimeout(() => setActionMessage(""), 3200);
+    return () => window.clearTimeout(timer2);
+  }, [actionMessage]);
+  reactExports.useEffect(() => {
+    if (!editorState) return;
+    const onKeyDown = (event2) => {
+      if (event2.key === "Escape" && !editorSaving) {
+        setEditorState(null);
+        setEditorError("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editorState, editorSaving]);
   const memoryProviderConfigured = Boolean(butlerConfig.memoryProviderId);
   const memoryEvalConfigured = Boolean(butlerConfig.memoryEvalProviderId);
   const compressionProviderConfigured = Boolean(
     butlerConfig.memoryCompressionProviderId || butlerConfig.memoryProviderId
   );
   const hasMissingCapabilityConfig = semanticSearch && !memoryProviderConfigured;
-  const emptyStateMessage = semanticSearch && !memoryProviderConfigured ? t2("empty.noEmbedding") : t2("empty.generic");
   const hubPendingCount = useHubPendingCount(-1, MEMORY_PROPOSAL_KINDS);
   const pendingInHub = hubPendingCount >= 0;
   const localPendingCount = reactExports.useMemo(
@@ -375902,6 +376370,98 @@ function MemoryManagePanel() {
     })).filter((segment) => segment.value > 0),
     [stats2.byDecayTier]
   );
+  const hasActiveFilter = Boolean(
+    keyword.trim() || filters2.type !== "all" || filters2.projectPath !== "all" || filters2.dateRange !== "all" || filters2.decayTier !== "all" || filters2.showArchived || pendingOnly
+  );
+  const isTrulyEmpty = !loading2 && stats2.total === 0 && visibleMemories.length === 0 && !hasActiveFilter;
+  const openCreateModal = (preset) => {
+    setEditorError("");
+    setEditorState({
+      mode: "create",
+      type: preset?.type ?? "user",
+      name: preset?.name ?? "",
+      description: preset?.description ?? "",
+      tags: preset?.tags ?? "",
+      projectPath: preset?.projectPath ?? "",
+      pinned: false
+    });
+  };
+  const openEditModal = (memory2) => {
+    setEditorError("");
+    setEditorState({
+      mode: "edit",
+      memoryId: memory2.id,
+      type: memory2.type,
+      name: memory2.name || "",
+      description: memory2.description || "",
+      tags: (memory2.tags || []).filter((tag2) => tag2 !== "manual" && tag2 !== "pending-review" && tag2 !== "auto-captured").join(", "),
+      projectPath: memory2.projectPath || "",
+      pinned: Boolean(memory2.metadata?.pinned || memory2.metadata?.trustTier === "pinned")
+    });
+  };
+  const handleSaveEditor = async (event2) => {
+    if (event2 && typeof event2.preventDefault === "function") event2.preventDefault();
+    if (!editorState || editorSaving) return;
+    setEditorSaving(true);
+    setEditorError("");
+    try {
+      if (editorState.mode === "create") {
+        await createMemory({
+          type: editorState.type,
+          name: editorState.name,
+          description: editorState.description,
+          tags: editorState.tags,
+          projectPath: editorState.type === "project" ? editorState.projectPath : void 0,
+          pinned: editorState.pinned
+        });
+        setActionMessage("已保存新记忆");
+      } else {
+        await updateMemory(editorState.memoryId, {
+          name: editorState.name,
+          description: editorState.description,
+          tags: editorState.tags,
+          projectPath: editorState.type === "project" ? editorState.projectPath : void 0,
+          pinned: editorState.pinned
+        });
+        setActionMessage("已更新记忆内容");
+      }
+      setEditorState(null);
+    } catch (err) {
+      setEditorError(err instanceof Error && err.message ? err.message : "保存失败，请检查内容后重试");
+    } finally {
+      setEditorSaving(false);
+    }
+  };
+  const handleOpenMemoryFolder = async () => {
+    try {
+      const api2 = window.shineAI?.butler;
+      if (typeof api2?.openMemoryFolder === "function") {
+        await api2.openMemoryFolder();
+        setActionMessage("已打开本地记忆文件夹");
+      }
+    } catch {
+      setActionMessage("打开记忆文件夹失败");
+    }
+  };
+  const handleClearFilters = () => {
+    setKeyword("");
+    setPendingOnly(false);
+    void updateFilters({
+      type: "all",
+      projectPath: "all",
+      dateRange: "all",
+      decayTier: "all",
+      showArchived: false
+    });
+  };
+  const handleSelectTypeFilter = (nextType) => {
+    setPendingOnly(false);
+    if (nextType === "archived") {
+      void updateFilters({ type: "all", showArchived: true });
+      return;
+    }
+    void updateFilters({ type: nextType, showArchived: false });
+  };
   const handleDelete2 = async (memoryId) => {
     await deleteMemory(memoryId);
     setActionMessage(t2("notice.deleted"));
@@ -375935,14 +376495,83 @@ function MemoryManagePanel() {
     downloadMemory(memory2);
     setActionMessage(t2("notice.exported"));
   };
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-primary text-text-primary", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 flex-1 items-center gap-2 overflow-x-auto", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-lg bg-accent-blue/10 p-1.5 text-accent-blue", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Database, { size: 16 }) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-[150px]", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-sm font-semibold text-text-primary", children: t2("header.title") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "hidden text-caption text-text-muted md:block", children: t2("header.subtitle") })
-        ] }),
+  const activeFilterKey = pendingOnly ? "pending" : filters2.showArchived ? "archived" : filters2.type;
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", "data-shine-memory-panel": "true", className: "shine-memory-panel flex h-full min-h-0 flex-col bg-bg-primary text-text-primary", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-memory-header flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 items-center gap-2.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-memory-icon-tile", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Database, { size: 15 }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-sm font-semibold text-text-primary", children: "记忆库" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "shine-memory-meta-pill", children: [
+              "共 ",
+              stats2.total,
+              " 条",
+              stats2.archived > 0 ? ` · 已归档 ${stats2.archived}` : "",
+              injectionBudgetChars > 0 && injectionUsedChars > 0 ? ` · 已注入 ${injectionUsedChars}/${injectionBudgetChars}` : ""
+            ] })
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            "data-memory-advanced-toggle": "true",
+            onClick: () => setShowAdvanced((v2) => !v2),
+            className: `shine-memory-secondary-btn ${showAdvanced ? "is-open" : ""}`,
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(SlidersHorizontal, { size: 13 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "高级状态" }),
+              showAdvanced ? /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronUp, { size: 13 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13 })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            "data-memory-open-folder": "true",
+            onClick: () => void handleOpenMemoryFolder(),
+            className: "shine-memory-secondary-btn",
+            title: "在文件管理器中打开本地记忆目录",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(FolderOpen, { size: 13 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "打开文件夹" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            onClick: () => void refresh2(currentSessionId ?? void 0),
+            className: "shine-memory-secondary-btn",
+            title: t2("common:actions.refresh"),
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(RefreshCcw, { size: 13 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("common:actions.refresh") })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            "data-memory-create-btn": "true",
+            onClick: () => openCreateModal(),
+            className: "shine-memory-primary-btn",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { size: 14 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "新增记忆" })
+            ]
+          }
+        )
+      ] })
+    ] }),
+    showAdvanced && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-memory-advanced-drawer border-b border-border px-4 py-3 space-y-2.5", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5 text-caption", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx(SummaryBadge, { label: t2("badges.total"), value: stats2.total }),
         /* @__PURE__ */ jsxRuntimeExports.jsx(SummaryBadge, { label: t2("badges.archived"), value: stats2.archived, muted: true }),
         pendingCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(SummaryBadge, { label: t2("badges.pending"), value: pendingCount, accent: "yellow" }),
@@ -375954,53 +376583,87 @@ function MemoryManagePanel() {
             value: `${injectionUsedChars}/${injectionBudgetChars} · ${injectionUsagePercent}%`
           }
         ),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "span",
-          {
-            className: `shrink-0 rounded-full px-2 py-0.5 text-caption font-medium ${semanticSearch && memoryProviderConfigured ? "bg-accent-green/10 text-accent-green" : memoryProviderConfigured ? "bg-accent-blue/10 text-accent-blue" : "bg-bg-tertiary text-text-muted"}`,
-            children: [
-              t2("capability.semantic"),
-              semanticSearch ? memoryProviderConfigured ? t2("capability.semanticOn") : t2("capability.semanticKeyword") : memoryProviderConfigured ? t2("capability.semanticReady") : t2("capability.semanticKeyword")
-            ]
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "span",
-          {
-            className: `shrink-0 rounded-full px-2 py-0.5 text-caption font-medium ${memoryEvalConfigured ? "bg-accent-green/10 text-accent-green" : "bg-accent-blue/10 text-accent-blue"}`,
-            children: [
-              t2("capability.eval"),
-              memoryEvalConfigured ? t2("capability.evalStandalone") : t2("capability.evalFollowSession")
-            ]
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "span",
-          {
-            className: `shrink-0 rounded-full px-2 py-0.5 text-caption font-medium ${compressionProviderConfigured ? butlerConfig.memoryCompressionProviderId ? "bg-accent-green/10 text-accent-green" : "bg-accent-blue/10 text-accent-blue" : "bg-bg-tertiary text-text-muted"}`,
-            children: [
-              t2("capability.compression"),
-              butlerConfig.memoryCompressionProviderId ? t2("capability.compressionStandalone") : memoryProviderConfigured ? t2("capability.compressionShared") : t2("capability.compressionLocal")
-            ]
-          }
-        ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 rounded-full bg-accent-blue/10 px-2 py-0.5 text-caption font-medium text-accent-blue", children: t2("capability.usageOnDemand") }),
-        hasMissingCapabilityConfig && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0 rounded-full bg-bg-tertiary px-2 py-0.5 text-caption font-medium text-text-muted", children: t2("capability.degraded") }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "shine-memory-status-chip", children: [
+          t2("capability.semantic"),
+          semanticSearch ? memoryProviderConfigured ? t2("capability.semanticOn") : t2("capability.semanticKeyword") : memoryProviderConfigured ? t2("capability.semanticReady") : t2("capability.semanticKeyword")
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "shine-memory-status-chip", children: [
+          t2("capability.eval"),
+          memoryEvalConfigured ? t2("capability.evalStandalone") : t2("capability.evalFollowSession")
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "shine-memory-status-chip", children: [
+          t2("capability.compression"),
+          butlerConfig.memoryCompressionProviderId ? t2("capability.compressionStandalone") : memoryProviderConfigured ? t2("capability.compressionShared") : t2("capability.compressionLocal")
+        ] }),
+        hasMissingCapabilityConfig && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-memory-status-chip", children: t2("capability.degraded") }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-memory-status-chip", children: sourceMode === "ipc" ? "本地存储" : "Mock" })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-2 xl:grid-cols-4", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "span",
+          FilterSelect,
           {
-            className: `shrink-0 rounded-full px-2 py-0.5 text-caption font-medium ${sourceMode === "ipc" ? "bg-accent-green/10 text-accent-green" : "bg-accent-yellow/10 text-accent-yellow"}`,
-            children: sourceMode === "ipc" ? "IPC" : "Mock"
+            label: t2("labels.project"),
+            value: filters2.projectPath,
+            onChange: (value) => {
+              void updateFilters({ projectPath: value });
+            },
+            options: [
+              { value: "all", label: t2("filters.allProjects") },
+              ...projects.map((projectPath) => ({ value: projectPath, label: projectPath }))
+            ]
           }
-        )
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          FilterSelect,
+          {
+            label: t2("common:labels.time"),
+            value: filters2.dateRange,
+            onChange: (value) => {
+              void updateFilters({ dateRange: value });
+            },
+            options: DATE_RANGE_OPTIONS
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          FilterSelect,
+          {
+            label: t2("filters.tier"),
+            value: filters2.decayTier,
+            onChange: (value) => {
+              void updateFilters({ decayTier: value });
+            },
+            options: [
+              { value: "all", label: t2("filters.allTiers") },
+              ...DECAY_ORDER.map((tier) => ({ value: tier, label: DECAY_META[tier].label }))
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between rounded-xl border border-border bg-bg-secondary/80 px-2.5 py-1.5 text-caption text-text-secondary", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Brain, { size: 13 }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("filters.semantic") })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            SemanticSwitch,
+            {
+              checked: semanticSearch,
+              onChange: (value) => {
+                void setSemanticSearch(value);
+              },
+              size: "sm"
+            }
+          )
+        ] })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
+        CompactDistributionSummary,
         {
-          type: "button",
-          onClick: () => void refresh2(currentSessionId ?? void 0),
-          className: "rounded-lg border border-border bg-bg-secondary px-2.5 py-1.5 text-xs text-text-secondary transition-colors hover:border-accent-blue hover:text-text-primary",
-          children: t2("common:actions.refresh")
+          open: showOverview,
+          onToggle: () => setShowOverview((value) => !value),
+          total: stats2.total,
+          typeSegments,
+          decaySegments,
+          projectSegments: projectDistribution
         }
       )
     ] }),
@@ -376029,483 +376692,443 @@ function MemoryManagePanel() {
         );
       })
     ] }) }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid min-h-0 flex-1 grid-cols-1 gap-0 xl:grid-cols-[minmax(520px,1.45fr)_minmax(320px,0.75fr)]", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-h-0 flex-col border-r border-border", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-2 border-b border-border px-3 py-2", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col gap-2 2xl:flex-row 2xl:items-center", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-bg-secondary px-3 py-1.5", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { size: 15, className: "text-text-muted" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "input",
-                {
-                  value: keyword,
-                  onChange: (event2) => setKeyword(event2.target.value),
-                  placeholder: t2("search.placeholder"),
-                  className: "w-full bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted"
-                }
-              )
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-memory-toolbar flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-memory-search flex min-w-[200px] flex-1 items-center gap-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { size: 14, className: "shrink-0 text-text-muted" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "input",
+          {
+            value: keyword,
+            onChange: (event2) => setKeyword(event2.target.value),
+            placeholder: "搜索标题、内容或标签...",
+            className: "w-full bg-transparent text-xs text-text-primary outline-none placeholder:text-text-muted"
+          }
+        ),
+        keyword && /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            onClick: () => setKeyword(""),
+            className: "text-text-muted hover:text-text-primary",
+            "aria-label": "清空搜索",
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(X$1, { size: 13 })
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1", children: [
+        [
+          { key: "all", label: "全部" },
+          { key: "user", label: TYPE_META.user.label },
+          { key: "feedback", label: TYPE_META.feedback.label },
+          { key: "project", label: TYPE_META.project.label },
+          { key: "reference", label: TYPE_META.reference.label },
+          { key: "archived", label: "已归档" }
+        ].map((pill) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            onClick: () => handleSelectTypeFilter(pill.key),
+            className: `shine-memory-filter-pill ${activeFilterKey === pill.key ? "is-active" : ""}`,
+            children: pill.label
+          },
+          pill.key
+        )),
+        pendingCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            onClick: () => setPendingOnly((v2) => !v2),
+            className: `shine-memory-filter-pill ${pendingOnly ? "is-active" : ""}`,
+            children: [
+              "待确认 ",
+              pendingCount
+            ]
+          }
+        )
+      ] })
+    ] }),
+    actionMessage && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-memory-toast mx-4 mt-2.5", children: actionMessage }),
+    loading2 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 items-center justify-center p-8 text-sm text-text-muted", children: t2("list.loading") }) : isTrulyEmpty ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 items-center justify-center p-6 overflow-y-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-memory-empty-hero", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-empty-emblem", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Database, { size: 22 }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-base font-semibold text-text-primary", children: "还没有保存任何记忆" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1.5 max-w-md text-xs leading-relaxed text-text-muted", children: "把你的回复习惯、代码规范或项目背景写下来，新会话会自动带上，也可以在对话里直接说「记住……」。" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-5 flex flex-wrap items-center justify-center gap-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            onClick: () => openCreateModal(),
+            className: "shine-memory-primary-btn",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { size: 14 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "新增第一条记忆" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            onClick: () => void handleOpenMemoryFolder(),
+            className: "shine-memory-secondary-btn",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(FolderOpen, { size: 13 }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "查看存储目录" })
+            ]
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-7 w-full", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mb-2.5 text-caption font-medium text-text-muted", children: "或从常用模板快速开始" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid gap-2.5 sm:grid-cols-3 text-left", children: MEMORY_STARTER_TEMPLATES.map((tpl) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            "data-memory-template": tpl.key,
+            onClick: () => openCreateModal(tpl),
+            className: "shine-memory-template-card",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-memory-template-badge", children: tpl.badge }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-1.5 text-xs font-semibold text-text-primary", children: tpl.title }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1 text-caption leading-5 text-text-muted", children: tpl.summary })
+            ]
+          },
+          tpl.key
+        )) })
+      ] })
+    ] }) }) : pendingOnly && pendingInHub ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 items-center justify-center p-6", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-memory-empty-hero max-w-md", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-sm text-text-primary", children: t2("pending.movedToHub") }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: () => openProposalHub({ kinds: ["memory_candidate"] }), className: "shine-memory-primary-btn mt-4", children: t2("pending.openHub", { count: hubPendingCount }) })
+    ] }) }) : visibleMemories.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 items-center justify-center p-6", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-memory-empty-hero max-w-md", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-empty-emblem", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { size: 18 }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-text-primary", children: "没有找到匹配的记忆" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-1 text-xs text-text-muted", children: "试试切换分类或清空搜索关键词。" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-4 flex items-center gap-2", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: handleClearFilters, className: "shine-memory-secondary-btn", children: "清除筛选" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", onClick: () => openCreateModal(), className: "shine-memory-primary-btn", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { size: 13 }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "新增记忆" })
+        ] })
+      ] })
+    ] }) }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid min-h-0 flex-1 grid-cols-1 gap-0 xl:grid-cols-[minmax(360px,1.05fr)_minmax(340px,1fr)]", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 overflow-y-auto border-r border-border px-3.5 py-3", children: pendingOnly ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-2", children: pendingMemories.map((memory2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "div",
+        {
+          role: "button",
+          tabIndex: 0,
+          onClick: () => void selectMemory(memory2.id),
+          onKeyDown: (e2) => {
+            if (e2.key === "Enter" || e2.key === " ") {
+              e2.preventDefault();
+              void selectMemory(memory2.id);
+            }
+          },
+          className: `shine-memory-list-card ${memory2.id === selectedMemoryId ? "is-selected" : ""}`,
+          children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-3", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1 space-y-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-text-primary", children: memory2.name }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(TypeBadge, { type: memory2.type }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(StatusBadge$3, { memory: memory2 })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs leading-5 text-text-secondary", children: truncateText(memory2.description, 150) })
             ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-2 text-caption text-text-secondary", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-2 rounded-xl border border-border bg-bg-secondary/80 px-2.5 py-1.5", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(Brain, { size: 13, className: "text-accent-purple" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("filters.semantic") }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex shrink-0 items-center gap-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: (e2) => { e2.stopPropagation(); void handleConfirm(memory2.id); }, className: "shine-memory-mini-btn", children: t2("actions.confirm") }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: (e2) => { e2.stopPropagation(); void handleDiscard(memory2.id); }, className: "shine-memory-mini-btn", children: t2("actions.discard") })
+            ] })
+          ] })
+        },
+        memory2.id
+      )) }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-3.5", children: groupedMemories.map((group2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-1.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between px-1", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 text-xs font-medium text-text-secondary", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `h-1.5 w-1.5 rounded-full ${DECAY_META[group2.tier].dotClass}` }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: group2.label })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted", children: t2("list.count", { count: group2.items.length }) })
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1.5", children: group2.items.map((memory2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "div",
+          {
+            role: "button",
+            tabIndex: 0,
+            onClick: () => void selectMemory(memory2.id),
+            onKeyDown: (e2) => {
+              if (e2.key === "Enter" || e2.key === " ") {
+                e2.preventDefault();
+                void selectMemory(memory2.id);
+              }
+            },
+            className: `shine-memory-list-card ${memory2.id === selectedMemoryId ? "is-selected" : ""}`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-2.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1 space-y-1", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-medium text-text-primary", children: memory2.name }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(TypeBadge, { type: memory2.type }),
+                  injectedIdSet.has(memory2.id) && /* @__PURE__ */ jsxRuntimeExports.jsx(InjectedBadge, {}),
+                  memory2.archived && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded-full bg-text-muted/10 px-2 py-0.5 text-tiny text-text-muted", children: t2("status.archived") })
+                ] }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs leading-5 text-text-secondary", children: truncateText(memory2.description, 130) }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-caption text-text-muted", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: formatDateTime$4(memory2.updatedAt) }),
+                  memory2.projectPath && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "truncate max-w-[180px]", children: memory2.projectPath }),
+                  memory2.tags.slice(0, 3).map((tag2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "rounded-full bg-bg-tertiary px-1.5 py-0.5 text-tiny text-text-secondary", children: [
+                    "#",
+                    tag2
+                  ] }, tag2))
+                ] })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex shrink-0 items-center gap-1", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  SemanticSwitch,
+                  "button",
                   {
-                    checked: semanticSearch,
-                    onChange: (value) => {
-                      void setSemanticSearch(value);
+                    type: "button",
+                    title: "编辑",
+                    onClick: (event2) => {
+                      event2.stopPropagation();
+                      openEditModal(memory2);
                     },
-                    size: "sm"
+                    className: "shine-memory-mini-btn",
+                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(Pencil, { size: 12 })
                   }
                 ),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-muted", children: semanticSearch ? memoryProviderConfigured ? t2("filters.vectorFirst") : t2("filters.keywordFallback") : t2("capability.semanticKeyword") })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => {
-                    void updateFilters({ showArchived: !filters2.showArchived });
-                  },
-                  className: `rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${filters2.showArchived ? "bg-accent-blue/15 text-accent-blue" : "bg-bg-tertiary text-text-secondary hover:text-text-primary"}`,
-                  children: filters2.showArchived ? t2("filters.archivedOnly") : t2("filters.activeOnly")
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => setPendingOnly((v2) => !v2),
-                  className: `rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${pendingOnly ? "bg-accent-yellow/15 text-accent-yellow" : "bg-bg-tertiary text-text-secondary hover:text-text-primary"}`,
-                  children: pendingOnly ? t2("filters.pendingInbox") : t2("common:labels.all")
-                }
-              ),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "rounded-full bg-bg-secondary px-2 py-1 text-text-muted", children: [
-                t2("list.currentItems", { count: pendingOnly ? pendingMemories.length : activeMemories.length }),
-                pendingOnly ? t2("list.pendingSuffix") : t2("list.groupedSuffix")
-              ] })
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-2 gap-2 xl:grid-cols-4", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              FilterSelect,
-              {
-                label: t2("labels.project"),
-                value: filters2.projectPath,
-                onChange: (value) => {
-                  void updateFilters({ projectPath: value });
-                },
-                options: [
-                  { value: "all", label: t2("filters.allProjects") },
-                  ...projects.map((projectPath) => ({ value: projectPath, label: projectPath }))
-                ]
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              FilterSelect,
-              {
-                label: t2("common:labels.type"),
-                value: filters2.type,
-                onChange: (value) => {
-                  void updateFilters({ type: value });
-                },
-                options: [
-                  { value: "all", label: t2("filters.allTypes") },
-                  ...TYPE_ORDER.map((type) => ({ value: type, label: TYPE_META[type].label }))
-                ]
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              FilterSelect,
-              {
-                label: t2("common:labels.time"),
-                value: filters2.dateRange,
-                onChange: (value) => {
-                  void updateFilters({ dateRange: value });
-                },
-                options: DATE_RANGE_OPTIONS
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              FilterSelect,
-              {
-                label: t2("filters.tier"),
-                value: filters2.decayTier,
-                onChange: (value) => {
-                  void updateFilters({ decayTier: value });
-                },
-                options: [
-                  { value: "all", label: t2("filters.allTiers") },
-                  ...DECAY_ORDER.map((tier) => ({ value: tier, label: DECAY_META[tier].label }))
-                ]
-              }
-            )
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            CompactDistributionSummary,
-            {
-              open: showOverview,
-              onToggle: () => setShowOverview((value) => !value),
-              total: stats2.total,
-              typeSegments,
-              decaySegments,
-              projectSegments: projectDistribution
-            }
-          )
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 flex-1 overflow-y-auto px-3 py-3", children: loading2 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex h-full items-center justify-center rounded-2xl border border-dashed border-border bg-bg-secondary/40 text-sm text-text-muted", children: t2("list.loading") }) : pendingOnly ? pendingInHub ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col items-center justify-center gap-3 rounded-2xl border border-accent-yellow/20 bg-accent-yellow/5 px-4 py-8 text-center text-sm", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-text-secondary", children: hubPendingCount > 0 ? t2("pending.inHubCount", { count: hubPendingCount }) : t2("pending.empty") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-text-muted", children: t2("pending.inHub") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              onClick: () => openProposalHub({ kinds: [...MEMORY_PROPOSAL_KINDS] }),
-              className: "rounded-lg bg-accent-yellow/15 px-3 py-1.5 text-xs font-medium text-accent-yellow transition-colors hover:bg-accent-yellow/25",
-              children: t2("pending.openHub")
-            }
-          )
-        ] }) : pendingMemories.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(EmptyState$1, { message: t2("pending.empty") }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between rounded-xl border border-accent-yellow/20 bg-accent-yellow/5 px-3 py-2 text-xs", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium text-accent-yellow", children: t2("pending.inbox") }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-muted", children: t2("pending.count", { count: pendingMemories.length }) })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: pendingMemories.map((memory2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-            motion.button,
-            {
-              type: "button",
-              layout: true,
-              initial: { opacity: 0, y: 8 },
-              animate: { opacity: 1, y: 0 },
-              exit: { opacity: 0, y: -8 },
-              whileHover: { y: -1 },
-              onClick: () => void selectMemory(memory2.id),
-              className: `w-full rounded-xl border p-2.5 text-left transition-colors ${memory2.id === selectedMemoryId ? "border-accent-blue bg-accent-blue/5 shadow-[0_0_0_1px_rgba(88,166,255,0.18)]" : "border-border bg-bg-secondary/70 hover:border-accent-blue/40"}`,
-              children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1 space-y-1.5", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-text-primary", children: memory2.name }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(TypeBadge, { type: memory2.type }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(StatusBadge$3, { memory: memory2 }),
-                    injectedIdSet.has(memory2.id) && /* @__PURE__ */ jsxRuntimeExports.jsx(InjectedBadge, {})
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs leading-4 text-text-secondary", children: truncateText(memory2.description, 150) })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col items-end gap-1.5", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: (event2) => {
-                        event2.stopPropagation();
-                        void handleConfirm(memory2.id);
-                      },
-                      className: "rounded-lg border border-accent-green/40 bg-accent-green/10 px-2 py-1 text-caption text-accent-green transition-colors hover:border-accent-green hover:bg-accent-green/15",
-                      children: t2("actions.confirm")
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: (event2) => {
-                        event2.stopPropagation();
-                        void handleDiscard(memory2.id);
-                      },
-                      className: "rounded-lg border border-accent-yellow/40 bg-accent-yellow/10 px-2 py-1 text-caption text-accent-yellow transition-colors hover:border-accent-yellow hover:bg-accent-yellow/15",
-                      children: t2("actions.discard")
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: (event2) => {
-                        event2.stopPropagation();
-                        void handleDelete2(memory2.id);
-                      },
-                      className: "rounded-lg border border-transparent px-2 py-1 text-caption text-accent-red transition-colors hover:border-accent-red/30 hover:bg-accent-red/10",
-                      children: t2("common:actions.delete")
-                    }
-                  )
-                ] })
-              ] })
-            },
-            memory2.id
-          )) }) })
-        ] }) : activeMemories.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx(EmptyState$1, { message: emptyStateMessage }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-3", children: groupedMemories.map((group2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "space-y-1.5", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 text-xs font-medium text-text-secondary", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `h-2 w-2 rounded-full ${DECAY_META[group2.tier].dotClass}` }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: group2.label })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded-full bg-bg-secondary px-2 py-0.5 text-caption text-text-muted", children: t2("list.count", { count: group2.items.length }) })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-1.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { initial: false, children: group2.items.map((memory2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-            motion.button,
-            {
-              type: "button",
-              layout: true,
-              initial: { opacity: 0, y: 8 },
-              animate: { opacity: 1, y: 0 },
-              exit: { opacity: 0, y: -8 },
-              whileHover: { y: -1 },
-              onClick: () => void selectMemory(memory2.id),
-              className: `w-full rounded-xl border p-2.5 text-left transition-colors ${memory2.id === selectedMemoryId ? "border-accent-blue bg-accent-blue/5 shadow-[0_0_0_1px_rgba(88,166,255,0.18)]" : "border-border bg-bg-secondary/70 hover:border-accent-blue/40"}`,
-              children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-start justify-between gap-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1 space-y-1.5", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm font-semibold text-text-primary", children: memory2.name }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(TypeBadge, { type: memory2.type }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(DecayBadge, { tier: memory2.decayTier }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(StatusBadge$3, { memory: memory2 }),
-                    injectedIdSet.has(memory2.id) && /* @__PURE__ */ jsxRuntimeExports.jsx(InjectedBadge, {}),
-                    memory2.archived && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded-full bg-text-muted/10 px-2 py-0.5 text-tiny text-text-muted", children: t2("status.archived") }),
-                    memory2.compressed && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "rounded-full bg-accent-purple/10 px-2 py-0.5 text-tiny text-accent-purple", children: t2("status.compressed") })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs leading-4 text-text-secondary", children: truncateText(memory2.description, 150) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 text-caption text-text-muted", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shrink-0", children: t2("list.decayLabel", { percent: Math.round(memory2.decayScore * 100) }) }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-1.5 flex-1 rounded-full bg-bg-tertiary", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                      "div",
-                      {
-                        className: "h-full rounded-full transition-all",
-                        style: {
-                          width: `${Math.round(memory2.decayScore * 100)}%`,
-                          backgroundColor: getDecayBarColor(memory2)
-                        }
-                      }
-                    ) })
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-x-3 gap-y-0.5 text-caption text-text-muted", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                      t2("list.createdShort"),
-                      formatDateTime$4(memory2.createdAt)
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                      t2("list.updatedShort"),
-                      formatDateTime$4(memory2.updatedAt)
-                    ] }),
-                    memory2.projectPath && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                      t2("list.projectShort"),
-                      memory2.projectPath
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                      t2("list.relationsShort"),
-                      memory2.relatedMemoryIds.length
-                    ] })
-                  ] }),
-                  memory2.tags.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-1", children: [
-                    memory2.tags.slice(0, 4).map((tag2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                      "span",
-                      {
-                        className: "rounded-full bg-bg-tertiary px-2 py-0.5 text-tiny text-text-secondary",
-                        children: [
-                          "#",
-                          tag2
-                        ]
-                      },
-                      tag2
-                    )),
-                    memory2.tags.length > 4 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "rounded-full bg-bg-tertiary px-2 py-0.5 text-tiny text-text-muted", children: [
-                      "+",
-                      memory2.tags.length - 4
-                    ] })
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col items-end gap-1.5", children: [
-                  isPendingReviewMemory(memory2) && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: (event2) => {
-                        event2.stopPropagation();
-                        void handleConfirm(memory2.id);
-                      },
-                      className: "rounded-lg border border-accent-green/40 bg-accent-green/10 px-2 py-1 text-caption text-accent-green transition-colors hover:border-accent-green hover:bg-accent-green/15",
-                      children: t2("actions.confirm")
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: (event2) => {
-                        event2.stopPropagation();
-                        void handleArchiveToggle(memory2);
-                      },
-                      className: "rounded-lg border border-border px-2 py-1 text-caption text-text-secondary transition-colors hover:border-accent-blue hover:text-text-primary",
-                      children: memory2.archived ? t2("actions.unarchive") : t2("actions.archive")
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: (event2) => {
-                        event2.stopPropagation();
-                        void handleDelete2(memory2.id);
-                      },
-                      className: "rounded-lg border border-transparent px-2 py-1 text-caption text-accent-red transition-colors hover:border-accent-red/30 hover:bg-accent-red/10",
-                      children: t2("common:actions.delete")
-                    }
-                  )
-                ] })
-              ] })
-            },
-            memory2.id
-          )) }) })
-        ] }, group2.key)) }) })
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 overflow-y-auto px-3 py-3", children: /* @__PURE__ */ jsxRuntimeExports.jsx(AnimatePresence, { mode: "wait", children: selectedMemory ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        motion.div,
-        {
-          initial: { opacity: 0, x: 12 },
-          animate: { opacity: 1, x: 0 },
-          exit: { opacity: 0, x: -12 },
-          className: "space-y-3",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-border bg-bg-secondary/80 p-3", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-start justify-between gap-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-2", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-2", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-lg font-semibold text-text-primary", children: selectedMemory.name }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(TypeBadge, { type: selectedMemory.type }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(DecayBadge, { tier: selectedMemory.decayTier }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(StatusBadge$3, { memory: selectedMemory }),
-                    injectedIdSet.has(selectedMemory.id) && /* @__PURE__ */ jsxRuntimeExports.jsx(InjectedBadge, {})
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                      t2("detail.createdAt"),
-                      " ",
-                      formatDateTime$4(selectedMemory.createdAt)
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                      t2("detail.updatedAt"),
-                      " ",
-                      formatDateTime$4(selectedMemory.updatedAt)
-                    ] }),
-                    selectedMemory.projectPath && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                      t2("detail.projectShort"),
-                      selectedMemory.projectPath
-                    ] })
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-2", children: [
-                  isPendingReviewMemory(selectedMemory) && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    DetailAction,
-                    {
-                      icon: CircleCheck,
-                      label: t2("actions.confirm"),
-                      onClick: () => void handleConfirm(selectedMemory.id)
-                    }
-                  ),
-                  isPendingReviewMemory(selectedMemory) && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    DetailAction,
-                    {
-                      icon: Archive,
-                      label: t2("actions.discard"),
-                      onClick: () => void handleDiscard(selectedMemory.id)
-                    }
-                  ),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: Archive, label: selectedMemory.archived ? t2("actions.unarchive") : t2("actions.archive"), onClick: () => void handleArchiveToggle(selectedMemory) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: Sparkles, label: t2("actions.compressManual"), onClick: () => handleCompress(selectedMemory.id) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: RefreshCcw, label: t2("actions.resetDecay"), onClick: () => handleResetDecay(selectedMemory.id) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: FileDown, label: t2("common:actions.export"), onClick: () => handleExport(selectedMemory) }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: Trash2, label: t2("common:actions.delete"), danger: true, onClick: () => void handleDelete2(selectedMemory.id) })
-                ] })
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-3 space-y-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-1 flex items-center gap-2 text-xs font-medium text-text-secondary", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(Info$1, { size: 14, className: "text-accent-blue" }),
-                    t2("detail.fullDescription")
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-xl border border-border bg-bg-primary/60 p-3 text-sm leading-6 text-text-secondary", children: selectedMemory.description || t2("labels.noDescription") })
-                ] }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  MemoryTransparencyDetails,
+                  "button",
                   {
-                    memory: selectedMemory,
-                    injectionStatus: memoryInjectionStatus,
-                    onRefreshInjectionStatus: () => void refreshMemoryInjectionStatus(),
-                    onReportIncorrect: (memoryId) => void handleReportIncorrect(memoryId)
+                    type: "button",
+                    title: t2("common:actions.delete"),
+                    onClick: (event2) => {
+                      event2.stopPropagation();
+                      void handleDelete2(memory2.id);
+                    },
+                    className: "shine-memory-mini-btn is-danger",
+                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { size: 12 })
                   }
                 )
               ] })
+            ] })
+          },
+          memory2.id
+        )) })
+      ] }, group2.key)) }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 overflow-y-auto px-4 py-3", children: selectedMemory ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-border bg-bg-secondary/60 p-3.5", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-start justify-between gap-3", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5 min-w-0 flex-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-base font-semibold text-text-primary", children: selectedMemory.name }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(TypeBadge, { type: selectedMemory.type }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(DecayBadge, { tier: selectedMemory.decayTier }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(StatusBadge$3, { memory: selectedMemory }),
+                injectedIdSet.has(selectedMemory.id) && /* @__PURE__ */ jsxRuntimeExports.jsx(InjectedBadge, {})
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap gap-x-3 gap-y-1 text-caption text-text-muted", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+                  t2("detail.updatedAt"),
+                  " ",
+                  formatDateTime$4(selectedMemory.updatedAt)
+                ] }),
+                selectedMemory.projectPath && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
+                  t2("detail.projectShort"),
+                  selectedMemory.projectPath
+                ] })
+              ] })
             ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid gap-3 xl:grid-cols-[1.05fr_0.95fr]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(MetadataCard, { memory: selectedMemory }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-border bg-bg-secondary/80 p-3", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-2 flex items-center gap-2 text-xs font-medium text-text-secondary", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(Link2, { size: 14, className: "text-accent-blue" }),
-                    t2("detail.relationView")
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mb-3 text-caption leading-5 text-text-muted", children: t2("detail.relationViewHint") }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(SimpleRelationGraph, { currentMemory: selectedMemory, relations })
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                DetailAction,
+                {
+                  icon: Pencil,
+                  label: "编辑",
+                  onClick: () => openEditModal(selectedMemory)
+                }
+              ),
+              isPendingReviewMemory(selectedMemory) && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                DetailAction,
+                {
+                  icon: CircleCheck,
+                  label: t2("actions.confirm"),
+                  onClick: () => void handleConfirm(selectedMemory.id)
+                }
+              ),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: Archive, label: selectedMemory.archived ? t2("actions.unarchive") : t2("actions.archive"), onClick: () => void handleArchiveToggle(selectedMemory) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: Trash2, label: t2("common:actions.delete"), danger: true, onClick: () => void handleDelete2(selectedMemory.id) })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-3 rounded-xl border border-border bg-bg-primary/70 p-3 text-sm leading-6 text-text-primary whitespace-pre-wrap", children: selectedMemory.description || t2("labels.noDescription") }),
+          selectedMemory.tags.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-3 flex flex-wrap gap-1.5", children: selectedMemory.tags.map((tag2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "rounded-full bg-bg-tertiary px-2 py-0.5 text-caption text-text-secondary", children: [
+            "#",
+            tag2
+          ] }, tag2)) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2.5", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: Sparkles, label: t2("actions.compressManual"), onClick: () => handleCompress(selectedMemory.id) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: RefreshCcw, label: t2("actions.resetDecay"), onClick: () => handleResetDecay(selectedMemory.id) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(DetailAction, { icon: FileDown, label: t2("common:actions.export"), onClick: () => handleExport(selectedMemory) })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-3", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+            MemoryTransparencyDetails,
+            {
+              memory: selectedMemory,
+              injectionStatus: memoryInjectionStatus,
+              onRefreshInjectionStatus: () => void refreshMemoryInjectionStatus(),
+              onReportIncorrect: (memoryId) => void handleReportIncorrect(memoryId)
+            }
+          ) })
+        ] }),
+        showAdvanced && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(MetadataCard, { memory: selectedMemory }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-border bg-bg-secondary/60 p-3", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-2 flex items-center gap-2 text-xs font-medium text-text-secondary", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Link2, { size: 14 }),
+              t2("detail.relationView")
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(SimpleRelationGraph, { currentMemory: selectedMemory, relations })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            MemoryTransparencyCards,
+            {
+              memory: selectedMemory,
+              injectionStatus,
+              onReportIncorrect: (memoryId) => void handleReportIncorrect(memoryId)
+            }
+          )
+        ] })
+      ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex h-full items-center justify-center text-xs text-text-muted", children: "从左侧选择一条记忆查看详情" }) })
+    ] }),
+    editorState && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {
+      className: "shine-memory-modal-backdrop",
+      onClick: () => {
+        if (!editorSaving) {
+          setEditorState(null);
+          setEditorError("");
+        }
+      },
+      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("form", {
+        "data-memory-editor-modal": "true",
+        className: "shine-memory-modal",
+        onClick: (e2) => e2.stopPropagation(),
+        onSubmit: handleSaveEditor,
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between border-b border-border px-5 py-3.5", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-text-primary", children: editorState.mode === "create" ? "新增记忆" : "编辑记忆" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+              type: "button",
+              onClick: () => {
+                if (!editorSaving) {
+                  setEditorState(null);
+                  setEditorError("");
+                }
+              },
+              className: "rounded-lg p-1 text-text-muted hover:bg-bg-hover hover:text-text-primary",
+              "aria-label": "关闭",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(X$1, { size: 15 })
+            })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3.5 px-5 py-4", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-xs font-medium text-text-secondary", children: "记忆分类" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-4 gap-1.5", children: TYPE_ORDER.map((typeKey) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "button",
+                {
+                  type: "button",
+                  disabled: editorState.mode === "edit",
+                  onClick: () => setEditorState((prev) => prev ? { ...prev, type: typeKey } : prev),
+                  className: `shine-memory-type-option ${editorState.type === typeKey ? "is-selected" : ""}`,
+                  children: TYPE_META[typeKey].label
+                },
+                typeKey
+              )) })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-xs font-medium text-text-secondary", children: "标题（可选）" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("input", {
+                type: "text",
+                "data-memory-input-name": "true",
+                value: editorState.name,
+                maxLength: 80,
+                onChange: (e2) => setEditorState((prev) => prev ? { ...prev, name: e2.target.value } : prev),
+                placeholder: "简短概括，留空将自动从内容提取",
+                className: "w-full rounded-lg border border-border bg-bg-secondary px-3 py-2 text-xs text-text-primary outline-none"
+              })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-xs font-medium text-text-secondary", children: "记忆内容" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-caption text-text-muted", children: [
+                  editorState.description.length,
+                  " / 2000"
                 ] })
               ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  MemoryTransparencyCards,
-                  {
-                    memory: selectedMemory,
-                    injectionStatus,
-                    onReportIncorrect: (memoryId) => void handleReportIncorrect(memoryId)
-                  }
-                ),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-border bg-bg-secondary/80 p-3", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-2 flex items-center gap-2 text-xs font-medium text-text-secondary", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsx(Database, { size: 14, className: "text-accent-green" }),
-                    t2("detail.activityStatus")
-                  ] }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-3", children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl bg-bg-primary/50 p-3", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-1 flex items-center justify-between text-xs text-text-secondary", children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("detail.decayTier") }),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium", style: { color: DECAY_META[selectedMemory.decayTier].color }, children: DECAY_META[selectedMemory.decayTier].label })
-                      ] }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-2 rounded-full bg-bg-tertiary", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                        "div",
-                        {
-                          className: "h-full rounded-full",
-                          style: {
-                            width: `${Math.round(selectedMemory.decayScore * 100)}%`,
-                            backgroundColor: getDecayBarColor(selectedMemory)
-                          }
-                        }
-                      ) }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-2 text-caption text-text-muted", children: t2("detail.decayHint") })
-                    ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl bg-bg-primary/50 p-3", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mb-2 text-xs font-medium text-text-secondary", children: t2("detail.tags") }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-1.5", children: selectedMemory.tags.length > 0 ? selectedMemory.tags.map((tag2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "rounded-full bg-bg-tertiary px-2 py-0.5 text-caption text-text-secondary", children: [
-                        "#",
-                        tag2
-                      ] }, tag2)) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted", children: t2("labels.noTags") }) })
-                    ] })
-                  ] })
-                ] }),
-                actionMessage && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-xl border border-accent-blue/25 bg-accent-blue/5 px-3 py-2 text-xs text-accent-blue", children: actionMessage })
+              /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", {
+                rows: 4,
+                required: true,
+                autoFocus: true,
+                "data-memory-input-content": "true",
+                value: editorState.description,
+                maxLength: 2000,
+                onChange: (e2) => setEditorState((prev) => prev ? { ...prev, description: e2.target.value } : prev),
+                placeholder: "例如：默认用简洁中文回答；修改代码后先运行测试验证结果...",
+                className: "shine-memory-textarea w-full rounded-lg border border-border bg-bg-secondary px-3 py-2 text-xs leading-5 text-text-primary outline-none"
+              }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption text-text-muted", children: "为保护隐私，请勿在记忆中填写密码、API Key 或令牌。" })
+            ] }),
+            editorState.type === "project" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-xs font-medium text-text-secondary", children: "关联项目路径（可选）" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("input", {
+                type: "text",
+                value: editorState.projectPath,
+                onChange: (e2) => setEditorState((prev) => prev ? { ...prev, projectPath: e2.target.value } : prev),
+                placeholder: "例如：D:/AI/ShineAI",
+                className: "w-full rounded-lg border border-border bg-bg-secondary px-3 py-2 text-xs text-text-primary outline-none"
+              })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "block text-xs font-medium text-text-secondary", children: "标签（可选，逗号分隔）" }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("input", {
+                  type: "text",
+                  "data-memory-input-tags": "true",
+                  value: editorState.tags,
+                  onChange: (e2) => setEditorState((prev) => prev ? { ...prev, tags: e2.target.value } : prev),
+                  placeholder: "偏好, 代码规范",
+                  className: "w-full rounded-lg border border-border bg-bg-secondary px-3 py-2 text-xs text-text-primary outline-none"
+                })
+              ] }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "inline-flex items-center gap-2 pb-1.5 text-xs text-text-secondary cursor-pointer select-none", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("input", {
+                  type: "checkbox",
+                  checked: editorState.pinned,
+                  onChange: (e2) => setEditorState((prev) => prev ? { ...prev, pinned: e2.target.checked } : prev),
+                  className: "rounded border-border"
+                }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "置顶优先带入" })
               ] })
-            ] })
-          ]
-        },
-        selectedMemory.id
-      ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          initial: { opacity: 0, y: 8 },
-          animate: { opacity: 1, y: 0 },
-          exit: { opacity: 0, y: -8 },
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(EmptyState$1, { compact: true, message: emptyStateMessage })
-        },
-        "empty-detail"
-      ) }) })
-    ] })
+            ] }),
+            editorError && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "rounded-lg border border-accent-red/30 bg-accent-red/10 px-3 py-2 text-xs text-accent-red", children: editorError })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-end gap-2 border-t border-border px-5 py-3", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+              type: "button",
+              disabled: editorSaving,
+              onClick: () => {
+                setEditorState(null);
+                setEditorError("");
+              },
+              className: "shine-memory-secondary-btn",
+              children: "取消"
+            }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+              type: "submit",
+              "data-memory-save-btn": "true",
+              disabled: editorSaving || !editorState.description.trim(),
+              className: "shine-memory-primary-btn",
+              children: editorSaving ? "保存中..." : "保存记忆"
+            })
+          ] })
+        ]
+      })
+    })
   ] });
 }
 function SummaryBadge({ label: label2, value, muted, accent }) {
@@ -378286,12 +378909,7 @@ function PaneContainer({
     }
   };
   const hasSessionsTab = items.some((item) => item.kind === "sessions");
-  const hideHeaderStrip = sidebarControlsSide === void 0 && isFocusedPane === true && pane2.active === "sessions" && pane2.tabs.length === 1 && isSessionHomeHeroActive({
-    newSessionEntryActive,
-    selectedSessionId,
-    temporaryTabId,
-    hasSessions: hasDisplayableSessionTabs(sessions2, temporaryTabId)
-  });
+  const hideHeaderStrip = pane2.active === "sessions" && pane2.tabs.length === 1 && !__shineSplitActive;
   const handleSessionDragOver = (event2) => {
     if (!isSessionDragData(event2.dataTransfer)) return;
     event2.preventDefault();
@@ -380454,7 +381072,28 @@ function MainPanel() {
     /* @__PURE__ */ jsxRuntimeExports.jsx(LayoutPanes, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx(MeetingPanel, {})
   ] });
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "canvas", className: "flex h-full flex-col", children: [
+  const activeCanvasTab = useUIStore((s2) => s2.projectSidebarTab);
+  const setCanvasTab = (tabId) => {
+    const ui2 = useUIStore.getState();
+    ui2.setProjectSidebarTab(tabId);
+    if (tabId !== "sessions" && ui2.projectLeftPaneCollapsed) {
+      ui2.setProjectLeftPaneCollapsed(false);
+    }
+  };
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "canvas", "data-shine-ag2-canvas": "true", className: "shine-ag2-canvas flex h-full flex-col", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-ag2-canvas-tabs", role: "tablist", "aria-label": "视图切换", children: [
+      { id: "sessions", label: "对话" },
+      { id: "timeline", label: "时间线" },
+      { id: "explorer", label: "文件" },
+      { id: "git", label: "改动" }
+    ].map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+      type: "button",
+      role: "tab",
+      "aria-selected": activeCanvasTab === tab2.id,
+      onClick: () => setCanvasTab(tab2.id),
+      className: `shine-ag2-canvas-tab ${activeCanvasTab === tab2.id ? "is-active" : ""}`,
+      children: tab2.label
+    }, tab2.id)) }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(MainPanelHeader, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 flex-1", children: needsSplit ? /* @__PURE__ */ jsxRuntimeExports.jsxs(Ve$1, { vertical: true, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { minSize: 120, children: mainContent }),
@@ -380652,22 +381291,7 @@ function ArtifactDockPanel({
       if (!(activeTab.path in bodies)) {
         return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex h-full items-center justify-center p-4 text-xs text-text-muted", children: t2("common:status.loading") });
       }
-      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative h-full", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(HtmlPreviewPane, { content: bodies[activeTab.path] ?? "", filePath: activeTab.path }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            type: "button",
-            onClick: () => setPublishOpen(true),
-            className: "absolute right-2 top-2 inline-flex items-center gap-1 rounded border border-border bg-bg-secondary/90 px-2 py-1 text-caption text-accent-blue shadow-sm transition-colors hover:bg-accent-blue/10",
-            title: t2("htmlPreview.publishAsLink"),
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 12 }),
-              t2("htmlPreview.publish")
-            ]
-          }
-        )
-      ] });
+      return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative h-full", children: /* @__PURE__ */ jsxRuntimeExports.jsx(HtmlPreviewPane, { content: bodies[activeTab.path] ?? "", filePath: activeTab.path }) });
     }
     if (bodyErrors[activeTab.path]) {
       return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex h-full items-center justify-center p-4 text-xs text-text-muted", children: t2("artifactDock.inlinePreviewUnavailable") });
@@ -383831,15 +384455,15 @@ function SelectionActionBar({
     };
   }, [statusOpen]);
   const hasSelection = selectedCount > 0;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 border-b border-accent-blue/30 bg-accent-blue/8 px-3 py-1.5 text-caption shrink-0", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium text-accent-blue", children: t2("selectionBar.selected", { selected: selectedCount, total: visibleCount }) }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mx-1 h-3 w-px bg-border-faint" }),
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-1.5 border-b border-accent-blue/30 bg-accent-blue/8 px-2.5 py-1.5 text-caption shrink-0", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "whitespace-nowrap font-medium text-accent-blue", children: t2("selectionBar.selected", { selected: selectedCount, total: visibleCount }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-3 w-px bg-border-faint shrink-0" }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       "button",
       {
         type: "button",
         onClick: onSelectAll,
-        className: "rounded px-1.5 py-0.5 text-text-secondary btn-transition hover:bg-bg-hover hover:text-text-primary",
+        className: "whitespace-nowrap rounded px-1.5 py-0.5 text-text-secondary btn-transition hover:bg-bg-hover hover:text-text-primary",
         title: t2("selectionBar.selectAllVisibleTitle"),
         children: t2("common:actions.selectAll")
       }
@@ -383849,23 +384473,23 @@ function SelectionActionBar({
       {
         type: "button",
         onClick: onInvert,
-        className: "rounded px-1.5 py-0.5 text-text-secondary btn-transition hover:bg-bg-hover hover:text-text-primary",
+        className: "whitespace-nowrap rounded px-1.5 py-0.5 text-text-secondary btn-transition hover:bg-bg-hover hover:text-text-primary",
         title: t2("selectionBar.invertVisibleTitle"),
         children: t2("selectionBar.invert")
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative", ref: statusRef, children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative shrink-0", ref: statusRef, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
         {
           type: "button",
           onClick: () => setStatusOpen((v2) => !v2),
-          className: "flex items-center gap-1 rounded px-1.5 py-0.5 text-text-secondary btn-transition hover:bg-bg-hover hover:text-text-primary",
+          className: "flex whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-text-secondary btn-transition hover:bg-bg-hover hover:text-text-primary",
           title: t2("selectionBar.byStatusTitle"),
           children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(Filter, { className: "h-3 w-3" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Filter, { className: "h-3 w-3 shrink-0" }),
             t2("selectionBar.byStatus"),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { className: "h-2.5 w-2.5" })
+            /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { className: "h-2.5 w-2.5 shrink-0" })
           ]
         }
       ),
@@ -383891,22 +384515,22 @@ function SelectionActionBar({
       {
         type: "button",
         onClick: onClear,
-        className: "rounded px-1.5 py-0.5 text-text-muted btn-transition hover:bg-bg-hover hover:text-text-secondary",
+        className: "whitespace-nowrap rounded px-1.5 py-0.5 text-text-muted btn-transition hover:bg-bg-hover hover:text-text-secondary",
         title: t2("selectionBar.clearSelectionTitle"),
         children: t2("common:actions.clear")
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ml-auto flex items-center gap-1.5", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ml-auto flex shrink-0 items-center gap-1", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
         {
           type: "button",
           onClick: onDelete,
           disabled: !hasSelection,
-          className: "flex items-center gap-1 rounded bg-accent-red/15 px-2 py-0.5 text-accent-red btn-transition hover:bg-accent-red/25 disabled:cursor-not-allowed disabled:opacity-40",
+          className: "flex whitespace-nowrap items-center gap-1 rounded bg-accent-red/15 px-2 py-0.5 text-accent-red btn-transition hover:bg-accent-red/25 disabled:cursor-not-allowed disabled:opacity-40",
           title: t2("selectionBar.deleteSelectedTitle"),
           children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { className: "h-3 w-3" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { className: "h-3 w-3 shrink-0" }),
             t2("common:actions.delete")
           ]
         }
@@ -383932,7 +384556,7 @@ function BatchDeleteConfirmDialog({
 }) {
   const { t: t2 } = useTranslation("kanban");
   const [deleteWorktrees, setDeleteWorktrees] = reactExports.useState(false);
-  const [includeRunning, setIncludeRunning] = reactExports.useState(false);
+  const [includeRunning, setIncludeRunning] = reactExports.useState(true);
   const [expanded, setExpanded] = reactExports.useState(false);
   const [isDeleting, setIsDeleting] = reactExports.useState(false);
   const [progress2, setProgress] = reactExports.useState({ done: 0, total: sessions2.length });
@@ -384411,7 +385035,7 @@ const GroupByToggle = React$1.memo(function GroupByToggle2({ value, onChange }) 
       {
         role: "menu",
         "aria-label": t2("groupBy.menuAria"),
-        className: "absolute left-0 top-full z-50 mt-1.5 w-36 overflow-hidden rounded-lg border border-border bg-bg-primary py-1 shadow-xl",
+        className: "absolute right-0 top-full z-50 mt-1.5 w-36 overflow-hidden rounded-lg border border-border bg-bg-primary py-1 shadow-xl",
         children: OPTIONS.map((opt) => {
           const isActive2 = opt.key === value;
           return /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -386334,6 +386958,7 @@ function BatchDeleteUndoToast({
 }
 const NARROW_TOOLBAR_WIDTH = 360;
 function SessionFilters({
+  heading,
   searchQuery,
   onSearchChange,
   allStatuses,
@@ -386350,6 +386975,7 @@ function SessionFilters({
 }) {
   const { t: t2 } = useTranslation("layoutDesignLibrarySidebarView");
   const [openMenu, setOpenMenu] = reactExports.useState(null);
+  const [searchExpanded, setSearchExpanded] = reactExports.useState(false);
   const rowRef = reactExports.useRef(null);
   const [setWidthRef, toolbarWidth] = useContainerWidth();
   const narrow = toolbarWidth > 0 && toolbarWidth < NARROW_TOOLBAR_WIDTH;
@@ -386405,160 +387031,181 @@ function SessionFilters({
     action2.key
   );
   const moreHasActive = secondaryActions.some((action2) => action2.active);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1.5", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: setRowRef, className: "flex min-w-0 flex-1 items-center gap-2", children: [
-        leading && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shrink-0", onMouseDownCapture: closeMenu, children: leading }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative min-w-0 flex-1", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "input",
-            {
-              type: "text",
-              "data-shine-session-search": true, value: searchQuery,
-              onChange: (e3) => onSearchChange(e3.target.value),
-              onFocus: closeMenu,
-              placeholder: t2("sessionFilters.searchPlaceholder"),
-              className: "w-full rounded-lg border border-transparent bg-bg-tertiary hover:bg-bg-hover/80 py-1.5 pl-8 pr-8 text-xs text-text-primary placeholder-text-muted focus:border-accent-blue/30 focus:bg-bg-tertiary focus:outline-none transition-colors"
-            }
-          ),
-          searchQuery && /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              onClick: () => onSearchChange(""),
-              className: "btn-transition absolute right-2 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full text-text-muted hover:bg-bg-hover hover:text-text-primary",
-              children: /* @__PURE__ */ jsxRuntimeExports.jsx(X$1, { className: "h-3 w-3" })
-            }
-          )
-        ] }),
-        !narrow && additionalActions?.map(renderIconButton),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative shrink-0", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "button",
-            {
-              type: "button",
-              "aria-label": t2("sessionFilters.statusFilter"),
-              title: t2("sessionFilters.statusFilter"),
-              onClick: () => setOpenMenu((value) => value === "filter" ? null : "filter"),
-              className: [
-                "relative flex h-8 w-8 items-center justify-center rounded-md border-0 transition-colors",
-                activeStatusFilters.size > 0 ? activeClass() : idleClass
-              ].join(" "),
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(Filter, { className: "h-3.5 w-3.5" }),
-                activeStatusFilters.size > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent-blue px-1 text-micro font-semibold leading-none text-white", children: activeStatusFilters.size })
-              ]
-            }
-          ),
-          openMenu === "filter" && allStatuses.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "div",
-            {
-              role: "menu",
-              "aria-label": t2("sessionFilters.statusFilter"),
-              className: "absolute right-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-lg border border-border/30 bg-bg-primary shadow-xl",
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between border-b border-border/30 px-3 py-2", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-medium text-text-primary", children: t2("sessionFilters.statusFilter") }),
-                  activeStatusFilters.size > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: () => {
-                        onClearAllStatusFilters();
-                        setOpenMenu(null);
-                      },
-                      className: "text-caption text-accent-blue transition-colors hover:text-accent-blue/80",
-                      children: t2("sessionFilters.clear")
-                    }
-                  )
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "max-h-64 overflow-y-auto py-1", children: allStatuses.map((status2) => {
-                  const isActive2 = activeStatusFilters.has(status2);
-                  const isExecuting = EXECUTING_STATUSES.has(status2);
-                  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                    "button",
-                    {
-                      type: "button",
-                      role: "menuitemcheckbox",
-                      "aria-checked": isActive2,
-                      onClick: () => onToggleStatusFilter(status2),
-                      className: [
-                        "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
-                        isActive2 ? isExecuting ? "bg-accent-green/8 text-accent-green" : "bg-accent-blue/10 text-accent-blue" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-                      ].join(" "),
-                      children: [
-                        /* @__PURE__ */ jsxRuntimeExports.jsx(
-                          "span",
-                          {
-                            className: [
-                              "flex h-4 w-4 items-center justify-center rounded border",
-                              isActive2 ? isExecuting ? "border-accent-green/40 bg-accent-green/12" : "border-accent-blue/40 bg-accent-blue/12" : "border-border/40 bg-bg-secondary"
-                            ].join(" "),
-                            children: isActive2 ? /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { className: "h-3 w-3" }) : null
-                          }
-                        ),
-                        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-1", children: STATUS_LABELS$6[status2] })
-                      ]
-                    },
-                    status2
-                  );
-                }) })
-              ]
-            }
-          )
-        ] }),
-        !narrow && selectAction && renderIconButton(selectAction),
-        narrow && secondaryActions.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative shrink-0", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              "aria-label": t2("sessionFilters.moreActions"),
-              "aria-haspopup": "menu",
-              "aria-expanded": openMenu === "more",
-              title: t2("sessionFilters.moreActions"),
-              onClick: () => setOpenMenu((value) => value === "more" ? null : "more"),
-              className: [
-                "flex h-8 w-8 items-center justify-center rounded-md border-0 transition-colors",
-                openMenu === "more" || moreHasActive ? activeClass() : idleClass
-              ].join(" "),
-              children: /* @__PURE__ */ jsxRuntimeExports.jsx(Ellipsis, { className: "h-3.5 w-3.5" })
-            }
-          ),
-          openMenu === "more" && /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "div",
-            {
-              role: "menu",
-              "aria-label": t2("sessionFilters.moreActions"),
-              className: "absolute right-0 top-full z-50 mt-1.5 w-44 overflow-hidden rounded-lg border border-border/30 bg-bg-primary py-1 shadow-xl",
-              children: secondaryActions.map((action2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                "button",
-                {
-                  type: "button",
-                  role: "menuitemcheckbox",
-                  "aria-checked": !!action2.active,
-                  onClick: () => {
-                    action2.onActivate();
-                    setOpenMenu(null);
-                  },
-                  className: [
-                    "flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors",
-                    action2.active ? action2.tone === "yellow" ? "bg-accent-yellow/10 text-accent-yellow" : "bg-accent-blue/10 text-accent-blue" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-                  ].join(" "),
-                  children: [
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-2", children: [
-                      action2.icon,
-                      action2.label
-                    ] }),
-                    action2.active && /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { className: "h-3 w-3" })
-                  ]
+  const filterMenuBlock = /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative shrink-0", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "button",
+      {
+        type: "button",
+        "aria-label": t2("sessionFilters.statusFilter"),
+        title: t2("sessionFilters.statusFilter"),
+        onClick: () => setOpenMenu((value) => value === "filter" ? null : "filter"),
+        className: [
+          "relative flex h-7 w-7 items-center justify-center rounded-full border-0 transition-colors",
+          activeStatusFilters.size > 0 ? activeClass() : idleClass
+        ].join(" "),
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(Filter, { className: "h-3.5 w-3.5" }),
+          activeStatusFilters.size > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent-blue px-1 text-micro font-semibold leading-none text-white", children: activeStatusFilters.size })
+        ]
+      }
+    ),
+    openMenu === "filter" && allStatuses.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      "div",
+      {
+        role: "menu",
+        "aria-label": t2("sessionFilters.statusFilter"),
+        className: "absolute right-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-lg border border-border/30 bg-bg-primary shadow-xl",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between border-b border-border/30 px-3 py-2", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-medium text-text-primary", children: t2("sessionFilters.statusFilter") }),
+            activeStatusFilters.size > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                onClick: () => {
+                  onClearAllStatusFilters();
+                  setOpenMenu(null);
                 },
-                action2.key
-              ))
-            }
-          )
+                className: "text-caption text-accent-blue transition-colors hover:text-accent-blue/80",
+                children: t2("sessionFilters.clear")
+              }
+            )
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "max-h-64 overflow-y-auto py-1", children: allStatuses.map((status2) => {
+            const isActive2 = activeStatusFilters.has(status2);
+            const isExecuting = EXECUTING_STATUSES.has(status2);
+            return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "button",
+              {
+                type: "button",
+                role: "menuitemcheckbox",
+                "aria-checked": isActive2,
+                onClick: () => onToggleStatusFilter(status2),
+                className: [
+                  "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
+                  isActive2 ? isExecuting ? "bg-accent-green/8 text-accent-green" : "bg-accent-blue/10 text-accent-blue" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+                ].join(" "),
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "span",
+                    {
+                      className: [
+                        "flex h-4 w-4 items-center justify-center rounded border",
+                        isActive2 ? isExecuting ? "border-accent-green/40 bg-accent-green/12" : "border-accent-blue/40 bg-accent-blue/12" : "border-border/40 bg-bg-secondary"
+                      ].join(" "),
+                      children: isActive2 ? /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { className: "h-3 w-3" }) : null
+                    }
+                  ),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-1", children: STATUS_LABELS$6[status2] })
+                ]
+              },
+              status2
+            );
+          }) })
+        ]
+      }
+    )
+  ] });
+  const moreMenuBlock = secondaryActions.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative shrink-0", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "button",
+      {
+        type: "button",
+        "aria-label": t2("sessionFilters.moreActions"),
+        "aria-haspopup": "menu",
+        "aria-expanded": openMenu === "more",
+        title: t2("sessionFilters.moreActions"),
+        onClick: () => setOpenMenu((value) => value === "more" ? null : "more"),
+        className: [
+          "flex h-7 w-7 items-center justify-center rounded-full border-0 transition-colors",
+          openMenu === "more" || moreHasActive ? activeClass() : idleClass
+        ].join(" "),
+        children: /* @__PURE__ */ jsxRuntimeExports.jsx(Ellipsis, { className: "h-3.5 w-3.5" })
+      }
+    ),
+    openMenu === "more" && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "div",
+      {
+        role: "menu",
+        "aria-label": t2("sessionFilters.moreActions"),
+        className: "absolute right-0 top-full z-50 mt-1.5 w-44 overflow-hidden rounded-lg border border-border/30 bg-bg-primary py-1 shadow-xl",
+        children: secondaryActions.map((action2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "button",
+          {
+            type: "button",
+            role: "menuitemcheckbox",
+            "aria-checked": !!action2.active,
+            onClick: () => {
+              action2.onActivate();
+              setOpenMenu(null);
+            },
+            className: [
+              "flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors",
+              action2.active ? action2.tone === "yellow" ? "bg-accent-yellow/10 text-accent-yellow" : "bg-accent-blue/10 text-accent-blue" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+            ].join(" "),
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "flex items-center gap-2", children: [
+                action2.icon,
+                action2.label
+              ] }),
+              action2.active && /* @__PURE__ */ jsxRuntimeExports.jsx(Check, { className: "h-3 w-3" })
+            ]
+          },
+          action2.key
+        ))
+      }
+    )
+  ] });
+  const searchBox = /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative min-w-0 flex-1 w-full", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "input",
+      {
+        type: "text",
+        "data-shine-session-search": true, value: searchQuery,
+        onChange: (e3) => onSearchChange(e3.target.value),
+        onFocus: closeMenu,
+        placeholder: t2("sessionFilters.searchPlaceholder"),
+        className: "w-full rounded-lg border border-transparent bg-bg-tertiary hover:bg-bg-hover/80 py-1.5 pl-8 pr-8 text-xs text-text-primary placeholder-text-muted focus:border-accent-blue/30 focus:bg-bg-tertiary focus:outline-none transition-colors"
+      }
+    ),
+    searchQuery && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "button",
+      {
+        onClick: () => onSearchChange(""),
+        className: "btn-transition absolute right-2 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full text-text-muted hover:bg-bg-hover hover:text-text-primary",
+        children: /* @__PURE__ */ jsxRuntimeExports.jsx(X$1, { className: "h-3 w-3" })
+      }
+    )
+  ] });
+  const showSearchInput = searchExpanded || Boolean(searchQuery);
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: setRowRef, className: "space-y-1.5", children: [
+    heading ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-1", children: [
+        heading,
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-0.5 shrink-0", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "aria-label": "搜索会话",
+            title: "搜索会话",
+            onClick: () => setSearchExpanded((v2) => !v2),
+            className: `flex h-6 w-6 items-center justify-center rounded-md border-0 transition-colors ${showSearchInput ? "bg-bg-hover text-text-primary" : "text-text-muted hover:bg-bg-hover hover:text-text-primary"}`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "h-3.5 w-3.5" })
+          }),
+          leading && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shrink-0", onMouseDownCapture: closeMenu, children: leading }),
+          filterMenuBlock,
+          moreMenuBlock,
+          trailing
         ] })
       ] }),
+      showSearchInput && searchBox
+    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
+      leading && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shrink-0", onMouseDownCapture: closeMenu, children: leading }),
+      searchBox,
+      !narrow && additionalActions?.map(renderIconButton),
+      filterMenuBlock,
+      !narrow && selectAction && renderIconButton(selectAction),
+      narrow && moreMenuBlock,
       trailing
     ] }),
     activeStatusFilters.size > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between px-0.5 text-tiny text-text-muted", children: [
@@ -386727,7 +387374,7 @@ function SessionsContent() {
       if (stored === "directory" || stored === "workspace") return "project";
     } catch {
     }
-    return "project";
+    return "time";
   });
   const handleSetGroupBy = (mode2) => {
     setGroupBy(mode2);
@@ -387172,6 +387819,29 @@ function SessionsContent() {
     onBatchDelete: handlePickerBatchDelete,
     onBatchDeleted: handleBatchDeleted
   };
+  const attentionSessionsCount = reactExports.useMemo(
+    () => topLevelSessions.filter((s2) => s2.status === "waiting_input" || s2.status === "error").length,
+    [topLevelSessions]
+  );
+  const runningSessionsCount = reactExports.useMemo(
+    () => topLevelSessions.filter((s2) => EXECUTING_STATUSES.has(s2.status)).length,
+    [topLevelSessions]
+  );
+  const idleSessionsCount = Math.max(0, topLevelSessions.length - attentionSessionsCount - runningSessionsCount);
+  reactExports.useEffect(() => {
+    const onShortcut = (e3) => {
+      if (!(e3.ctrlKey || e3.metaKey) || e3.altKey || e3.shiftKey) return;
+      if (e3.key < "1" || e3.key > "9") return;
+      const idx = Number(e3.key) - 1;
+      const list2 = filteredSessions !== null ? filteredSessions : statusFilteredSessions;
+      const target2 = list2[idx];
+      if (!target2) return;
+      e3.preventDefault();
+      handleSelectSession(target2.id);
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [filteredSessions, statusFilteredSessions, handleSelectSession]);
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex flex-col h-full bg-bg-secondary overflow-hidden", "data-tour": "session-list", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs(
       Ve$1,
@@ -387188,26 +387858,53 @@ function SessionsContent() {
                 onToggle: () => setSessionListCollapsed(false)
               }
             )
-          ] }) : topLevelSessions.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: sessionListScrollRef, className: "flex-1 overflow-y-auto p-3 space-y-2", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-end", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-              SessionListCollapseButton,
-              {
-                collapsed: false,
-                onToggle: () => setSessionListCollapsed(true)
-              }
-            ) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-center text-text-muted text-sm mt-8", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: t2("sidebar.empty") }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "mt-2 text-xs", children: t2("sidebar.emptyHint") })
+          ] }) : topLevelSessions.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { ref: sessionListScrollRef, className: "flex-1 overflow-y-auto px-3 py-6 flex flex-col items-center justify-center text-center", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-text-muted text-xs space-y-1.5 max-w-[180px]", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-text-secondary font-medium text-sm", children: t2("sidebar.empty") }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-caption leading-relaxed", children: t2("sidebar.emptyHint") })
             ] })
           ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-space-heading": true, className: "flex items-center gap-2 px-3 pt-3", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-sm font-semibold text-text-primary", children: groupBy2 === "project" && filteredSessions === null ? instance.language.startsWith("zh") ? "空间" : "Spaces" : t2("label.sessions") }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted", children: "(" + (filteredSessions?.length ?? (groupBy2 === "project" ? projectGroups.length : statusFilteredSessions.length)) + ")" })
+            topLevelSessions.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-status-strip flex flex-wrap items-center gap-1.5 px-2.5 pt-2 pb-1 flex-shrink-0", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                type: "button",
+                onClick: () => clearAllStatusFilters(),
+                className: `shine-ag2-count-pill is-idle ${activeStatusFilters.size === 0 ? "is-active" : ""}`,
+                children: ["全部 ", topLevelSessions.length]
+              }),
+              attentionSessionsCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                type: "button",
+                onClick: () => {
+                  if (activeStatusFilters.has("waiting_input") && activeStatusFilters.size === 1) {
+                    clearAllStatusFilters();
+                  } else {
+                    clearAllStatusFilters();
+                    toggleStatusFilter("waiting_input");
+                  }
+                },
+                className: `shine-ag2-count-pill is-attention ${activeStatusFilters.has("waiting_input") ? "is-active" : ""}`,
+                children: ["待我处理 ", attentionSessionsCount]
+              }),
+              runningSessionsCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                type: "button",
+                onClick: () => {
+                  if (activeStatusFilters.has("running") && activeStatusFilters.size === 1) {
+                    clearAllStatusFilters();
+                  } else {
+                    clearAllStatusFilters();
+                    toggleStatusFilter("running");
+                  }
+                },
+                className: `shine-ag2-count-pill is-running ${activeStatusFilters.has("running") ? "is-active" : ""}`,
+                children: ["运行中 ", runningSessionsCount]
+              })
             ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-3 pb-2 pt-2 flex-shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-2.5 pb-1.5 pt-1 flex-shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
               SessionFilters,
               {
+                heading: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-space-heading": true, className: "flex items-center gap-1.5 min-w-0", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { className: "text-xs font-semibold text-text-secondary truncate", children: groupBy2 === "project" && filteredSessions === null ? instance.language.startsWith("zh") ? "空间" : "Spaces" : t2("label.sessions") }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted", children: filteredSessions?.length ?? (groupBy2 === "project" ? projectGroups.length : statusFilteredSessions.length) })
+                ] }),
                 searchQuery,
                 onSearchChange: setSearchQuery,
                 allStatuses,
@@ -387258,14 +387955,7 @@ function SessionsContent() {
                       void useSessionStore.getState().fetchSessions();
                     }
                   }
-                ],
-                trailing: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  SessionListCollapseButton,
-                  {
-                    collapsed: false,
-                    onToggle: () => setSessionListCollapsed(true)
-                  }
-                )
+                ]
               }
             ) }),
             selection2.selectionMode && /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -387326,13 +388016,13 @@ function SessionsContent() {
                   "favorites"
                 ),
                 groupBy2 === "time" && timeGroups.map((group2) => {
-                  const hasRunning = group2.sessions.some((session2) => EXECUTING_STATUSES.has(session2.status));
+                  const defaultExpanded = activeStatusFilters.size > 0 || group2.key === "running" || group2.key === "today" || group2.key === "recent" || group2.sessions.some((session2) => EXECUTING_STATUSES.has(session2.status));
                   return /* @__PURE__ */ jsxRuntimeExports.jsx(
                     TimeGroupCard,
                     {
                       group: group2,
-                      collapsed: isTimeCollapsed(group2.key, hasRunning),
-                      onToggleCollapse: () => toggleTimeCollapse(group2.key, hasRunning),
+                      collapsed: isTimeCollapsed(group2.key, defaultExpanded),
+                      onToggleCollapse: () => toggleTimeCollapse(group2.key, defaultExpanded),
                       ...commonCardProps
                     },
                     group2.key
@@ -387365,13 +388055,7 @@ function SessionsContent() {
               )
             ] })
           ] }) }) }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { ...getSessionPaneProps(selectedSessionChangesCollapsed, 260, 140), children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-            SelectedSessionChangesPanel,
-            {
-              isCollapsed: selectedSessionChangesCollapsed,
-              onToggleCollapse: () => setSelectedSessionChangesCollapsed((prev) => !prev)
-            }
-          ) }) })
+          null
         ]
       },
       `sessions-layout-${sessionListCollapsed}-${selectedSessionChangesCollapsed}`
@@ -387639,20 +388323,85 @@ function SidebarToggleHeaderButton() {
   );
 }
 function UnifiedSidebarPane({ showNewSessionAction = false }) {
+  const { t: t2 } = useTranslation("workflowWorkflowStepWorkspace");
   const projectSidebarTab = useUIStore((s2) => s2.projectSidebarTab);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "flex h-full min-h-0 flex-col bg-bg-secondary", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
-      WorkspaceSectionHeader,
-      {
-        dragId: "panel-sidebar",
-        leading: /* @__PURE__ */ jsxRuntimeExports.jsx(UnifiedSidebarTabs, {}),
-        actions: showNewSessionAction ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(NewSessionHeaderButton, {}),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(SidebarToggleHeaderButton, {})
-        ] }) : void 0
-      }
-    ),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 overflow-hidden", children: projectSidebarTab === "sessions" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(SessionsContent, {}) }) : projectSidebarTab === "timeline" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(TimelinePanel, {}) }) : projectSidebarTab === "explorer" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(FileManagerPanel, {}) }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(GitPanel, {}) }) })
+  const setProjectSidebarTab = useUIStore((s2) => s2.setProjectSidebarTab);
+  const activeWorkspace = useUIStore((s2) => s2.activeWorkspace);
+  const openCapabilities = () => {
+    useUIStore.getState().setActiveWorkspace("settings");
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("open-settings-tab", { detail: "capabilities" }));
+    }, 30);
+  };
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", "data-shine-unified-sidebar": "true", className: "shine-ag2-sidebar flex h-full min-h-0 flex-col bg-bg-secondary", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-unified-nav": "true", className: "shine-ag2-sidebar-top shrink-0 px-2 pt-1.5 pb-2 flex flex-col gap-0.5", children: [
+      showNewSessionAction && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+        type: "button",
+        "data-shine-new-session": "true",
+        onClick: () => {
+          setProjectSidebarTab("sessions");
+          openNewSessionEntry();
+        },
+        className: "shine-ag2-nav-item shine-ag2-new-chat-row",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(Plus$1, { className: "h-4 w-4 shrink-0" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate text-left", children: t2("project.newSession") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("kbd", { className: "shine-ag2-kbd", children: toPlatformShortcutLabel("Ctrl+N") })
+        ]
+      }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+        type: "button",
+        "aria-label": "项目会话",
+        onClick: () => {
+          useUIStore.getState().setActiveWorkspace("project");
+          setProjectSidebarTab("sessions");
+        },
+        className: `shine-ag2-nav-item ${activeWorkspace === "project" && projectSidebarTab === "sessions" ? "is-active" : ""}`,
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(MessageSquare, { className: "h-4 w-4 shrink-0" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate text-left", children: "会话" })
+        ]
+      }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+        type: "button",
+        "aria-label": "工作台",
+        onClick: () => useUIStore.getState().setActiveWorkspace("workbench"),
+        className: `shine-ag2-nav-item ${activeWorkspace === "workbench" ? "is-active" : ""}`,
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(LayoutGrid, { className: "h-4 w-4 shrink-0" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate text-left", children: "工作台" })
+        ]
+      }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+        type: "button",
+        onClick: openCapabilities,
+        className: "shine-ag2-nav-item",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(Sparkles, { className: "h-4 w-4 shrink-0" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate text-left", children: "插件与技能" })
+        ]
+      }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+        type: "button",
+        onClick: () => setProjectSidebarTab(projectSidebarTab === "timeline" ? "sessions" : "timeline"),
+        className: `shine-ag2-nav-item ${projectSidebarTab === "timeline" ? "is-active" : ""}`,
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(Activity, { className: "h-4 w-4 shrink-0" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "min-w-0 flex-1 truncate text-left", children: "上下文动态" })
+        ]
+      })
+    ] }),
+    projectSidebarTab !== "sessions" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between border-y border-border/50 px-3 py-1.5 text-xs", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium text-text-primary", children: projectSidebarTab === "explorer" ? "项目文件" : projectSidebarTab === "git" ? "Git 改动" : "上下文动态" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+        type: "button",
+        onClick: () => setProjectSidebarTab("sessions"),
+        className: "text-caption text-text-muted hover:text-text-primary",
+        children: "← 返回会话"
+      })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 overflow-hidden", children: projectSidebarTab === "sessions" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(SessionsContent, {}) }) : projectSidebarTab === "timeline" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(TimelinePanel, {}) }) : projectSidebarTab === "explorer" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(FileManagerPanel, {}) }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(GitPanel, {}) }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx(ActivityBar, { variant: "sidebar", onOpenSettings: () => {} })
   ] });
 }
 function HoverCollapseHandle({ side }) {
@@ -387660,6 +388409,7 @@ function HoverCollapseHandle({ side }) {
   const setProjectLeftPaneCollapsed = useUIStore((s2) => s2.setProjectLeftPaneCollapsed);
   const setProjectRightPaneCollapsed = useUIStore((s2) => s2.setProjectRightPaneCollapsed);
   const { t: t2 } = useTranslation("workflowWorkflowStepWorkspace");
+  if (!projectSidebarCollapsed) return null;
   const expand = projectSidebarCollapsed;
   const Icon2 = expand ? side === "left" ? PanelLeftOpen : PanelRightOpen : side === "left" ? PanelLeftClose : PanelRightClose;
   const label2 = expand ? t2("project.expandSidebar") : t2("project.collapseSidebar");
@@ -387685,9 +388435,9 @@ function HoverCollapseHandle({ side }) {
     }
   );
 }
-const PANEL_MIN = 200;
+const PANEL_MIN = 224;
 const PANEL_MAX = 420;
-const PANEL_DEFAULT = 320;
+const PANEL_DEFAULT = 256;
 const LS_SIDEBAR_WIDTH = "claudeops-project-left-pane-width";
 const DOCK_MIN = 260;
 const DOCK_MAX = 680;
@@ -392208,7 +392958,7 @@ function SkillManager({ initialTab = "mine" } = {}) {
         }
       ),
       loading2 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 flex items-center justify-center text-text-muted text-sm", children: t2("skillManager.loading") }) : filteredSkills.length === 0 ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 flex flex-col items-center justify-center text-text-muted", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-4xl mb-3", children: "🎯" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-empty-emblem", "aria-hidden": "true", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("svg", { width: "22", height: "22", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" }), /* @__PURE__ */ jsxRuntimeExports.jsx("path", { d: "M19 3v4M21 5h-4M5 17v4M7 19H3" })] }) }),
         isSkillFiltering ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-sm", children: t2("skillManager.noMatch") }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -395507,7 +396257,7 @@ function ProviderGroupSection({
               className: `w-3.5 h-3.5 text-text-muted transition-transform ${collapsed2 ? "-rotate-90" : ""}`
             }
           ),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-semibold text-text-primary", children: group2.label }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs font-semibold text-text-primary shrink-0 whitespace-nowrap", children: group2.label }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted truncate", children: group2.description }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-auto text-tiny text-text-tertiary", children: group2.providers.length })
         ]
@@ -410040,17 +410790,18 @@ const MEMORY_KINDS = ["memory_candidate"];
 function MemoryReviewLink() {
   const { t: t2 } = useTranslation("settingsStorageDataSettings");
   const count = useHubPendingCount(0, MEMORY_KINDS);
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(SettingCard, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+  if (count <= 0) return null;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-4", children: /* @__PURE__ */ jsxRuntimeExports.jsx(SettingCard, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(
     SettingRow,
     {
       title: t2("memoryReview.title"),
-      description: count > 0 ? t2("memoryReview.pending", { count }) : t2("memoryReview.description"),
+      description: t2("memoryReview.pending", { count }),
       children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
         {
           type: "button",
           onClick: () => openProposalHub({ kinds: ["memory_candidate"] }),
-          className: "flex items-center gap-1 px-3 py-1.5 text-xs rounded-lg border border-border\r\n            text-text-secondary hover:text-text-primary hover:border-accent-blue/50 transition-colors",
+          className: "flex items-center gap-1 px-3 py-1.5 text-xs rounded-lg border border-border text-text-secondary hover:text-text-primary transition-colors",
           children: [
             t2("memoryReview.open"),
             /* @__PURE__ */ jsxRuntimeExports.jsx(ArrowUpRight, { className: "h-3 w-3" })
@@ -410058,7 +410809,7 @@ function MemoryReviewLink() {
         }
       )
     }
-  ) });
+  ) }) });
 }
 const LOG_LEVEL_LABELS = {
   all: instance.t("settingsStorageDataSettings:logs.levelAll"),
@@ -412675,7 +413426,7 @@ function MemoryContent() {
           children: /* @__PURE__ */ jsxRuntimeExports.jsx(
             SemanticSwitch,
             {
-              checked: config2.autoRecallMemoriesEnabled === true,
+              checked: config2.autoRecallMemoriesEnabled !== false,
               onChange: (value) => {
                 void updateConfig({ autoRecallMemoriesEnabled: value });
               }
@@ -412684,8 +413435,8 @@ function MemoryContent() {
         }
       )
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-4", children: /* @__PURE__ */ jsxRuntimeExports.jsx(MemoryReviewLink, {}) }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-[560px] mt-4", children: /* @__PURE__ */ jsxRuntimeExports.jsx(MemoryManagePanel, {}) })
+    /* @__PURE__ */ jsxRuntimeExports.jsx(MemoryReviewLink, {}),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-[520px] mt-4", children: /* @__PURE__ */ jsxRuntimeExports.jsx(MemoryManagePanel, {}) })
   ] });
 }
 function FeedbackContent() {
@@ -414175,7 +414926,7 @@ function WorkspaceRouter({
     case "butler":
       return /* @__PURE__ */ jsxRuntimeExports.jsx(ButlerPanel, {});
     default:
-      return /* @__PURE__ */ jsxRuntimeExports.jsx(WorkbenchRoute, {});
+      return /* @__PURE__ */ jsxRuntimeExports.jsx(ProjectWorkspaceFallback, {});
   }
 }
 function AppLayout() {
@@ -414188,6 +414939,7 @@ function AppLayout() {
   const workflowMode = useUIStore((s2) => s2.workflowMode);
   const activeWorkspace = useUIStore((s2) => s2.activeWorkspace);
   const setActiveWorkspace = useUIStore((s2) => s2.setActiveWorkspace);
+  const projectLeftPaneCollapsed = useUIStore((s2) => s2.projectLeftPaneCollapsed);
   const sessionFullscreenActive = useUIStore((s2) => s2.sessionFullscreenActive);
   const setSessionFullscreenActive = useUIStore((s2) => s2.setSessionFullscreenActive);
   const activeInstanceId = useTeamStore((s2) => s2.activeInstanceId);
@@ -414255,7 +415007,7 @@ function AppLayout() {
     /* @__PURE__ */ jsxRuntimeExports.jsx(FileWatchHost, {}),
     !sessionFullscreenActive && /* @__PURE__ */ jsxRuntimeExports.jsx(TitleBar, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 overflow-hidden flex", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(ActivityBar, { onOpenSettings: () => setSettingsInitialTab(void 0) }),
+      workspace2 !== "project" && workspace2 !== "settings" && workspace2 !== "workbench" && /* @__PURE__ */ jsxRuntimeExports.jsx(ActivityBar, { onOpenSettings: () => setSettingsInitialTab(void 0) }),
       /* @__PURE__ */ jsxRuntimeExports.jsx(SplitTip, {}),
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-w-0 min-h-0 overflow-hidden", "data-tour": "tutorial-panel", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
         WorkspaceRouter,
@@ -414268,7 +415020,6 @@ function AppLayout() {
         }
       ) })
     ] }),
-    !sessionFullscreenActive && /* @__PURE__ */ jsxRuntimeExports.jsx(StatusBar, {}),
     showSearchPanel && /* @__PURE__ */ jsxRuntimeExports.jsx(SearchPanel, {}),
     showLogViewer && /* @__PURE__ */ jsxRuntimeExports.jsx(LogViewer, {}),
     showQuickOpen && /* @__PURE__ */ jsxRuntimeExports.jsx(QuickOpenDialog, {}),

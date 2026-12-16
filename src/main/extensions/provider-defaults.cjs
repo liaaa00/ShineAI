@@ -14,10 +14,9 @@ function initializeProviderDefaults(database, authService, hasCodexConfiguration
   if (settings[key]) return;
   if (!authService?.getUserInfo?.()) {
     database.updateProvider('claudeops-builtin', { enabled: false });
-    if (hasCodexConfiguration()) {
-      const model = getCodexModel();
-      database.updateProvider('codex', { enabled: true, ...(model ? { defaultModel: model } : {}) });
-    }
+    database.updateProvider('claude-code', { enabled: true });
+    const model = hasCodexConfiguration() ? getCodexModel() : undefined;
+    database.updateProvider('codex', { enabled: true, ...(model ? { defaultModel: model } : {}) });
   }
   database.updateAppSetting(key, true);
 }

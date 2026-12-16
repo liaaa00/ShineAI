@@ -1,5 +1,6 @@
 // A status strip based on observable runtime state, never a simulated percent
 // or a claim that a task is done merely because its plan has been checked off.
+import { formatCommandSummary } from './dev-tool-summary.mjs';
 const aliases = {
   read: '读取文件', read_file: '读取文件', shineai_read_file: '读取文件',
   write: '写入文件', write_file: '写入文件', shineai_write_file: '写入文件',
@@ -107,7 +108,7 @@ export function formatOperationStepLabel(op, zh = true) {
   const desc = input.description || input.subagent_name || input.agent;
   let target = '';
   if (typeof skill === 'string' && skill.trim()) target = truncateStepText(skill, 32);
-  else if (typeof cmd === 'string' && cmd.trim()) target = truncateStepText(stripLeadingCd(cmd), 38);
+  else if (typeof cmd === 'string' && cmd.trim()) target = truncateStepText(formatCommandSummary(stripLeadingCd(cmd), 64), 42);
   else if (typeof filePath === 'string' && filePath.trim()) target = compactPathTail(filePath);
   else if (typeof query === 'string' && query.trim()) target = truncateStepText(query, 32);
   else if (typeof url === 'string' && url.trim()) target = truncateStepText(url.replace(/^https?:\/\//i, ''), 34);
@@ -165,7 +166,7 @@ export function deriveTaskProgress(input = {}) {
   const unknownOps = ops.filter(op => op.state === 'unknown');
   const runningOp = active && (tool ? recorded || { name: tool.toolName, input: {}, at: timestamp(tool.startedAt) } : pendingOps.at(-1));
   const good = ops.filter(op => op.state === 'done').length, failed = ops.filter(op => op.state === 'failed').length;
-  const hasDelta = turn.messages.some(message => message.role === 'assistant' && message.isDelta && !message.isThinking);
+  const hasDelta = turn.messages.some(message => message.role === 'assistant' && !message.isThinking && (message.isDelta || Boolean(String(message.content || '').trim())));
   const answerFailed = ended && turnEndedWithError(input.messages);
   let stage = 'unknown', label, animate = false;
   if (status === 'error') { stage = 'failed'; label = zh ? '本轮执行失败' : 'Turn failed'; }

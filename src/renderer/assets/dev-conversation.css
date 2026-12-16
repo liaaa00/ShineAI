@@ -6,12 +6,6 @@
   --shine-thread-bubble: var(--wbc-bubble, color-mix(in srgb, var(--color-text-primary) 6%, var(--color-bg-primary)));
 }
 
-/* 彻底隐藏左侧悬空的 MessageNavRail 刻度线残渣 */
-nav[class*="group/rail"],
-nav[aria-label*="quickJump"],
-nav[aria-label*="快速跳转"] {
-  display: none !important;
-}
 
 [data-shine-transcript] [data-shine-reply-footer] {
   min-height: 24px;
