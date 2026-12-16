@@ -154972,6 +154972,9 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
   const fontSize = settings3.fontSize || 14;
   const isTeamWorkspace = variant === "team-workspace";
   const [thinkingElapsed, setThinkingElapsed] = reactExports.useState(0);
+  // Fold state for the live "深度思考" block while reasoning is still streaming.
+  // It also seeds the collapsible block that replaces it once thinking completes.
+  const [thinkingFolded, setThinkingFolded] = reactExports.useState(false);
   const [streamingTurnElapsedSeconds, setStreamingTurnElapsedSeconds] = reactExports.useState(0);
   const isStreamingDraft = role === "assistant" && isStreamingDraftMessage$1(message2) && !!isStreaming;
   const messageType = typeof message2.type === "string" ? message2.type : void 0;
@@ -155164,19 +155167,32 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     const liveThinkingText = String(message2.thinkingText || message2.content || "").trim();
     if (!isStreaming) {
       if (!liveThinkingText) return null;
-      return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-start mb-1.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ThinkingBlock, { text: liveThinkingText, fontSize, durationMs: message2.thinkingDurationMs }) });
+      return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-start mb-1.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ThinkingBlock, { text: liveThinkingText, fontSize, durationMs: message2.thinkingDurationMs, initialExpanded: !thinkingFolded }) });
     }
     const elapsedLabel = thinkingElapsed >= 60 ? `${Math.floor(thinkingElapsed / 60)}m ${thinkingElapsed % 60}s` : `${thinkingElapsed}s`;
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-thinking-block my-1 flex flex-col items-start", "data-expanded": "true", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 text-caption text-text-muted", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),
-        thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
-          "· ",
-          elapsedLabel
-        ] })
-      ] }),
-      liveThinkingText && /* @__PURE__ */ jsxRuntimeExports.jsx(
+    // Live reasoning text can grow for many minutes, so the header is a toggle:
+    // the body stays visible by default but can be folded at any time.
+    const canFold = Boolean(liveThinkingText);
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-thinking-block my-1 flex flex-col items-start", "data-expanded": thinkingFolded ? "false" : "true", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "button",
+        {
+          type: "button",
+          onClick: canFold ? () => setThinkingFolded((folded) => !folded) : void 0,
+          "aria-expanded": canFold ? !thinkingFolded : void 0,
+          className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors",
+          children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),
+            thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
+              "· ",
+              elapsedLabel
+            ] }),
+            canFold && /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: thinkingFolded ? "none" : "rotate(180deg)", transition: "transform .15s ease" } })
+          ] })
+        }
+      ),
+      !thinkingFolded && liveThinkingText && /* @__PURE__ */ jsxRuntimeExports.jsx(
         "div",
         {
           className: "wb-thinking-body mt-1 pl-3 text-caption text-text-secondary whitespace-pre-wrap",
@@ -155405,7 +155421,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
                     ]
                   }
                 ) }),
-                thinkingText && /* @__PURE__ */ jsxRuntimeExports.jsx(ThinkingBlock, { text: thinkingText, fontSize, durationMs: message2.thinkingDurationMs }),
+                thinkingText && /* @__PURE__ */ jsxRuntimeExports.jsx(ThinkingBlock, { text: thinkingText, fontSize, durationMs: message2.thinkingDurationMs, initialExpanded: !thinkingFolded }),
                 isEditing && canEditUserMessage && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-2", children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
                     "textarea",
@@ -155663,9 +155679,10 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     )
   ] });
 });
-const ThinkingBlock = ({ text: text2, fontSize, durationMs }) => {
+const ThinkingBlock = ({ text: text2, fontSize, durationMs, initialExpanded = true }) => {
   const { t: t2 } = useTranslation("conversationMessageBubble");
-  const [expanded, setExpanded] = reactExports.useState(true);
+  // A folded live block stays folded when the stream finishes and this block takes over.
+  const [expanded, setExpanded] = reactExports.useState(initialExpanded !== false);
   const durationLabel = durationMs != null && durationMs > 0 ? (() => {
     const totalSec = Math.round(durationMs / 1e3);
     if (totalSec < 60) return `${totalSec}s`;
