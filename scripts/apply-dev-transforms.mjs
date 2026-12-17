@@ -203,4 +203,6 @@ await import('./patch-codex-thread-owner.mjs').then(module => module.applyThread
 await import('./patch-tool-round-recovery.mjs').then(module => module.patchToolRoundRecoveryFiles());
 await import('./patch-html-preview-charset.mjs').then(module => module.patchHtmlPreviewCharset());
 await import('./patch-bash-timeout.mjs').then(module => module.patchBashTimeout());
+await import('./patch-codex-shell-result.mjs').then(module => module.patchCodexShellResult());
+await import('./patch-read-file-image-hint.mjs').then(module => module.patchReadFileImageHint());
 
