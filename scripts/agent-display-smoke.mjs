@@ -45,7 +45,7 @@ const server = http.createServer(async (req, res) => {
       active = res;
       chunk(res,{content:'正在编写网页。'});
     } else {
-      chunk(res, { content: '**展示回归完成**' });
+      chunk(res, { content: '**展示回归完成**，文件已生成：index.html' });
       end(res, 'stop');
     }
   } catch (e) { errors.push(e.message); res.destroy(); }

@@ -111,7 +111,14 @@ export function agentTurns(groups, { live, status, waiting, summaries = {}, todo
     const state = running ? 'live' : stopped ? 'stopped' : failed || steps.some(s=>s.state==='failed') ? 'failed' : !answer || answerAt < lastAction || failedTool || done < steps.length ? 'ended' : 'done';
     const elapsed = timeOf(events.at(-1)?.timestamp) - startedAt;
     const paths = [...files.values()];
-    const product = paths.find(p=>/\.html?$/i.test(p)) || paths.at(-1);
+    // Only a file the final reply actually points at is a deliverable. Earlier build artifacts
+    // (e.g. an index.html used to render frames) must not reappear as the outcome of a turn
+    // that delivered something else.
+    const answerText = String(answer?.message?.content || '');
+    const referenced = answerText.trim()
+      ? paths.filter(p => { const base = p.replaceAll('\\', '/').split('/').pop(); return !!base && answerText.includes(base); })
+      : paths;
+    const product = referenced.find(p=>/\.html?$/i.test(p)) || referenced.at(-1);
     // A tool receipt describes an action, never a milestone of the user's task.
     const turn = { id:user.id, first:rows[0], defaultOpen:turnInitiallyOpen(rows,summaries?.[user.id]), anchor:steps.length ? (anchor ?? rows[0]) : undefined, answer, state, steps, done, count, planOnly, product,
       elapsed: elapsed >= 0 && elapsed < 86400000 ? elapsed / 1000 : null };

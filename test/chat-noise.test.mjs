@@ -234,3 +234,12 @@ test('only file changes or successful writes can show a local deliverable',()=>{
   groups.push(file('demo.html','delete'),row('assistant','index.html'));
   assert.equal(agentTurns(groups).last.product,undefined);
 });
+
+test('an earlier html artifact is not shown when the final reply delivers something else',()=>{
+  const artifact={type:'file_change',message:{fileChange:{filePath:'whale-breach/index.html',changeType:'create'}}};
+  const reply=(id,content)=>({type:'message',message:{id,role:'assistant',content}});
+  const silent=agentTurns([row('user','first'),artifact,reply('a1','成片已完成，见 whale_breach_1080p.mp4')]).last;
+  assert.equal(silent.product,undefined);
+  const named=agentTurns([row('user','first'),artifact,reply('a2','已生成 whale-breach/index.html')]).last;
+  assert.equal(named.product,'whale-breach/index.html');
+});
