@@ -135,7 +135,7 @@ try {
   await stop.waitFor();
   await transcript.getByText(/流式片段 0/).first().waitFor();
   const toolGroup = transcript.locator('.wb-tool-group').last();
-  await toolGroup.locator(':scope > button[aria-expanded]').click();
+  assert.equal(await toolGroup.locator(':scope > button[aria-expanded]').count(),0);
   await toolGroup.locator('.wb-tool-row').first().click();
   await toolGroup.locator('[data-shine-tool-detail]').first().waitFor();
   report.checks.toolDetailsDuringStreaming = true;
@@ -151,12 +151,20 @@ try {
   const before = await readAnchor();
   assert.ok(before.id);
   const beforeChunks = chunks;
+  // An occluded window throttles requestAnimationFrame to ~1s even when the main thread is idle,
+  // which used to look like a 700-900ms typing stall. Focus the window and also sample the
+  // event-loop delay through a MessageChannel, which is not tied to compositor vsync.
+  await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes('/renderer/index.html')) || BrowserWindow.getAllWindows()[0]; win?.show(); win?.focus(); });
   await composer.focus();
   await composer.evaluate(el => {
     window.__liveInputFrames = [];
+    window.__liveInputMacro = [];
     el.addEventListener('input', event => {
       const time = event.timeStamp;
       requestAnimationFrame(() => window.__liveInputFrames.push(performance.now() - time));
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => window.__liveInputMacro.push(performance.now() - time);
+      channel.port2.postMessage(0);
     });
   });
   const draft = 'typing through streaming output';
@@ -164,8 +172,11 @@ try {
   await until(() => chunks >= beforeChunks + 20, 'SSE continues while typing');
   assert.equal(await readComposer(), draft);
   await until(async () => await page.evaluate(() => window.__liveInputFrames.length) >= draft.length, 'input event frame samples');
+  await until(async () => await page.evaluate(() => window.__liveInputMacro.length) >= draft.length, 'input event macro samples');
   report.timings.inputEventToFrame = stats(await page.evaluate(() => window.__liveInputFrames));
+  report.timings.inputEventToMacrotask = stats(await page.evaluate(() => window.__liveInputMacro));
   assert.ok(report.timings.inputEventToFrame.p95Ms <= 120, `input event to frame is too slow: ${JSON.stringify(report.timings.inputEventToFrame)}`);
+  assert.ok(report.timings.inputEventToMacrotask.p95Ms <= 120, `input event handling is too slow: ${JSON.stringify(report.timings.inputEventToMacrotask)}`);
   const after = await readAnchor();
   report.reading = { before, after };
   assert.equal(after.id, before.id, 'streaming moved the visible message');
