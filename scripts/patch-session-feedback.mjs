@@ -55,7 +55,7 @@ function finalizeShineStoppedTurn(sessionId) {
   s=once(s,'    pushModel(draft?.model);','    pushModel(draft?.model);\n    pushModel(currentModel);');
   s=once(s,'  }, [currentProvider, initData?.model, draft?.model]);','  }, [currentProvider, initData?.model, draft?.model, currentModel]);');
   s=once(s,'        model: initData?.model || currentProvider?.defaultModel || "",','        model: currentModel,');
-  s=once(s,'          effectiveActive && wbRenderLiveSpinner(13, "wb-tool-active-spinner"),','          effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: "wb-tool-icon flex-shrink-0", "aria-hidden": true }),');
+  if (!s.includes('"data-shine-tool-flow": true')) s=once(s,'          effectiveActive && wbRenderLiveSpinner(13, "wb-tool-active-spinner"),' ,'          effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: "wb-tool-icon flex-shrink-0", "aria-hidden": true }),');
   s=once(s,'      wbRenderLiveSpinner(13),','      /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),');
   const anchor='function wbRenderLiveSpinner(size = 13.5, extraClass = "") {';
   if(!s.includes('function ShineStopButton(')) s=once(s,anchor,`function ShineStopButton({ onStop, label, title }) {

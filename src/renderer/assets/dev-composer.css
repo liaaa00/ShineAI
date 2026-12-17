@@ -650,8 +650,51 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
 [data-shine-composer-popover="model"] {
   padding: 6px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 3px;
+}
+
+/* Long model IDs must not determine the width of the other rows. */
+[data-shine-composer-popover="model"] > *,
+[data-shine-composer-popover="model"] [data-shine-model-option-section] :is(input, button, summary) {
+  min-width: 0;
+  max-width: 100%;
+}
+[data-shine-composer-popover="model"] summary > span:first-child {
+  white-space: nowrap;
+  flex: none;
+}
+[data-shine-composer-popover="model"] summary > span:last-child {
+  min-width: 0;
+  justify-content: flex-end;
+}
+[data-shine-composer-popover="model"] summary svg {
+  flex: none;
+}
+[data-shine-composer-popover="model"] .shine-model-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+[data-shine-model-option-section="model"] button > span:first-child {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+[data-shine-model-option-section="reasoning"] button {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  min-height: 26px;
+}
+[data-shine-composer-popover="model"] [data-shine-collaboration] > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 [data-shine-composer-popover="model"] summary,

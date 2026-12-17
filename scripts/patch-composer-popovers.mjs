@@ -64,6 +64,10 @@ function patchRemainingToolbarPopovers(source, newline) {
     if (start < 0 || start !== source.lastIndexOf(before)) throw new Error(`Composer toolbar popover anchor changed: ${before.slice(0, 120)}`);
     source = source.slice(0, start) + after + source.slice(start + before.length);
   };
+  // Keep positioning and the rendered width in sync; CSS caps it on narrow screens.
+  once('useToolbarPopoverStyle(modelPopoverOpen, modelBtnRef, 256)', 'useToolbarPopoverStyle(modelPopoverOpen, modelBtnRef, 336)');
+  once('jsxRuntimeExports.jsx("span", { className: "truncate", children: value }),\n        jsxRuntimeExports.jsx(ChevronRight, { size: 13, className: "shrink-0", "aria-hidden": true })',
+    'jsxRuntimeExports.jsx("span", { className: "shine-model-value", title: value, children: value }),\n        jsxRuntimeExports.jsx(ChevronRight, { size: 13, className: "shrink-0", "aria-hidden": true })');
   once(`ref: skillPopoverRef,\n            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",\n            style: skillPopoverStyle,`,
     `ref: skillPopoverRef,\n            role: "dialog",\n            "data-shine-composer-popover": "skill",\n            className: "py-1.5",\n            style: skillPopoverStyle,`);
   once(`ref: mcpPopoverRef,\n            className: "bg-bg-secondary border border-border rounded-lg shadow-lg py-1.5",\n            style: mcpPopoverStyle,`,

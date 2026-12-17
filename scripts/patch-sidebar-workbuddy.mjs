@@ -104,7 +104,7 @@ function patchChatWorkbuddyHooks(source) {
     'className: `w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors ${getHeaderClass(',
     'className: `wb-tool-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors ${getHeaderClass(',
     'tool row');
-  source = replaceOnce(source,
+  if (!source.includes('"data-shine-tool-flow": true')) source = replaceOnce(source,
     'className: `my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`',
     'className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false"',
     'tool group');

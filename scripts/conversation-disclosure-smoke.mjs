@@ -39,6 +39,11 @@ const FIXTURE = [
       { tool: 'Bash', input: { command: 'node scripts/export.mjs --out tmp' }, result: '导出完成' },
       { tool: 'Read', input: { file_path: 'fixture-project/tmp/out.pdf' }, result: '已读取 out.pdf' },
       { text: '导出成功，正在核对页数：' },
+      { tool: 'search_mcp_tools', input: {query:'web search'}, result: 'Tool execution error: Error: CallTool timed out after 15s for tool search_mcp_tools.', isError:true },
+      ...Array.from({length:16},(_,i)=>[
+        {text:`核验第 ${i+1} 项。`},
+        {tool:'Read',input:{file_path:`fixture/step-${i}.md`},result:`已核验 ${i+1}`}
+      ]).flat(),
       { tool: 'Bash', input: { command: 'pdfinfo tmp/out.pdf' }, pending: true },
     ],
   },
@@ -79,7 +84,7 @@ try {
     const messages = [];
     fixture.forEach((turn, t) => {
       // 结束轮放在 20 分钟前；进行中一轮从 3 分钟前开始，时间一直延续到现在。
-      const start = turn.live ? now - 180000 : now - 1200000;
+      const start = turn.live ? now - 420000 : now - 1200000;
       let at = start;
       const stamp = step => new Date(at += step).toISOString();
       messages.push({ id: `u-${t}`, sessionId: id, role: 'user', content: turn.prompt, timestamp: stamp(0) });
@@ -112,7 +117,7 @@ try {
   const transcript = page.locator('[data-shine-transcript]:visible');
   await transcript.waitFor();
   const prompt = transcript.locator('.wb-user-bubble').first();
-  const tool = transcript.locator('.wb-tool-group[data-failed="true"] > button').first();
+  const tool = transcript.locator('[data-tool-use-id="tool-1-1"] .wb-tool-row');
   await prompt.waitFor();
   await tool.waitFor();
   const style = await page.locator('link[href="./assets/dev-conversation.css"]').evaluate(el => Boolean(el.sheet));
@@ -128,25 +133,30 @@ try {
   await positions();
   const corner = await prompt.evaluate(el => getComputedStyle(el).borderBottomRightRadius);
   assert.equal(corner, '0px');
-  const firstTurn = transcript.locator('[data-shine-turn-marker]').first();
-  const turn = firstTurn.getByRole('button', { name: /^用时/ });
+  const turn = transcript.locator('button.sa-summary[data-shine-turn-marker]').first();
+  assert.equal(await turn.getAttribute('aria-expanded'), 'true');
+  assert.doesNotMatch(await turn.innerText(), /内部编号/);
+  const longRows = transcript.locator('[data-tool-use-id^="tool-1-"] .wb-tool-row');
+  assert.equal(await longRows.count(),21);
+  assert.equal(await longRows.locator('[data-running=true]').count(),1);
+  assert.equal(await transcript.locator('.wb-tool-group > button,[data-testid="wb-live-window-fold"],.sa-plan').count(),0);
+  assert.doesNotMatch((await longRows.allTextContents()).join(' '),/search_mcp_tools|node scripts|EACCES|RUN|pdfinfo/);
+  assert.match(await longRows.filter({hasText:'查找可用工具'}).innerText(),/失败.*超时/);
+  assert.equal(await transcript.locator('[data-shine-tool-detail]').count(),0);
+  await turn.press('Enter');
   assert.equal(await turn.getAttribute('aria-expanded'), 'false');
-  assert.doesNotMatch(await firstTurn.innerText(), /内部编号/);
+  assert.equal(await longRows.count(),21);
+  assert.equal(await transcript.locator('[data-tool-use-id^="tool-0-"]').count(),0);
   assert.equal(await transcript.getByText('我先确认第 4 节里内部编号出现的位置：', { exact: true }).count(), 0);
   assert.equal(await code.isVisible(), true);
   await transcript.screenshot({ path: path.join(output, 'collapsed-turn.png') });
   await turn.press('Enter');
   assert.equal(await turn.getAttribute('aria-expanded'), 'true');
   await transcript.getByText('我先确认第 4 节里内部编号出现的位置：', { exact: true }).waitFor();
-  const groups = transcript.locator('.wb-tool-group');
-  const firstGroup = groups.first();
-  const groupToggle = firstGroup.locator('button[aria-expanded]').first();
-  assert.equal(await groupToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await transcript.locator('[data-tool-use-id^="tool-0-"] .wb-tool-row').count(),5);
   await positions();
   await transcript.screenshot({ path: path.join(output, 'expanded-turn.png') });
-  const multiGroup = groups.filter({ hasText: /查看文件、定位代码/ }).first();
-  await multiGroup.locator('button[aria-expanded]').first().click();
-  const steps = multiGroup.locator('[data-shine-tool-steps]');
+  const steps = transcript.locator('[data-shine-tool-steps]').filter({has:page.locator('[data-tool-use-id="tool-0-3"]')});
   await steps.waitFor();
   assert.equal(await steps.locator('.wb-tool-row[aria-expanded="false"]').count(), 2);
   assert.equal(await steps.locator('[data-shine-tool-detail]').count(), 0);
@@ -160,12 +170,16 @@ try {
   await transcript.screenshot({ path: path.join(output, 'tool-detail.png') });
   await tool.click();
   assert.equal(await tool.getAttribute('aria-expanded'), 'true');
-  const failedGroup = transcript.locator('.wb-tool-group[data-failed="true"]').first();
-  const failStep = failedGroup.locator('.wb-tool-row').first();
-  assert.equal(await failStep.getAttribute('aria-expanded'), 'false');
-  assert.match(await failStep.innerText(), /失败/);
-  await failStep.click();
-  assert.match(await failedGroup.locator('[data-shine-tool-detail]').innerText(), /EACCES/);
+  assert.match(await tool.innerText(), /失败/);
+  const failedDetail = transcript.locator('[data-tool-use-id="tool-1-1"] [data-shine-tool-detail]');
+  assert.match(await failedDetail.innerText(), /EACCES/);
+  assert.match(await failedDetail.innerText(), /node scripts\/export\.mjs/);
+  assert.equal(await step.getAttribute('aria-expanded'),'true');
+  const lookup = longRows.filter({hasText:'查找可用工具'});
+  await lookup.press('Enter');
+  assert.equal(await transcript.locator('[data-shine-tool-detail]').filter({hasText:'CallTool timed out after 15s'}).count(),1);
+  await lookup.press('Enter');
+  assert.equal(await transcript.locator('[data-shine-tool-detail]').count(),2);
   await transcript.locator('[data-testid="live-process-tip"], [data-testid="waiting-model-placeholder"]').waitFor();
   await tool.scrollIntoViewIfNeeded();
   await transcript.screenshot({ path: path.join(output, 'failure-detail.png') });
@@ -176,7 +190,7 @@ try {
   assert.ok(geometry.scroll <= geometry.client + 1, JSON.stringify(geometry));
   assert.equal(await composer.isVisible(), true);
   await transcript.screenshot({ path: path.join(output, 'narrow.png') });
-  console.log(JSON.stringify({ output, corner, geometry, turnExpanded: true, failureExpanded: true, composerVisible: true }));
+  console.log(JSON.stringify({ output, corner, geometry, visibleLiveSteps:await longRows.count(), turnExpanded:true, failureExpanded:true, timeoutDetails:true, composerVisible:true }));
 } catch (error) {
   console.error('preview failed:', error.stack || error);
   process.exitCode = 1;

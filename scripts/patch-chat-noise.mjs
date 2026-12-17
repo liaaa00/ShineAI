@@ -3,10 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 对话区信息降噪：让过程信息的呈现与 WorkBuddy 对齐。
-//   1. 收起态的工具组摘要改成「动词 + 目标」（如「修改、运行校验：a.ts」），
-//      不再显示「已运行 N 个操作」这类聚合计数，也不再拼接「工具名(次数)」chip；
-//   2. 弱过程旁白（很短的进度叙述）不再单独成行，避免同一轮反复出现灰字；
-//   3. 我加的运行状态条不再与工具组摘要重复计数，改为只显示当前阶段与用时。
+//   工具组只负责配对调用和结果。逐条显示操作，原始命令与输出由用户按行展开。
+//   保留过程旁白、真实任务计划和最终答复；仅手动收起已结束轮次。
 // 只改展示层，不改数据来源、状态判定与任何消息内容。
 
 function replaceOnce(source, before, after, label) {
@@ -16,14 +14,41 @@ function replaceOnce(source, before, after, label) {
   return source.replace(before, after);
 }
 
+function section(source, start, end, transform) {
+  const left = source.indexOf(start);
+  const right = source.indexOf(end, left + start.length);
+  if (left < 0 || right < 0 || left !== source.lastIndexOf(start)) throw Error('Chat step anchor changed: ' + start);
+  return source.slice(0, left) + transform(source.slice(left, right)) + source.slice(right);
+}
+
+// Keep the existing input/result pairing and image extraction. Only an individual
+// tool card owns a disclosure; a group is a layout boundary, not another button.
+function patchStepList(source) {
+  const start = source.includes('function getCollapsedLiveSummary(operations, effectiveActive) {')
+    ? 'function getCollapsedLiveSummary(operations, effectiveActive) {' : 'const ToolOperationGroup = React$1.memo(function ToolOperationGroup2(';
+  return section(source, start, 'ToolOperationGroup.displayName = "ToolOperationGroup";', previous => {
+    const images = previous.indexOf('  const groupImages = reactExports.useMemo(');
+    const end = previous.indexOf('  }, [operations]);', images);
+    if (images < 0 || end < 0 || !previous.includes('aggregateOperations(messages2)')) throw Error('Tool group body changed');
+    const extract = previous.slice(images, end + '  }, [operations]);'.length);
+    return `const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages: messages2, isActive: isActive2, isSessionStreaming, backgroundReveal }) {
+  const operations = reactExports.useMemo(() => aggregateOperations(messages2), [messages2]);
+  const annotatedOperations = reactExports.useMemo(() => operations.map((op, idx) => op.result?.isError ? { ...op, outcomeStatus: classifyOperationOutcome(op, idx, operations) } : op), [operations]);
+  const failed = annotatedOperations.filter(op => op.outcomeStatus === "failed").length;
+  const allFailed = failed > 0 && failed === operations.length;
+${extract}
+  if (!operations.length) return null;
+  return jsxRuntimeExports.jsxs("div", { className: "wb-tool-group", "data-shine-tool-flow": true,
+    "data-failed": failed > 0 ? "true" : "false", "data-all-failed": allFailed ? "true" : "false", children: [
+    jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, children: annotatedOperations.map((operation) => jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id)) }),
+    groupImages.length > 0 && jsxRuntimeExports.jsx("div", { className: "wb-tool-group-images", children: jsxRuntimeExports.jsx(ChatToolResultImages, { paths: groupImages }) })
+  ] });
+});
+`;
+  });
+}
+
 export function patchChatNoiseRenderer(source) {
-  // 1. 收起态摘要：WorkBuddy 用「动词 + 目标」概括一轮操作，
-  //    例如「修改、运行校验：chat-noise-preview.mjs」，不再显示聚合计数。
-  // 第 7 步会再把这段换成一行摘要；已换过则跳过，保持可重放。
-  if (!source.includes('return toolSegment.text;')) source = replaceOnce(source,
-    '    const parts = [t2("toolGroup.ranOperations", { count: toolCount })];\n    if (failedCount > 0) parts.push(t2("toolGroup.failedCount", { count: failedCount }));\n    if (pendingCount > 0) parts.push(t2("toolGroup.pendingCount", { count: pendingCount }));\n    if (completedDuration) parts.push(completedDuration);\n    return parts.join(" · ");',
-    '    const parts = [];\n    const groupSummary = describeToolGroup(operations);\n    if (groupSummary) parts.push(groupSummary);\n    if (failedCount > 0) parts.push(t2("toolGroup.failedCount", { count: failedCount }));\n    if (pendingCount > 0) parts.push(t2("toolGroup.pendingCount", { count: pendingCount }));\n    if (completedDuration) parts.push(completedDuration);\n    return parts.join(" · ");',
-    'tool group summary label');
 
   // 依赖注入：摘要生成函数来自可读扩展。
   // 后续步骤会扩展这条 import；已存在任何来自该模块的 import 就跳过。
@@ -33,7 +58,7 @@ export function patchChatNoiseRenderer(source) {
     'tool summary import');
 
   // 2. 旧版曾在未展开时隐藏短过程旁白。WorkBuddy 进行中会完整显示「说一句、做一步」，
-  //    结束轮已由折叠逻辑整体收起，因此这里撤销旧注入（兼容已打过旧补丁的 bundle）。
+  //    撤销旧注入，兼容已打过旧补丁的 bundle。
   const narrationGuard = '\n                      if (turnCollapseData?.collapseHeaders.has(gKey) && !expandedTurns.has(turnCollapseData.collapseHeaders.get(gKey).turnId) && group2.type === "message" && group2.message?.role === "assistant" && (isWeakProcessNarration(group2.message) || isProcessOnlyAssistantMessage(group2.message))) return elements;';
   if (source.split(narrationGuard).length > 2) throw Error('Chat noise anchor "process narration guard" matched more than once');
   source = source.replace(narrationGuard, '');
@@ -57,14 +82,14 @@ export function patchChatNoiseRenderer(source) {
   }
 
   // 4. 工具行严格夹在正文之间：被正文（包括简短过程叙述）隔开的工具不再合并成一块，
-  //    只有中间没有任何消息的连续工具才合成一行。
+  //    相邻工具也各自显示一行。
   source = replaceOnce(source,
     'if (candidate.type !== "message" || !isBridgeableProcessAssistantMessage(candidate.message)) break;',
     'break; /* wb-no-bridge-merge: 任何消息都打断合并 */ if (candidate.type !== "message" || !isBridgeableProcessAssistantMessage(candidate.message)) break;',
     'no merge across narration');
 
   // 5. 进行中的一轮完整展示「正文 / 工具行」交替的过程，与 WorkBuddy 一致；
-  //    结束后仍整轮折叠成一行。
+  //    结束后只响应用户的手动收起。
   source = replaceOnce(source,
     '    if (lightCollapseLastTurn) {\n',
     '    if (lightCollapseLastTurn) continue; /* wb-show-live-turn */\n    if (lightCollapseLastTurn) {\n',
@@ -92,26 +117,41 @@ export function patchChatNoiseRenderer(source) {
     'if (msg.role === "assistant" && isThinkingOnlyAssistantMessage(msg)) {\n                        return elements;\n                      }',
     'if (msg.role === "assistant" && hideOpenAiThinking && isThinkingOnlyAssistantMessage(msg)) {\n                        return elements;\n                      }',
     'render thinking-only steps in non-openai sessions');
+  // Only the conversation labels change; the model's reasoning control is separate.
   source = replaceOnce(source,
-    '  thinkingProcess: "思考过程",',
-    '  thinkingProcess: "深度思考",',
-    'thinking label zh');
-  source = replaceOnce(source,
-    '  systemNote: "系统说明",\n  thinking: "思考中",',
-    '  systemNote: "系统说明",\n  thinking: "深度思考",',
-    'live thinking label zh');
+    source.includes('  thinkingProcess: "深度思考",') ? '  thinkingProcess: "深度思考",' : '  thinkingProcess: "思考过程",',
+    '  thinkingProcess: "分析详情",', 'thinking label zh');
+  const livePrefix = '  systemNote: "系统说明",\n  thinking: ';
+  source = replaceOnce(source, livePrefix + (source.includes(livePrefix + '"深度思考",') ? '"深度思考",' : '"思考中",'),
+    livePrefix + '"分析详情",', 'live thinking label zh');
+  if (source.includes('const [thinkingFolded, setThinkingFolded]')) {
+    source = replaceOnce(source, 'const [thinkingFolded, setThinkingFolded] = reactExports.useState(false);',
+      'const [thinkingFolded, setThinkingFolded] = reactExports.useState(true);', 'collapse new messages');
+    source = replaceOnce(source, 'durationMs, initialExpanded = true }) => {',
+      'durationMs, initialExpanded = false }) => {', 'collapse history');
+    source = source.replace('// Fold state for the live "深度思考" block while reasoning is still streaming.', '// Analysis details are opt-in for each message.')
+      .replace('// the body stays visible by default but can be folded at any time.', '// keep it out of the transcript until explicitly opened.');
+    source = replaceOnce(source, '    const canFold = Boolean(liveThinkingText);',
+      '    if (!liveThinkingText) return null;\n    const canFold = Boolean(liveThinkingText);', 'no empty analysis disclosure');
+    source = replaceOnce(source, '          "aria-expanded": canFold ? !thinkingFolded : void 0,',
+      '          "aria-expanded": canFold ? !thinkingFolded : void 0,\n          title: thinkingElapsed > 0 ? t2("bubble.thoughtFor", { duration: elapsedLabel }) : void 0,', 'analysis duration tooltip');
+    source = source.replace(`            thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
+              "· ",
+              elapsedLabel
+            ] }),
+`, '');
+    source = replaceOnce(source, '        onClick: () => setExpanded(!expanded),\n        title: durationLabel ?',
+      '        onClick: () => setExpanded(!expanded),\n        "aria-expanded": expanded,\n        title: durationLabel ?', 'history disclosure state');
+  }
   if (!source.includes('wb-thinking-live')) {
     source = replaceOnce(source,
 `      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-1.5 h-1.5 rounded-full bg-accent-purple/80 animate-pulse" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("bubble.thinking") }),`,
-`      wbRenderLiveSpinner(13),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),`,
+`      /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),`,
       'live thinking no purple dot');
-  } else if (!source.includes('wb-thinking-live wb-shimmer-text')) {
-    source = replaceOnce(source,
-      '      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),',
-      '      wbRenderLiveSpinner(13),\n      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),',
-      'live thinking spinner and shimmer');
+  } else {
+    source = source.replace('className: "wb-thinking-live wb-shimmer-text"', 'className: "wb-thinking-live"');
   }
   if (!source.includes('wb-thinking-block')) {
     source = replaceOnce(source,
@@ -227,58 +267,9 @@ export function patchChatNoiseRenderer(source) {
     '  const { products, totalFiles, totalAdditions, totalDeletions, status: status2 } = summary2;\n  if (totalFiles < 1 || status2 === "streaming") return null;',
     'hide redundant streaming turn product summary');
 
-  // 7. 工具行：「图标 + 动作 目标」一行灰字，不带耗时与计数；进行中写作「正在…」；
-  //    失败行换成红色标记。
-  //    插在后台补丁的 useEffect 之后，避免夹在它的锚点中间导致该补丁重复注入。
-  if (!source.includes('const waitingPlaceholder = (() => {')) source = replaceOnce(source,
-    '  reactExports.useEffect(()=>{if(backgroundReveal?.toolUseId && operations.some(op=>op.toolUseId===backgroundReveal.toolUseId))setExpanded(true);},[backgroundReveal,operations]);\n',
-    '  reactExports.useEffect(()=>{if(backgroundReveal?.toolUseId && operations.some(op=>op.toolUseId===backgroundReveal.toolUseId))setExpanded(true);},[backgroundReveal,operations]);\n  const toolSegment = reactExports.useMemo(() => summarizeToolSegment(operations), [operations]);\n  const ToolSegmentIcon = toolSegment.failed > 0 ? CircleAlert : ({ read: FileText, search: FolderOpen, research: Globe, modify: Pencil, command: SquareTerminal, diagnostics: Wrench, plan: ListTodo, collab: Users, external: Plug })[toolSegment.group] || Wrench;\n',
-    'tool segment state');
-  source = replaceOnce(source,
-    '    if (effectiveActive) {\n      const activeName',
-    '    if (effectiveActive) return runningToolSummary(toolSegment.text); /* wb-tool-line */\n    if (effectiveActive) {\n      const activeName',
-    'running tool line');
-  source = replaceOnce(source,
-    '    const parts = [];\n    const groupSummary = describeToolGroup(operations);\n    if (groupSummary) parts.push(groupSummary);\n    if (failedCount > 0) parts.push(t2("toolGroup.failedCount", { count: failedCount }));\n    if (pendingCount > 0) parts.push(t2("toolGroup.pendingCount", { count: pendingCount }));\n    if (completedDuration) parts.push(completedDuration);\n    return parts.join(" · ");',
-    '    return toolSegment.text;',
-    'settled tool line');
-  if (!source.includes('"data-failed": toolSegment.failed > 0 ? "true" : "false"')) {
-    source = replaceOnce(source,
-      'wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", children: [',
-      'wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
-      'tool line failed flag');
-  }
-  if (!source.includes('wb-tool-icon')) {
-    source = replaceOnce(source,
-      '/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/60 flex-shrink-0 opacity-70 group-hover:opacity-100", children: expanded ? "▼" : "▶" }),',
-      '!effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${toolSegment.failed > 0 ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),',
-      'tool line icon');
-  }
-  if (!source.includes('wb-tool-failed')) {
-    source = replaceOnce(source,
-      '          hasError && !isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-red/80 flex-shrink-0", children: "ERROR" }),\n          isMixedState && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-accent-yellow/80 flex-shrink-0", children: "MIXED" })',
-      '          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` })',
-      'tool line failure mark');
-  }
-
-  if (!source.includes('wb-tool-active-spinner') && !source.includes('function ShineStopButton(')) {
-    source = replaceOnce(source,
-      '"data-expanded": expanded ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
-      '"data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", children: [',
-      'tool line active flag');
-    source = replaceOnce(source,
-      '          effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-2 h-2 border border-text-muted/50 border-t-transparent rounded-full animate-spin flex-shrink-0" }),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted flex-shrink-0 truncate", children: summaryLabel2 }),',
-      '          effectiveActive && wbRenderLiveSpinner(13, "wb-tool-active-spinner"),\n          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-caption text-text-muted flex-shrink-0 truncate${effectiveActive ? " wb-shimmer-text" : ""}`, children: summaryLabel2 }),',
-      'tool line refined spinner and shimmer');
-  }
-
-  // 7.1 标题行末尾的折叠箭头：WorkBuddy 的「运行命令 ˅」在文字右侧有个细箭头，
-  //     展开时朝上、收起时朝下。上游用 ▼/▶ 文字符号，这里换成 SVG 箭头并加过渡。
-  if (!source.includes('wb-tool-caret')) {
-    source = replaceOnce(source,
-      '          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` })',
-      '          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-tool-failed text-tiny text-accent-red flex-shrink-0", children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` }),\n          /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })',
-      'tool line caret');
+  // 7. 老版本上的工具组会被逐行视图整体替换，不再挂载组级计时器和摘要。
+  if (!source.includes('"data-shine-tool-flow": true')) {
+    source = patchStepList(source);
   }
 
   // 7.2 工具行的 emoji 图标（📖🔎💻◇🧰）换成正交线性图标。
@@ -338,7 +329,7 @@ export function patchChatNoiseRenderer(source) {
       'tool row icon');
   }
 
-  // 8. 运行态等待占位、底部常驻动态执行条 & 超长步骤滑动窗口收拢（WorkBuddy 极简克制风）。
+  // 8. 运行态等待占位与底部常驻动态执行条。
   //    - 首包到达前：显示「已处理 Xs」+「⟳ 等待模型响应 · Xs  |  沉稳状态说明」。
   //    - 进入生成/工具执行后：底部常驻显示「⟳ 正在xxx · 1m 24s  |  实用贴士」，带旋转刷新环与柔和文字流光；一旦本轮结束/报错/停止立即收起。
   const nextWaitingBlock = `  const waitingPlaceholder = (() => {
@@ -407,14 +398,7 @@ export function patchChatNoiseRenderer(source) {
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-bar", "aria-hidden": true }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-live-tip-hint", children: tips[tipIndex % tips.length] })
     ] }, "live-process-tip");
-  })();
-  const liveProcessWindow = reactExports.useMemo(
-    () => settings3.collapseProcessMessages ? computeLiveProcessWindow(displayMessageGroups, {
-      isLive: Boolean(isStreaming || sessionLive || statusLive),
-      expandedTurns
-    }) : null,
-    [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, statusLive, expandedTurns]
-  );`;
+  })();`;
 
   if (source.includes('const waitingPlaceholder = (() => {')) {
     const wStart = source.indexOf('  const waitingPlaceholder = (() => {');
@@ -423,18 +407,21 @@ export function patchChatNoiseRenderer(source) {
     if (wStart >= 0 && wEnd > wStart && existingBlock !== nextWaitingBlock && !existingBlock.includes('formatTransientRecoveryLabel(')) {
       source = source.slice(0, wStart) + nextWaitingBlock + source.slice(wEnd);
     }
-  } else {
+  } else if (!source.includes('const agentStatusPlaceholder = (() => {')) {
     source = replaceOnce(source,
       '  const turnStartGroupIndex = reactExports.useMemo(',
       nextWaitingBlock + '\n  const turnStartGroupIndex = reactExports.useMemo(',
       'waiting placeholder memo');
   }
 
-  // 8.1 超长运行轮次的滑动收拢提示条与早期已完成步骤隐藏。
-  source = replaceOnce(source,
-    '                      if (turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;',
-    '                      if (turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;\n                      if (liveProcessWindow?.anchorKey === gKey) {\n                        const zhFold = instance.language.startsWith("zh");\n                        const foldLabel = liveProcessWindow.expanded ? (zhFold ? `收起前 ${liveProcessWindow.foldedCount} 步` : `Collapse ${liveProcessWindow.foldedCount} earlier steps`) : (zhFold ? `已完成前 ${liveProcessWindow.foldedCount} 步` : `Completed ${liveProcessWindow.foldedCount} earlier steps`);\n                        elements.push(/* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `wb-live-window-fold ${processRowIndent}`, "data-testid": "wb-live-window-fold", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-expanded": liveProcessWindow.expanded ? "true" : "false", onClick: () => handleToggleTurnCollapse(liveProcessWindow.turnId), className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: foldLabel }), /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: liveProcessWindow.expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })] }) }, `live-window-fold-${liveProcessWindow.turnId}`));\n                      }\n                      if (liveProcessWindow?.hiddenKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;',
-    'live process sliding window');
+  // Upgrade the old sliding window without changing the history paging boundary.
+  if (source.includes('  const liveProcessWindow = reactExports.useMemo(')) {
+    source = section(source, '  const liveProcessWindow = reactExports.useMemo(', '  const turnStartGroupIndex = reactExports.useMemo(', () => '');
+  }
+  if (source.includes('if (liveProcessWindow?.anchorKey === gKey)')) {
+    source = section(source, 'if (liveProcessWindow?.anchorKey === gKey)', 'if (group2.type === "tool_group")', () => '');
+  }
+  source = source.replace('formatCompactFileChangePath, computeLiveProcessWindow, ', 'formatCompactFileChangePath, ');
 
   // 占位渲染在对话流末尾（flatMap 之后、子任务列表之前）。
   if (!source.includes('\n                  waitingPlaceholder,')) source = replaceOnce(source,
@@ -442,7 +429,134 @@ export function patchChatNoiseRenderer(source) {
     '                      return elements;\n                    })\n                  ] }),\n                  waitingPlaceholder,\n                  /* @__PURE__ */ jsxRuntimeExports.jsx(\n                    SubAgentRoster,',
     'waiting placeholder render');
 
+  return patchStepRows(patchTurnDisclosure(patchAgentPresentation(source)));
+}
+
+function patchStepRows(source) {
+  if (source.includes('const stepTitle = stepLabel(')) return source;
+  source = source.replace(/^import \{ [^\n]+ \} from "\.\/dev-tool-summary\.mjs";$/m,
+    'import { classifyOperationOutcome, parseStepInput, stepLabel, stepFailureLabel, formatCompactFileChangePath, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";');
+  source = section(source, 'function mergeToolInputs(...inputs) {', 'function buildSummary({', block => block.replace('...current\n', '...parseStepInput(current)\n'));
+  source = section(source, 'const ToolUseCard = ({', 'const CopyAllButton =', card => {
+    const swap = (from, to) => { card = replaceOnce(card, from, to, 'individual tool details'); };
+    swap('compact = false, backgroundReveal }) => {', 'compact = false, backgroundReveal, stepLive = true }) => {');
+    swap('const isHardError = Boolean(isError && effectiveOutcome === "failed");', 'const isHardError = Boolean(isError && (backgroundJob || effectiveOutcome === "failed"));');
+    card = section(card, '  const activityTool =', '  const showHumanToolLabel =', () => '');
+    card = section(card, '  const summary2 = reactExports.useMemo(', '  const displayResult =', () => `  const stepZh = instance.language.startsWith("zh");
+  const stepTitle = stepLabel(effectiveToolName, effectiveToolInput, stepZh, { fileLink: !!filePath, fallback: showHumanToolLabel ? style2.label : "" });
+  const awaitingResult = !backgroundJob && (isPending || isStreamingResult);
+  const resultText = effectiveToolResult || resolvedOperation.result?.content || resolvedOperation.liveResult?.content || "";
+`);
+    swap('truncateToolOutput(effectiveToolResult, isStreamingResult ? 16e3 : 12e3),\n    [effectiveToolResult, isStreamingResult]', 'truncateToolOutput(String(resultText), isStreamingResult ? 16e3 : 12e3),\n    [resultText, isStreamingResult]');
+    card = card.replace('  const latestStream = effectiveOutputs[effectiveOutputs.length - 1]?.stream;\n', '');
+    card = card.replace('  reactExports.useEffect(() => {\n    if (isHardError && !compact) {\n      setExpanded(true);\n    }\n  }, [compact, isHardError]);\n', '');
+    card = section(card, '          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny", children: expanded ? "▼" : "▶" })', '          /* @__PURE__ */ jsxRuntimeExports.jsx(wbToolIcon,', () => '');
+    card = section(card, '          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `wb-tool-row-label', '            /* @__PURE__ */ jsxRuntimeExports.jsx(\n              "span",', () => `          jsxRuntimeExports.jsx("span", { className: "wb-tool-row-label truncate", children: stepTitle }),
+          filePath && jsxRuntimeExports.jsx("span", { className: "wb-tool-file truncate", children:
+`);
+    card = section(card, '            ),\n            effectiveSummary2 &&', '          isHtmlFile && filePath &&', () => `            ) }),
+`);
+    card = section(card, '          latestStream && isStreamingResult', '          isResult && isError && effectiveOutcome === "benign_miss"', () => `          awaitingResult && jsxRuntimeExports.jsx("span", { className: "shine-step-state text-tiny", "data-running": stepLive, children: stepLive ? (stepZh ? "执行中" : "Running") : (stepZh ? "未返回结果" : "No result") }),
+          isResult && isHardError && jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: stepFailureLabel(resultText,stepZh) }),
+`);
+    card = card.replace('isPending && !hasLiveOutput && !hasFinalResult &&', 'stepLive && isPending && !hasLiveOutput && !hasFinalResult &&');
+    card = card.replace('jsxRuntimeExports.jsx(CopyAllButton, { text: effectiveToolResult })','jsxRuntimeExports.jsx(CopyAllButton, { text: String(resultText) })');
+    return card;
+  });
+  // There is no longer a collapsed tool group for the optional output preview.
+  const livePreview = source.indexOf('title: t2("general.settings.showLiveToolPreview.title")');
+  if (livePreview !== -1) {
+    const row = '      /* @__PURE__ */ jsxRuntimeExports.jsx(\n        SettingRow,';
+    const left = source.lastIndexOf(row, livePreview), right = source.indexOf(row, livePreview);
+    if (left < 0 || right < 0 || right - left > 1200) throw Error('Live preview preference moved');
+    source = source.slice(0,left) + source.slice(right);
+  }
   return source;
+}
+
+function patchTurnDisclosure(source) {
+  if (source.includes('const [turnOpenOverrides, setTurnOpenOverrides]')) return source;
+  const swap = (from, to) => { source = replaceOnce(source, from, to, 'manual turn disclosure'); };
+  swap('import { agentTurns, createAgentUI }', 'import { agentTurns, createAgentUI, turnInitiallyOpen }');
+  swap('const [expandedTurns, setExpandedTurns] = reactExports.useState(() => /* @__PURE__ */ new Set());', 'const [turnOpenOverrides, setTurnOpenOverrides] = reactExports.useState(() => new Map());');
+  swap('setExpandedTurns(/* @__PURE__ */ new Set());', 'setTurnOpenOverrides(new Map());');
+  swap('setExpandedTurns(prev=>new Set([...prev,turnId]))', 'setTurnOpenOverrides(prev=>new Map(prev).set(turnId,true))');
+  swap('isStreaming, expandedTurns, sessionLive = false', 'isStreaming, turnOpenOverrides, sessionLive = false');
+  swap('      expandedTurns,\n      sessionLive,', '      turnOpenOverrides,\n      sessionLive,');
+  swap('statusLive, expandedTurns, turnDurationMetaByMessageId', 'statusLive, turnOpenOverrides, turnDurationMetaByMessageId');
+  swap('const isExpanded = hasCollapsibleContent && expandedTurns.has(turn.turnId);', 'const isExpanded = hasCollapsibleContent && (turnOpenOverrides.get(turn.turnId) ?? turnInitiallyOpen(turnGroups, turnToolSummaries?.[turn.userGroupIdx >= 0 ? turn.turnId : "__orphan__"]));');
+  source = source.replace('    continue; /* ag2-keep-progress-visible */\n', '');
+  source = section(source, '  const handleToggleTurnCollapse = reactExports.useCallback(', '  const approxTokenCount =', () => `  const handleToggleTurnCollapse = reactExports.useCallback((turnId, wasOpen) => {
+    setTurnOpenOverrides(previous => new Map(previous).set(turnId, !wasOpen));
+    if (!wasOpen) void conversationPaging.loadTurn(sessionId, turnId.startsWith("orphan-") ? "__orphan__" : turnId);
+  }, [sessionId]);
+`);
+  swap('const agentOpen = !canFoldAgent || expandedTurns.has(agentTurn.id);', 'const agentOpen = !canFoldAgent || (turnOpenOverrides.get(agentTurn.id) ?? agentTurn.defaultOpen);');
+  swap('toggle:()=>handleToggleTurnCollapse(agentTurn.id)', 'toggle:()=>handleToggleTurnCollapse(agentTurn.id, agentOpen)');
+  swap('() => handleToggleTurnCollapse(collapseHeader.turnId)', '() => handleToggleTurnCollapse(collapseHeader.turnId, collapseHeader.expanded)');
+  source = section(source, '                      if (!agentFinal && agentTurn?.steps.length && agentTurn.planOnly.has(group2))', '                      if (!agentTurn && showCollapseHeader && collapseHeader)', () => `                      if (!agentOpen && group2 !== agentTurn.answer && !backgroundResults.preservedAnswers.has(group2.message?.id) && !backgroundResults.byAnswer.has(group2.message?.id) &&
+                          (group2.type === "tool_group" || group2.type === "file_change" || group2.message?.role === "assistant" && !group2.message.attachments?.length && !group2.message.isError)) return elements;
+`);
+  swap('if (turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;', 'if (!agentTurn && turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;');
+  swap('isActive: group2.isActive && isStreaming,\n                              isSessionStreaming: isStreaming,', 'isActive: group2.isActive && isStreaming && (agentTurn ? !agentFinal : idx === arr.length - 1),\n                              isSessionStreaming: isStreaming,');
+  for (const [from,to] of [
+    ['折叠 AI 思考和工具调用过程','允许手动收起执行过程'], ['每轮 AI 回复中的思考和工具调用默认收起，只显示最终总结','执行步骤默认展开，任务结束后可整轮收起。分析详情和工具输出默认隐藏。'], ['折叠过程消息','手动收起执行过程'],
+    ['Collapse AI Thinking & Tool Calls','Allow collapsing completed turns'], ['Automatically collapse intermediate thinking and tool call steps after each turn completes, showing only the final summary.','Actions stay visible until collapsed. Analysis and tool output start closed.'], ['Collapse Process Messages','Manual turn folding']
+  ]) source = source.replace(from, to);
+  return source;
+}
+
+function patchActivity(source) {
+  // Upgrade bundles that used recent tool receipts as a substitute for the task plan.
+  source = source.replace('agentOpen && (agentTurn?.steps.length || agentTurn?.progress.length) && agentTurn.anchor', 'agentOpen && agentTurn?.steps.length && agentTurn.anchor');
+  source = source.replace(/activityTitle: agentTurn\?\.[^\n]*? : null, isActive: group2\.isActive && isStreaming,/, 'isActive: group2.isActive && isStreaming,');
+  if (source.includes('const stepTitle = stepLabel(')) return source;
+  const swap = (a,b) => { source = replaceOnce(source,a,b,'tool details'); };
+  swap('const showHumanToolLabel = humanInfo.kind',`const activityTool = String(effectiveToolName || '').split('__').pop().toLowerCase();
+  const toolLookup = /^(toolsearch|tool_search)$/.test(activityTool);
+  const showHumanToolLabel = humanInfo.kind`);
+  swap('children: showHumanToolLabel ? style2.label : effectiveToolName || style2.label', 'children: toolLookup ? (document.documentElement.lang.startsWith("en") ? "Find tools" : "查找可用工具") : showHumanToolLabel ? style2.label : effectiveToolName || style2.label');
+  swap('] }) : effectiveSummary2 })', `] }) : toolLookup || (activityTool === 'search_skills' && /^[\\s[\\]{}]*$/.test(effectiveSummary2)) ? null : effectiveSummary2 })`);
+  return source;
+}
+
+function patchAgentPresentation(source) {
+  if (source.includes('const agentView = reactExports.useMemo(')) return patchActivity(source);
+  const after = (anchor, block) => { source = replaceOnce(source,anchor,anchor+'\n'+block,'agent presentation'); };
+  source = 'import { agentTurns, createAgentUI } from "./dev-agent-presentation.mjs";\n' + source;
+  after('  }, [displayMessageGroups, visibleGroupCount, turnStartGroupIndex]);', `  const AgentUI = reactExports.useMemo(() => createAgentUI({ React: reactExports, icons: { ListChecks, Check, CircleCheck, CircleAlert, ChevronRight, FolderOpen, FileCode }, openProduct, resolvePath: resolvePathWithSession, context: getCurrentFileManagerContext }), []);
+  const agentBusy = pendingPermission || pendingAskQuestion || pendingPlanApproval || hasActiveAgents || backgroundJobs?.some(j => j.sessionId === sessionId && j.status === "running");
+  const agentView = reactExports.useMemo(() => agentTurns(visibleMessageWindow.groups, {
+    live: liveFooterState.liveFooterActive, waiting: agentBusy, status: status2, summaries: pagingMeta.summaries, todos: liveTodos
+  }), [visibleMessageWindow.groups, liveFooterState.liveFooterActive, agentBusy, status2, pagingMeta.summaries, liveTodos]);
+  const waitingPlaceholder = agentView.last && !liveFooterState.liveFooterActive ? null : agentStatusPlaceholder;`);
+  source = replaceOnce(source, '  const waitingPlaceholder = (() => {\n    const { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus } = liveFooterState;', '  const agentStatusPlaceholder = (() => {\n    const { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus } = liveFooterState;', 'separate settled footer');
+  source = replaceOnce(source,'if (showCollapseHeader && collapseHeader) {',`const agentTurn = agentView.byGroup.get(group2);
+                      const agentFinal = agentTurn && agentTurn.state !== "live";
+                      const canFoldAgent = agentFinal && !!settings3.collapseProcessMessages;
+                      const agentOpen = !canFoldAgent || expandedTurns.has(agentTurn.id);
+                      const agentZh = liveFooterState.zh2;
+                      if (canFoldAgent && agentTurn.first === group2) {
+                        elements.push(jsxRuntimeExports.jsx("div", { className: processRowIndent, children: jsxRuntimeExports.jsx(AgentUI.Summary, {
+                          turn:agentTurn, zh:agentZh, expanded:agentOpen, toggle:()=>handleToggleTurnCollapse(agentTurn.id)
+                        }) }, "agent-summary-"+agentTurn.id));
+                      }
+                      if (agentOpen && agentTurn?.steps.length && agentTurn.anchor === group2) {
+                        elements.push(jsxRuntimeExports.jsx("div", { className:processRowIndent, children:jsxRuntimeExports.jsx(AgentUI.Plan,{turn:agentTurn,zh:agentZh}) }, "agent-plan-"+agentTurn.id));
+                      }
+                      if (!agentFinal && agentTurn?.steps.length && agentTurn.planOnly.has(group2)) return elements;
+                      if (!agentOpen && agentTurn.state === "done" && group2 !== agentTurn.answer && !backgroundResults.preservedAnswers.has(group2.message?.id) && !backgroundResults.byAnswer.has(group2.message?.id) &&
+                          (group2.type === "tool_group" || group2.type === "file_change" || group2.message?.role === "assistant" && !group2.message.attachments?.length)) return elements;
+                      if (!agentOpen && agentTurn.state !== "done" && agentTurn.planOnly.has(group2)) return elements;
+                      if (!agentTurn && showCollapseHeader && collapseHeader) {`,'turn summary');
+  after('const isTurnFinalAssistant = !!turnDurationMetaByMessageId.get(msg.id)?.isLastAssistantTextInTurn && !turnDurationMetaByMessageId.get(msg.id)?.hasFollowingActivity && !(collapseHeader?.mode === "live" || (isStreaming && idx === arr.length - 1));',`                        const agentFile = agentFinal && agentTurn.answer === group2 && agentTurn.product;`);
+  const bg = 'if(backgroundResults.byAnswer.has(msg.id)) elements.push(';
+  source = replaceOnce(source,bg,`if(agentFile && !isPrototypeSession2) elements.push(jsxRuntimeExports.jsx("div",{className:processRowIndent,children:jsxRuntimeExports.jsx(AgentUI.Product,{path:agentFile,sessionId,zh:agentZh})},"agent-file-"+sessionId+"-"+msg.id+"-"+agentFile));
+                        `+bg,'file delivery');
+  source = replaceOnce(source,'const SessionTodoPanel = ({ sessionId }) => {','const SessionTodoPanel = ({ sessionId, inlinePlan }) => {','plan panel');
+  after('  if (!todos || !grouped || grouped.total === 0) return null;', '  if (inlinePlan && !reviewPending && !grouped.cancelled.length) return null;');
+  source = replaceOnce(source,'jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId }),','jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId, inlinePlan: !!agentView.last?.steps.length }),','single plan');
+  return patchActivity(source);
 }
 
 export function patchChatNoiseFiles() {

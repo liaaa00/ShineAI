@@ -44,6 +44,15 @@ try {
   report.checks.independentUpdateEntryVisible=await page.locator('[data-installer-update]').getByRole('button',{name:'检查更新',exact:true}).count()===1;
   report.checks.localEditionLabel=body.includes('ShineAI 本地开发版')&&!body.includes('ShineAI Pro');
   await page.screenshot({path:path.join(root,'artifacts/local-settings.png')});
+  await page.getByRole('button',{name:'AI 模型',exact:true}).click();
+  await page.getByTestId('provider-setup-guide').waitFor({state:'visible'});
+  report.checks.noMembershipBridge=await page.evaluate(()=>!('membership' in window.shineAI));
+  report.checks.noMembershipEntry=(await page.locator('[data-testid^="membership-"], [data-testid^="xiangxinai-"]').count())===0
+    && !/ShineAI 会员服务|登录相信AI|兑换会员|剩余积分/.test(await page.locator('body').innerText());
+  await page.getByRole('button',{name:'接入服务',exact:true}).click();
+  const providerType=page.getByLabel('接入方式',{exact:true});
+  await providerType.waitFor({state:'visible'});
+  report.checks.customProviderFormAvailableWithoutLogin=await providerType.isEnabled();
   assert.ok(Object.values(report.checks).every(Boolean),JSON.stringify(report.checks));
   assert.equal(report.errors.length,0,report.errors.join(';'));
 } catch(error) { report.errors.push(error.message);process.exitCode=1; }

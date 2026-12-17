@@ -95,7 +95,13 @@ export function describeTool(toolName, toolInput) {
 }
 
 function operationName(op) { return op?.toolUse?.toolName || op?.result?.toolName || op?.liveResult?.toolName || op?.toolName || op?.name || ''; }
-function operationInput(op) { return op?.toolUse?.toolInput || op?.result?.toolInput || op?.toolInput || op?.input || {}; }
+export function parseStepInput(input) {
+  if (typeof input === 'string') {
+    try { input = JSON.parse(input); } catch { return {}; }
+  }
+  return input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+}
+function operationInput(op) { return parseStepInput(op?.toolUse?.toolInput || op?.result?.toolInput || op?.toolInput || op?.input); }
 function operationFailed(op) { return !!(op?.result?.isError || op?.isError || op?.status === 'failed' || op?.state === 'failed'); }
 
 // 一段连续工具的摘要（WorkBuddy Epe + Lpe）。
@@ -109,6 +115,11 @@ export function describeToolGroup(operations) {
   if (atoms.length === 1) {
     const [{ spec, object }] = atoms;
     return object ? `${spec.action} ${object}` : spec.noObject;
+  }
+  if (atoms.every(a => a.spec.category === 'skill' && a.object)) {
+    const names = { 'frontend-design': '网页设计', 'image-generation': '图片生成' };
+    const labels = [...new Set(atoms.map(a => names[a.object] || a.object))];
+    return `加载${labels.slice(0, 3).join('、')}${labels.length > 3 ? '等' : ''}技能`;
   }
   const groups = [];
   for (const atom of atoms) {
@@ -177,13 +188,15 @@ export function classifyOperationOutcome(op, index = -1, operations = null) {
   if (!operationFailed(op)) return 'ok';
   if (isBenignSearchMiss(op)) return 'benign_miss';
   if (Array.isArray(operations) && index >= 0) {
-    const category = findSpec(operationName(op)).category;
-    if (category !== 'unknown') {
-      for (let j = index + 1; j < operations.length; j++) {
-        const later = operations[j];
-        if (!later || !operationHasResult(later) || operationFailed(later)) continue;
-        if (findSpec(operationName(later)).category === category) return 'recovered';
-      }
+    // Matching the category alone hides unrelated failures (e.g. Read A, then Read B).
+    const tool = operationName(op);
+    const input = operationInput(op);
+    if (!tool || !Object.keys(input).length) return 'failed';
+    const key = JSON.stringify(input);
+    for (let j = index + 1; j < operations.length; j++) {
+      const later = operations[j];
+      if (!later || !operationHasResult(later) || operationFailed(later) || later.result?.isDelta) continue;
+      if (operationName(later) === tool && JSON.stringify(operationInput(later)) === key) return 'recovered';
     }
   }
   return 'failed';
@@ -269,86 +282,6 @@ export function formatCompactFileChangePath(filePath, workingDirectory) {
   return norm;
 }
 
-function liveGroupKey(group) {
-  if (!group) return '';
-  if (group.type === 'tool_group') return `tg-${group.messages?.[0]?.id}`;
-  return String(group.message?.id || '');
-}
-
-// 超长过程流进行中滑动窗口：短任务（<= threshold 步）保持全展开；
-// 超过阈值时保留最近 keepTail 步实时展示，更早完成的步骤自动收拢为一行「已完成前 N 步 ˅」，点击即可一键展开/收起。
-export function computeLiveProcessWindow(groups, { isLive = false, expandedTurns, threshold = 12, keepTail = 8 } = {}) {
-  if (!isLive || !Array.isArray(groups) || groups.length === 0) return null;
-
-  let lastUserIdx = -1;
-  for (let i = groups.length - 1; i >= 0; i--) {
-    const g = groups[i];
-    if (g?.type === 'message' && g.message?.role === 'user') {
-      lastUserIdx = i;
-      break;
-    }
-  }
-
-  const startIdx = lastUserIdx >= 0 ? lastUserIdx + 1 : 0;
-  const turnSlice = groups.slice(startIdx);
-  if (turnSlice.length <= threshold) return null;
-
-  const turnId = lastUserIdx >= 0
-    ? String(groups[lastUserIdx].message?.id || '')
-    : `orphan-${liveGroupKey(turnSlice[0])}`;
-  if (!turnId) return null;
-
-  const cutoff = Math.max(0, turnSlice.length - keepTail);
-  const candidateKeys = [];
-  for (let i = 0; i < cutoff; i++) {
-    const g = turnSlice[i];
-    const key = liveGroupKey(g);
-    if (!key) continue;
-    if (g.type === 'tool_group') {
-      const hasPending = g.isActive === true || (Array.isArray(g.messages) && g.messages.some(m => m?.role === 'tool_use' && !turnSlice[i].messages.some(r => r?.role === 'tool_result' && r.toolUseId && r.toolUseId === m.toolUseId)));
-      if (hasPending) continue;
-      candidateKeys.push(key);
-      continue;
-    }
-    if (g.type === 'file_change') {
-      candidateKeys.push(key);
-      continue;
-    }
-    const msg = g.message;
-    if (!msg || msg.role !== 'assistant') continue;
-    const text = String(msg.content || '').trim();
-    if (msg.isThinking || msg.fileChange || text.length <= 240) {
-      candidateKeys.push(key);
-    }
-  }
-
-  if (candidateKeys.length < 3) return null;
-
-  const expanded = Boolean(expandedTurns?.has?.(turnId));
-  const hiddenKeys = expanded ? new Set() : new Set(candidateKeys);
-  let anchorKey = '';
-  if (expanded) {
-    anchorKey = candidateKeys[0];
-  } else {
-    for (const g of turnSlice) {
-      const k = liveGroupKey(g);
-      if (k && !hiddenKeys.has(k)) {
-        anchorKey = k;
-        break;
-      }
-    }
-  }
-  if (!anchorKey) return null;
-
-  return {
-    turnId,
-    expanded,
-    foldedCount: candidateKeys.length,
-    anchorKey,
-    hiddenKeys,
-  };
-}
-
 // 格式化运行耗时：60 秒内显示「12s」，超过 1 分钟显示「1m 24s」，配合 tabular-nums 跳秒不抖动。
 export function formatLiveElapsed(seconds) {
   const s = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -381,24 +314,106 @@ function extractTargetFromDetail(detail, workingDirectory) {
   return objectText(cleaned) || '';
 }
 
-function hasUnresolvedToolCall(messages) {
-  if (!Array.isArray(messages) || messages.length === 0) return false;
-  const resolvedIds = new Set();
-  for (const m of messages) {
-    if (m?.role === 'tool_result' && m.toolUseId) resolvedIds.add(m.toolUseId);
-  }
-  for (const m of messages) {
-    if (m?.role === 'tool_use') {
-      if (!m.toolUseId || !resolvedIds.has(m.toolUseId)) return true;
+function pendingStep(messages = []) {
+  const resolved = new Set();
+  let unkeyed = false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role === 'tool_result' && !m.isDelta) {
+      if (m.toolUseId) resolved.add(m.toolUseId); else unkeyed = true;
+    } else if (m?.role === 'tool_use') {
+      if (m.toolUseId ? !resolved.has(m.toolUseId) : !unkeyed) return m;
+      unkeyed = false;
     }
   }
-  return false;
+}
+
+const stepActions = new Map([
+  ['search_mcp_tools', ['查找可用工具','Find available tools']], ['toolsearch',['查找可用工具','Find available tools']],
+  ['tool_search',['查找可用工具','Find available tools']], ['list_mcp_servers',['获取可用工具列表','List tool services']],
+  ['list_mcp_tools',['获取可用工具列表','List tools']], ['update_plan',['更新任务计划','Update task plan']],
+  ['todowrite',['更新任务计划','Update task plan']], ['todo_write',['更新任务计划','Update task plan']],
+  ['search_skills',['查找可用技能','Find skills']], ['list_skills',['查看可用技能','List skills']],
+  ['skill_search',['查找可用技能','Find skills']], ['web_search',['搜索网页','Search the web']],
+  ['websearch',['搜索网页','Search the web']], ['write_stdin',['向终端发送输入','Send terminal input']],
+  ['generate_image',['生成图片','Generate image']], ['generate_video',['生成视频','Generate video']]
+]);
+const skillTitles = new Map([['frontend-design','网页设计'], ['design','设计'], ['image-generation','图片生成']]);
+function commandAction(command, zh) {
+  const text = formatCommandSummary(command, 600);
+  const say = (cn,en) => zh ? cn : en;
+  if (/^(?:get-date|date)(?:\s|$)/i.test(text)) {
+    return /(?:&&|;|\|)\s*(?:pwd|get-location)\b/i.test(text) ? say('获取当前时间和工作目录','Check time and working directory') : say('获取当前时间','Check current time');
+  }
+  if (/^(?:pwd|get-location)\b/i.test(text)) return say('查看工作目录','Check working directory');
+  if (/^(?:curl(?:\.exe)?|wget|invoke-webrequest|invoke-restmethod)\s/i.test(text)) {
+    const url = String(command).match(/https?:\/\/[^\s"'<>]+/i)?.[0];
+    if (url) try {
+      const {hostname,pathname} = new URL(url);
+      const check = /(?:^|\s)(?:-I|--head|--write-out|-w)(?:\s|$)/.test(text);
+      if (/(^|\.)wikipedia\.org$/i.test(hostname)) {
+        if (check) return say('检查维基百科页面','Check Wikipedia page');
+        return pathname.includes('/page/summary/') ? say('查询维基百科摘要','Get Wikipedia summary') : say('读取维基百科页面','Read Wikipedia page');
+      }
+      return say(check?'检查网页连接':'请求网页',check?'Check site':'Request page') + ' ' + hostname;
+    } catch { /* incomplete streaming arguments */ }
+    return say('请求网页','Request page');
+  }
+  const file = text.match(/(?:^|[\\/\s"'])([\w.\u4e00-\u9fff-]+\.(?:md|txt|js|ts|json|mjs|css|html|py|pdf))(?=["'\s;|]|$)/i)?.[1];
+  if (/^(?:ls|dir|test|test-path|get-childitem|stat)\b/i.test(text)) return file ? say('检查文件 ','Check file ') + file : say('查看目录内容','List directory');
+  if (/^(?:head|tail|cat|type|get-content)\b/i.test(text)) return file ? say('读取 ','Read ') + file : say('读取文件内容','Read file contents');
+  if (SEARCH_CLI_RE.test(text)) return say('搜索文件内容','Search file contents');
+  if (/^(?:npm|pnpm|yarn)\s+(?:run\s+)?build\b/i.test(text)) return say('构建项目','Build project');
+  if (/^(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|check|smoke)\b|^(?:node --test|pytest|vitest)\b/i.test(text)) return say('运行测试','Run tests');
+  if (/^git\s+status\b/i.test(text)) return say('检查工作区状态','Check workspace status');
+  if (/^git\s+diff\b/i.test(text)) return say('查看代码改动','Review changes');
+  if (/^pdfinfo\b/i.test(text)) return say('检查 PDF 信息','Check PDF metadata');
+  return say('执行命令','Run command');
+}
+
+// Compact rows never use result text as their title. The disclosure owns the raw data.
+export function stepLabel(tool, input, zh = true, {fileLink = false, fallback = ''} = {}) {
+  const args = parseStepInput(input);
+  const name = normalize(tool).replace(/^mcp_shineai-agent_/, '');
+  const say = (cn,en) => zh ? cn : en;
+  if (stepActions.has(name)) return stepActions.get(name)[zh ? 0 : 1];
+  if (/^(?:call_mcp_tool|mcp_call_tool|mcp_call|mcptool)$/.test(name)) {
+    const nested = normalize(args.tool_name || args.toolName);
+    if (stepActions.has(nested)) return stepActions.get(nested)[zh ? 0 : 1];
+    return say('调用外部工具','Call external tool');
+  }
+  const category = toolCategory(name);
+  if (category === 'skill') {
+    const skill = args.skill || args.name || args.skill_name || args.command;
+    if (typeof skill !== 'string' || !/^[\p{L}\d_.-]{1,50}$/u.test(skill)) return say('加载技能','Load skill');
+    return zh ? skillTitles.has(skill) ? `加载${skillTitles.get(skill)}技能` : `加载技能 ${skill}` : `Load skill ${skill}`;
+  }
+  const command = args.command || args.cmd;
+  if (category === 'command' || command && category === 'unknown') return commandAction(Array.isArray(command) ? command.join(' ') : command, zh);
+  if (category === 'subtask') return fallback || say('协调智能体','Coordinate agents');
+  if (category === 'file_read' && fileLink && /\.(?:png|webp|jpg|jpeg|gif|bmp|svg|avif|ico)$/i.test(args.file_path || args.path || '')) return say('读取图片','Read image');
+  if (['file_read','file_write','file_edit','file_delete','file_append','image'].includes(category)) {
+    const target = !fileLink && (args.file_path || args.path || args.filePath || args.image_path || args.file || args.target_file);
+    const action = zh ? toolVerb(name) : ({file_read:'Read',file_write:'Write',file_edit:'Edit',file_delete:'Delete',file_append:'Append to',image:'View'})[category];
+    return action + (typeof target === 'string' ? ' ' + basename(target) : '');
+  }
+  if (category === 'web_fetch') return say('读取网页','Read web page');
+  if (category === 'file_search') return say('搜索文件','Find files');
+  if (category === 'content_search') return say('搜索文件内容','Search file contents');
+  if (category === 'dir_list') return say('查看目录内容','List directory');
+  if (category !== 'unknown' && zh) return findSpec(name).noObject;
+  return fallback || say('调用工具','Run tool');
+}
+
+export function stepFailureLabel(text, zh = true) {
+  return /CallTool timed out|\b(?:ETIMEDOUT|timed? out|timeout)\b/i.test(String(text ?? '').slice(0,500))
+    ? zh ? '失败 · 超时' : 'Failed · timeout' : zh ? '失败' : 'Failed';
 }
 
 // WorkBuddy 风格底部常驻执行状态推导：
 //   - waiting：首包尚未到达 →「等待模型响应」
 //   - tool：工具正在执行或流式传输参数 →「正在写入 xxx.html / 正在运行命令 / …」
-//   - thinking：模型正在推理思考 →「正在深度思考」
+//   - thinking：模型推理阶段 →「正在分析任务」
 //   - generating：流式输出正文或步骤间推进 →「正在生成回复 / 正在推进下一步」
 export function deriveLiveFooterStatus({
   groups,
@@ -419,11 +434,16 @@ export function deriveLiveFooterStatus({
   const turnGroups = lastUserIdx >= 0 ? list.slice(lastUserIdx + 1) : list;
 
   // 1. 实时工具状态（包括工具参数仍在流式生成、尚未落成消息组之前）
-  if (toolStatus && toolStatus.status && toolStatus.status !== 'completed') {
+  if (toolStatus?.status && !/^(completed|failed|error|cancelled|stopped|done|idle|interrupted|timeout)$/i.test(toolStatus.status)) {
     const toolName = toolStatus.toolName || '';
-    const spec = findSpec(toolName);
-    const target = spec.category === 'command' ? '' : extractTargetFromDetail(toolStatus.detail, workingDirectory);
+    const spec = findSpec(normalize(toolName));
+    if (stepActions.has(normalize(toolName)) || spec.category === 'command' || spec.category === 'skill') {
+      const label = stepLabel(toolName, toolStatus.detail, zh);
+      return { phase:'tool', waitingFirstReply:false, label:zh ? runningToolSummary(label) : label };
+    }
+    const target = ['file_read','file_write','file_edit','file_delete','image'].includes(spec.category) ? extractTargetFromDetail(toolStatus.detail, workingDirectory) : '';
     if (zh) {
+      if (spec.category === 'subtask') return { phase: 'tool', waitingFirstReply: false, label: '正在协调智能体' };
       const base = target ? `${spec.action} ${target}` : (toolName ? spec.noObject : '执行工具操作');
       return { phase: 'tool', waitingFirstReply: false, label: runningToolSummary(base) };
     }
@@ -446,27 +466,24 @@ export function deriveLiveFooterStatus({
   const tail = turnGroups[turnGroups.length - 1];
 
   // 3. 末尾消息组自身仍处于活跃工具执行中
-  if (tail?.type === 'tool_group' && (tail.isActive || hasUnresolvedToolCall(tail.messages))) {
-    const ops = (tail.messages || [])
-      .filter(m => m?.role === 'tool_use')
-      .map(m => ({ toolName: m.toolName, toolInput: m.toolInput }));
-    const summary = ops.length ? describeToolGroup(ops) : FALLBACK_SUMMARY;
+  const pending = tail?.type === 'tool_group' && pendingStep(tail.messages);
+  if (pending) {
+    const summary = stepLabel(pending.toolName, pending.toolInput, zh);
     return {
       phase: 'tool',
       waitingFirstReply: false,
-      label: zh ? runningToolSummary(summary) : 'Running tool step',
+      label: zh ? runningToolSummary(summary) : summary,
     };
   }
 
-  // 4. 正在深度思考
-  if (
-    (tail?.type === 'message' && tail.message?.isThinking && !String(tail.message?.content || '').trim()) ||
-    lastActivity?.type === 'thinking'
-  ) {
+  // 4. Some adapters put analysis in content. A new answer delta supersedes stale activity.
+  const lastMessage = tail?.type === 'message' ? tail.message : null;
+  const writingAnswer = lastMessage?.role === 'assistant' && lastMessage.isDelta && !lastMessage.isThinking;
+  if (lastMessage?.isThinking || (lastActivity?.type === 'thinking' && !writingAnswer)) {
     return {
       phase: 'thinking',
       waitingFirstReply: false,
-      label: zh ? '正在深度思考' : 'Thinking deeply',
+      label: zh ? '正在分析任务' : 'Analyzing task',
     };
   }
 

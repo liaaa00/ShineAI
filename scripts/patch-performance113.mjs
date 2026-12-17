@@ -39,9 +39,12 @@ export function patchPerformanceImportFiles(){
   s=once(s,'    const hasCollapsibleContent = turnGroups.length > 1;','    const hasCollapsibleContent = turnGroups.length > 1 || (turnToolSummaries?.[turn.userGroupIdx >= 0 ? turn.turnId : "__orphan__"]?.totalToolRows || 0) > 0;');
   const conv='const ConversationView = ({ sessionId, isFocusMode = false, suppressInlinePrototypeCanvas = false, hideTopBars = false, jumpRequest, aboveInput }) => {';
   s=once(s,conv,conv+'\n  const pagingMeta = useSessionStore(state=>state.conversationPagingMeta?.[sessionId] || EMPTY_PAGING_META);');
-  s=once(s,'      Date.now()\n    );\n  }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId]);','      Date.now(), pagingMeta.summaries\n    );\n  }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId, pagingMeta]);');
-  s=once(s,'  const handleToggleTurnCollapse = reactExports.useCallback((turnId) => {\n    setExpandedTurns','  const handleToggleTurnCollapse = reactExports.useCallback((turnId) => {\n    if(!expandedTurns.has(turnId)) void conversationPaging.loadTurn(sessionId,turnId.startsWith("orphan-") ? "__orphan__" : turnId);\n    setExpandedTurns');
-  s=once(s,'      return next2;\n    });\n  }, []);\n  const approxTokenCount','      return next2;\n    });\n  }, [sessionId,expandedTurns]);\n  const approxTokenCount');
+  const manual = s.includes('const [turnOpenOverrides, setTurnOpenOverrides]');
+  const disclosure = manual ? 'turnOpenOverrides' : 'expandedTurns';
+  const deps = `\n    );\n  }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, ${disclosure}, turnDurationMetaByMessageId`;
+  s=once(s,'      Date.now()'+deps+']);','      Date.now(), pagingMeta.summaries'+deps+', pagingMeta]);');
+  if (!manual) s=once(s,'  const handleToggleTurnCollapse = reactExports.useCallback((turnId) => {\n    setExpandedTurns','  const handleToggleTurnCollapse = reactExports.useCallback((turnId) => {\n    if(!expandedTurns.has(turnId)) void conversationPaging.loadTurn(sessionId,turnId.startsWith("orphan-") ? "__orphan__" : turnId);\n    setExpandedTurns');
+  if (!manual) s=once(s,'      return next2;\n    });\n  }, []);\n  const approxTokenCount','      return next2;\n    });\n  }, [sessionId,expandedTurns]);\n  const approxTokenCount');
   const after='if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;';
   s=once(s,after,'                       if(showCollapseHeader && collapseHeader?.expanded) elements.push(jsxRuntimeExports.jsx(TurnToolsControl,{sessionId,turnId:collapseHeader.turnId.startsWith("orphan-") ? "__orphan__" : collapseHeader.turnId},"tools-control-"+collapseHeader.turnId));\n'+after);
   const tail=s.slice(s.indexOf('visibleMessageWindow.groups.flatMap')).match(/return elements;\n\s+\}\)\n\s+\] \}\),/)?.[0];if(!tail)throw Error('Conversation map end changed');

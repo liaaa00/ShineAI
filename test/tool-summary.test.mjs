@@ -8,7 +8,7 @@ import test from 'node:test';
 import {
   toolGroup, toolVerb, toolObject, describeTool, describeToolGroup,
   summarizeToolSegment, runningToolSummary, FALLBACK_SUMMARY,
-  formatCompactFileChangePath, computeLiveProcessWindow,
+  formatCompactFileChangePath, stepLabel, stepFailureLabel, parseStepInput,
   deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH,
   isBenignSearchMiss, classifyOperationOutcome,
 } from '../src/renderer/assets/dev-tool-summary.mjs';
@@ -106,13 +106,13 @@ test('a segment reports its icon group and failures for the red mark', () => {
 });
 
 test('the bundle renders one grey line per tool run with a red failure mark', () => {
-  assert.ok(bundle.includes('from "./dev-tool-summary.mjs";') && bundle.includes('summarizeToolSegment'));
-  assert.ok(bundle.includes('    return toolSegment.text;'), 'settled lines show only the summary text');
+  assert.ok(bundle.includes('from "./dev-tool-summary.mjs";') && bundle.includes('const stepTitle = stepLabel('));
+  assert.doesNotMatch(bundle,/activityTitle: agentTurn|wb-tool-line|effectiveSummary2|collapsedLiveSummary/);
   assert.ok(!bundle.includes('t2("toolGroup.ranOperations", { count: toolCount })'), 'no operation count');
-  assert.ok(bundle.includes('if (effectiveActive) return runningToolSummary(toolSegment.text);'));
-  assert.ok(bundle.includes('"data-failed": toolSegment.failed > 0 ? "true" : "false"'));
+  assert.ok(bundle.includes('"data-running": stepLive'));
+  assert.ok(bundle.includes('"data-failed": failed > 0 ? "true" : "false"'));
   assert.ok(bundle.includes('"data-all-failed": allFailed ? "true" : "false"'));
-  assert.ok(bundle.includes('wb-tool-failed text-tiny ${allFailed ? "text-accent-red" : "text-text-muted"}'));
+  assert.ok(bundle.includes('shine-tool-error text-tiny text-accent-red'));
   assert.ok(!bundle.includes('children: "MIXED" })'), 'the MIXED badge is replaced');
 });
 
@@ -141,42 +141,31 @@ test('file change display path prefers workspace-relative or compact tail while 
   assert.ok(!WAITING_HINTS_ZH.some(text => text.includes('下一秒就是你的')), 'waiting hints stay calm and professional');
 });
 
-test('live process sliding window keeps short turns open and folds earlier completed steps past threshold', () => {
-  const shortGroups = [
-    { type: 'message', message: { id: 'u1', role: 'user', content: 'hi' } },
-    ...Array.from({ length: 8 }, (_, i) => ({
-      type: 'tool_group',
-      messages: [
-        { id: `tu-${i}`, toolUseId: `t-${i}`, role: 'tool_use' },
-        { id: `tr-${i}`, toolUseId: `t-${i}`, role: 'tool_result' },
-      ],
-    })),
-  ];
-  assert.equal(computeLiveProcessWindow(shortGroups, { isLive: true }), null);
+test('step labels describe actions without echoing commands, raw arguments or tool ids', () => {
+  assert.equal(stepLabel('mcp__shineai-agent__search_mcp_tools',{query:'web search'}),'查找可用工具');
+  assert.equal(stepLabel('list_mcp_servers',{}),'获取可用工具列表');
+  assert.equal(stepLabel('update_plan',{}),'更新任务计划');
+  assert.equal(stepLabel('invoke_skill',JSON.stringify({command:'design'})),'加载设计技能');
+  assert.equal(stepLabel('PowerShell',{command:'Get-Date -Format yyyyMMdd'}),'获取当前时间');
+  assert.equal(stepLabel('Bash',{command:'date && echo --- && pwd'}),'获取当前时间和工作目录');
+  assert.equal(stepLabel('Bash',{command:'tail -c +3000 /x/reference/craft-floor.md | head -c 100'}),'读取 craft-floor.md');
+  assert.equal(stepLabel('Bash',{command:'curl -m 10 https://zh.wikipedia.org/api/rest_v1/page/summary/title'}),'查询维基百科摘要');
+  assert.equal(stepLabel('Bash',{command:'curl -o NUL -w status https://zh.wikipedia.org/wiki/Page'}),'检查维基百科页面');
+  assert.equal(stepLabel('Bash',{command:'custom --value=hidden'}),'执行命令');
+  assert.equal(stepLabel('Read',{file_path:'/a/SKILL.md'}),'读取 SKILL.md');
+  assert.equal(stepLabel('search_skills',{},false),'Find skills');
+  assert.equal(stepFailureLabel('Tool execution error: CallTool timed out after 15s'),'失败 · 超时');
+  assert.deepEqual(parseStepInput('{"partial":'),{});
+});
 
-  const longGroups = [
-    { type: 'message', message: { id: 'u2', role: 'user', content: 'big refactor' } },
-    ...Array.from({ length: 18 }, (_, i) => ({
-      type: 'tool_group',
-      messages: [
-        { id: `tu-${i}`, toolUseId: `t-${i}`, role: 'tool_use' },
-        { id: `tr-${i}`, toolUseId: `t-${i}`, role: 'tool_result' },
-      ],
-    })),
-  ];
-  const folded = computeLiveProcessWindow(longGroups, { isLive: true, expandedTurns: new Set() });
-  assert.ok(folded);
-  assert.equal(folded.turnId, 'u2');
-  assert.equal(folded.expanded, false);
-  assert.equal(folded.foldedCount, 10);
-  assert.equal(folded.hiddenKeys.size, 10);
-  assert.equal(folded.anchorKey, 'tg-tu-10');
-
-  const reopened = computeLiveProcessWindow(longGroups, { isLive: true, expandedTurns: new Set(['u2']) });
-  assert.ok(reopened);
-  assert.equal(reopened.expanded, true);
-  assert.equal(reopened.hiddenKeys.size, 0);
-  assert.equal(reopened.anchorKey, 'tg-tu-0');
+test('only unresolved steps drive the live footer, not previously finished calls', () => {
+  const messages = [{role:'tool_use',toolUseId:'a',toolName:'Read',toolInput:{path:'a.md'}},
+    {role:'tool_result',toolUseId:'a',isError:true}, {role:'tool_use',toolUseId:'b',toolName:'search_mcp_tools'},
+    {role:'tool_result',toolUseId:'b',isDelta:true}];
+  const groups=[{type:'tool_group',messages}];
+  assert.equal(deriveLiveFooterStatus({groups}).label,'正在查找可用工具');
+  messages.push({role:'tool_result',toolUseId:'b'});
+  assert.equal(deriveLiveFooterStatus({groups,toolStatus:{status:'failed',toolName:'Read'}}).label,'正在推进下一步');
 });
 
 test('live footer status derives phase-aware action labels and formats elapsed time cleanly', () => {
@@ -221,7 +210,12 @@ test('live footer status derives phase-aware action labels and formats elapsed t
     zh: true,
   });
   assert.equal(thinking.phase, 'thinking');
-  assert.equal(thinking.label, '正在深度思考');
+  assert.equal(thinking.label, '正在分析任务');
+  const analysis = [...userOnly, { type: 'message', message: { role: 'assistant', isThinking: true, content: 'fixture' } }];
+  assert.equal(deriveLiveFooterStatus({ groups: analysis }).label, '正在分析任务');
+  assert.equal(deriveLiveFooterStatus({ groups: analysis, zh: false }).label, 'Analyzing task');
+  assert.equal(deriveLiveFooterStatus({ groups: analysis, toolStatus: { status: 'running', toolName: 'spawn_agent' } }).label, '正在协调智能体');
+  assert.equal(deriveLiveFooterStatus({ groups: [...analysis, { type: 'message', message: { role: 'assistant', isDelta: true, content: 'reply' } }], lastActivity: { type: 'thinking' } }).label, '正在生成回复');
 
   const generating = deriveLiveFooterStatus({
     groups: [
@@ -247,10 +241,13 @@ test('non-fatal search misses and recovered retries are separated from hard fail
   assert.equal(isBenignSearchMiss(rgSyntaxErr), false);
   assert.equal(isBenignSearchMiss(nonSearchErr), false);
 
-  const readFail = op('Read', { file_path: '' }, { isError: true, toolResult: '<tool_use_error>InputValidationError: Missing required arguments: file_path</tool_use_error>' });
+  const readFail = op('Read', { file_path: 'style.md' }, { isError: true, toolResult: 'temporary read error' });
   const readOk = op('Read', { file_path: 'style.md' }, { isError: false, toolResult: 'ok' });
   const mcpFail = op('call_mcp_tool', { server_id: 'ssh', tool_name: 'ssh_exec' }, { isError: true, toolResult: 'Gateway Error: disconnect' });
 
+  const unrelated = op('Read',{file_path:'other.md'},{isError:false});
+  assert.equal(classifyOperationOutcome(readFail,0,[readFail,unrelated]),'failed');
+  assert.equal(classifyOperationOutcome(op('Read',{}, {isError:true}),0,[readFail,readOk]),'failed');
   const seg = summarizeToolSegment([rgMiss, readFail, readOk, mcpFail]);
   assert.equal(seg.failed, 1);
   assert.equal(seg.softFailed, 2);

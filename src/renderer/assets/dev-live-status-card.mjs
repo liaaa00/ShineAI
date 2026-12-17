@@ -103,7 +103,7 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
         });
       }
       if (waitingFirstReply) {
-        const prefix = zh ? '正在运行 · 等待模型响应' : 'Running · Waiting for model';
+        const prefix = liveStatus?.label || (zh ? '等待模型响应' : 'Waiting for model');
         return jsxs('div', {
           className: 'wb-waiting-placeholder',
           'data-testid': 'waiting-model-placeholder',
@@ -127,9 +127,7 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
           ],
         });
       }
-      const runText = zh
-        ? `正在运行${liveStatus?.label ? ' · ' + liveStatus.label : ''}`
-        : `Running${liveStatus?.label ? ' · ' + liveStatus.label : ''}`;
+      const runText = liveStatus?.label || (zh ? '正在运行' : 'Running');
       return jsxs('div', {
         className: 'wb-live-tip',
         'data-testid': 'live-process-tip',
@@ -159,9 +157,7 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
   }
 
   function DockedRunningPill({ zh, elapsedShort, label, onJumpToBottom }) {
-    const text = zh
-      ? `正在运行${label ? ' · ' + label : ''}`
-      : `Running${label ? ' · ' + label : ''}`;
+    const text = label || (zh ? '正在运行' : 'Running');
     return jsxs('button', {
       type: 'button',
       'data-testid': 'docked-running-pill',

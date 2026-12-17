@@ -467,21 +467,9 @@
 }
 
 [data-shine-transcript] [data-shine-turn-marker] button,
-[data-shine-transcript] .wb-tool-group > button:first-child,
 [data-shine-transcript] .wb-file-card > button:first-child {
   min-height: 27px;
   border-radius: 6px;
-}
-
-[data-shine-transcript] .wb-tool-group > button:first-child .text-caption {
-  min-width: 0;
-  flex-shrink: 1;
-}
-
-[data-shine-transcript] .wb-tool-group[data-expanded="true"] > [data-shine-tool-steps] {
-  margin-inline-start: 7px;
-  padding-inline-start: 12px;
-  border-inline-start: 1px solid var(--shine-thread-edge);
 }
 
 [data-shine-transcript] [data-shine-tool-steps] .wb-tool-row {
@@ -511,7 +499,7 @@
   background: var(--wbc-card-2, var(--color-bg-secondary)) !important;
 }
 
-[data-shine-transcript] :is([data-shine-turn-marker] button, .wb-live-window-fold button, .wb-tool-group > button, .wb-tool-row, .wb-file-card > button):focus-visible {
+[data-shine-transcript] :is([data-shine-turn-marker] button, .wb-tool-row, .wb-file-card > button):focus-visible {
   outline: 2px solid var(--color-accent-blue);
   outline-offset: 1px;
 }

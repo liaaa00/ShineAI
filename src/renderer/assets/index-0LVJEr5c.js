@@ -1,3 +1,4 @@
+import { agentTurns, createAgentUI, turnInitiallyOpen } from "./dev-agent-presentation.mjs";
 import { shouldAcceptSessionEvent, resolveAdaptiveDeltaFlushDelay } from "./dev-stream-isolation.mjs";
 import { createRichComposerEditor } from "./dev-rich-composer.mjs";
 import { canProviderFetchModels, isCliFetchModelsAdapter as isCliFetchModelsAdapterDev, resolveFetchMode, isLocalEndpointUrl, partitionFetchedModels, addModelsToSelection } from "./dev-provider-fetch.mjs";
@@ -25,7 +26,7 @@ import { createPetPersonaUI } from "./dev-pet-persona.mjs";
 import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } from "./dev-butler-overview.mjs";
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
-import { describeToolGroup, summarizeToolSegment, classifyOperationOutcome, runningToolSummary, formatCompactFileChangePath, computeLiveProcessWindow, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
+import { classifyOperationOutcome, parseStepInput, stepLabel, stepFailureLabel, formatCompactFileChangePath, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
@@ -31706,9 +31707,9 @@ const general$3 = {
       label: "AI Status Hints"
     },
     collapseProcessMessages: {
-      title: "Collapse AI Thinking & Tool Calls",
-      description: "Automatically collapse intermediate thinking and tool call steps after each turn completes, showing only the final summary.",
-      label: "Collapse Process Messages"
+      title: "Allow collapsing completed turns",
+      description: "Actions stay visible until collapsed. Analysis and tool output start closed.",
+      label: "Manual turn folding"
     },
     quickReplyEnabled: {
       title: "AI reply suggestions",
@@ -43371,7 +43372,7 @@ const bubble = {
   processed: "已处理 {{duration}}",
   copyFailed: "复制失败",
   systemNote: "系统说明",
-  thinking: "深度思考",
+  thinking: "分析详情",
   copySelection: "复制选中文本",
   copyMessageContent: "复制消息内容",
   rollbackHere: "回滚到此处",
@@ -43391,7 +43392,7 @@ const bubble = {
   createTaskFromSuggestion: "从这条建议生成任务",
   deriveNewSession: "从这里派生新会话",
   thoughtFor: "思考了 {{duration}}",
-  thinkingProcess: "深度思考",
+  thinkingProcess: "分析详情",
   translation: "译文",
   translateReply: "翻译回复",
   hideTranslation: "隐藏译文",
@@ -55438,9 +55439,9 @@ const general$1 = {
       label: "AI 状态提示"
     },
     collapseProcessMessages: {
-      title: "折叠 AI 思考和工具调用过程",
-      description: "每轮 AI 回复中的思考和工具调用默认收起，只显示最终总结",
-      label: "折叠过程消息"
+      title: "允许手动收起执行过程",
+      description: "执行步骤默认展开，任务结束后可整轮收起。分析详情和工具输出默认隐藏。",
+      label: "手动收起执行过程"
     },
     quickReplyEnabled: {
       title: "AI 推荐回复",
@@ -154089,7 +154090,7 @@ function wbToolIconOf(toolName, kind, legacy) {
 const FILE_TOOLS = /* @__PURE__ */ new Set(["Read", "Write", "Edit", "Glob", "Grep", "read_file", "write_file", "edit_file", "glob", "grep"]);
 const BackgroundToolUI = createBackgroundToolUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});
 const BackgroundResultsUI = createBackgroundResultsUI({jsx:jsxRuntimeExports,language:()=>instance.language});
-const ToolUseCard = ({ message: message2, operation, compact = false, backgroundReveal }) => {
+const ToolUseCard = ({ message: message2, operation, compact = false, backgroundReveal, stepLive = true }) => {
   const { t: t2 } = useTranslation("conversationSessionToolbar");
   const outcomeStatus = operation?.outcomeStatus;
   const [expanded, setExpanded] = reactExports.useState(false);
@@ -154120,7 +154121,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
     () => outcomeStatus || classifyOperationOutcome(resolvedOperation),
     [outcomeStatus, resolvedOperation]
   );
-  const isHardError = Boolean(isError && effectiveOutcome === "failed");
+  const isHardError = Boolean(isError && (backgroundJob || effectiveOutcome === "failed"));
   const consultNames = isConsultExpertsToolName(effectiveToolName) ? readConsultExpertNames(effectiveToolInput) : [];
   const spawnName = isSpawnAgentToolName(effectiveToolName) ? readSpawnAgentName(effectiveToolInput) : "";
   const humanInfo = operationInfo(resolvedOperation,instance.language.startsWith("zh"));
@@ -154133,44 +154134,19 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
   const command2 = getCommandText(effectiveToolInput.command);
   const cwd2 = getDisplayText(effectiveToolInput.cwd);
   const shell2 = getDisplayText(effectiveToolInput.shell);
-  const summary2 = reactExports.useMemo(
-    () => backgroundJob ? command2 : buildSummary({
-      toolName: effectiveToolName,
-      toolInput: effectiveToolInput,
-      toolResult: effectiveToolResult,
-      content: primaryMessage?.content,
-      isStreamingResult,
-      isPending,
-      isError
-    }),
-    [backgroundJob, command2, effectiveToolInput, effectiveToolName, effectiveToolResult, isError, isPending, isStreamingResult, primaryMessage?.content]
-  );
-  const effectiveSummary2 = reactExports.useMemo(() => {
-    if (!isResult || !isError || isHardError || !command2) return summary2;
-    const commandText = formatCommandSummary(command2, 120);
-    if (effectiveOutcome === "benign_miss") {
-      return instance.language.startsWith("zh") ? `未找到匹配 · ${commandText}` : `No matches · ${commandText}`;
-    }
-    if (effectiveOutcome === "recovered") {
-      return instance.language.startsWith("zh") ? `已重试 · ${commandText}` : `Retried · ${commandText}`;
-    }
-    return summary2;
-  }, [command2, effectiveOutcome, isError, isHardError, isResult, summary2]);
+  const stepZh = instance.language.startsWith("zh");
+  const stepTitle = stepLabel(effectiveToolName, effectiveToolInput, stepZh, { fileLink: !!filePath, fallback: showHumanToolLabel ? style2.label : "" });
+  const awaitingResult = !backgroundJob && (isPending || isStreamingResult);
+  const resultText = effectiveToolResult || resolvedOperation.result?.content || resolvedOperation.liveResult?.content || "";
   const displayResult = reactExports.useMemo(
-    () => truncateToolOutput(effectiveToolResult, isStreamingResult ? 16e3 : 12e3),
-    [effectiveToolResult, isStreamingResult]
+    () => truncateToolOutput(String(resultText), isStreamingResult ? 16e3 : 12e3),
+    [resultText, isStreamingResult]
   );
   const streamSections = reactExports.useMemo(() => groupOutputsByStream(effectiveOutputs), [effectiveOutputs]);
-  const latestStream = effectiveOutputs[effectiveOutputs.length - 1]?.stream;
   const hasCommandContext = Boolean(command2 || cwd2 || shell2);
   const hasLiveOutput = isStreamingResult && (streamSections.stdout || streamSections.stderr || displayResult);
   const hasFinalResult = Boolean(!backgroundJob && !isStreamingResult && isResult && displayResult);
   const inputPreview = reactExports.useMemo(() => formatToolInput(effectiveToolInput), [effectiveToolInput]);
-  reactExports.useEffect(() => {
-    if (isHardError && !compact) {
-      setExpanded(true);
-    }
-  }, [compact, isHardError]);
   const menuItems = reactExports.useMemo(() => {
     const items = [
       {
@@ -154260,10 +154236,9 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
         },
         type: "button", "aria-expanded": expanded, className: `wb-tool-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors ${getHeaderClass({ isStreamingResult, isPending, isResult, isError: isHardError })}`,
         children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny", children: expanded ? "▼" : "▶" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(wbToolIcon, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `wb-tool-row-label ${style2.color}`, children: showHumanToolLabel ? style2.label : effectiveToolName || style2.label }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-text-muted truncate flex-1", children: filePath ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+          jsxRuntimeExports.jsx("span", { className: "wb-tool-row-label truncate", children: stepTitle }),
+          filePath && jsxRuntimeExports.jsx("span", { className: "wb-tool-file truncate", children:
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               "span",
               {
@@ -154281,9 +154256,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
                 },
                 children: fileName
               }
-            ),
-            effectiveSummary2 && effectiveSummary2 !== filePath ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "ml-2", children: effectiveSummary2 }) : null
-          ] }) : effectiveSummary2 }),
+            ) }),
           isHtmlFile && filePath && /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "span",
             {
@@ -154301,10 +154274,8 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
             }
           ),
           backgroundJob && jsxRuntimeExports.jsx(BackgroundToolUI.Badge, {job:backgroundJob}),
-          latestStream && isStreamingResult && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-tiny font-bold ${latestStream === "stderr" ? "text-accent-red" : "text-accent-purple"}`, children: latestStream.toUpperCase() }),
-          isStreamingResult && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny font-bold text-accent-purple", children: "LIVE" }),
-          isPending && !isStreamingResult && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny font-bold text-text-muted", children: "RUN" }),
-          isResult && isHardError && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: instance.language.startsWith("zh") ? "失败" : "Failed" }),
+          awaitingResult && jsxRuntimeExports.jsx("span", { className: "shine-step-state text-tiny", "data-running": stepLive, children: stepLive ? (stepZh ? "执行中" : "Running") : (stepZh ? "未返回结果" : "No result") }),
+          isResult && isHardError && jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: stepFailureLabel(resultText,stepZh) }),
           isResult && isError && effectiveOutcome === "benign_miss" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-miss text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "无匹配" : "No matches" }),
           isResult && isError && effectiveOutcome === "recovered" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-retried text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "已重试" : "Retried" }),
           compact && /* @__PURE__ */ jsxRuntimeExports.jsx(expanded ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
@@ -154339,11 +154310,11 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
       hasFinalResult && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2 text-text-muted mb-1", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("toolUse.finalResult") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(CopyAllButton, { text: effectiveToolResult })
+          /* @__PURE__ */ jsxRuntimeExports.jsx(CopyAllButton, { text: String(resultText) })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: `whitespace-pre-wrap break-all ${isError ? "text-accent-red" : "text-text-secondary"}`, children: displayResult })
       ] }),
-      isPending && !hasLiveOutput && !hasFinalResult && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-text-muted", children: t2("toolUse.pendingHint") })
+      stepLive && isPending && !hasLiveOutput && !hasFinalResult && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-text-muted", children: t2("toolUse.pendingHint") })
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       ContextMenu$2,
@@ -154415,7 +154386,7 @@ function mergeToolInputs(...inputs) {
     }
     return {
       ...merged2,
-      ...current
+      ...parseStepInput(current)
     };
   }, {});
 }
@@ -154972,9 +154943,9 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
   const fontSize = settings3.fontSize || 14;
   const isTeamWorkspace = variant === "team-workspace";
   const [thinkingElapsed, setThinkingElapsed] = reactExports.useState(0);
-  // Fold state for the live "深度思考" block while reasoning is still streaming.
+  // Analysis details are opt-in for each message.
   // It also seeds the collapsible block that replaces it once thinking completes.
-  const [thinkingFolded, setThinkingFolded] = reactExports.useState(false);
+  const [thinkingFolded, setThinkingFolded] = reactExports.useState(true);
   const [streamingTurnElapsedSeconds, setStreamingTurnElapsedSeconds] = reactExports.useState(0);
   const isStreamingDraft = role === "assistant" && isStreamingDraftMessage$1(message2) && !!isStreaming;
   const messageType = typeof message2.type === "string" ? message2.type : void 0;
@@ -155171,7 +155142,8 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     }
     const elapsedLabel = thinkingElapsed >= 60 ? `${Math.floor(thinkingElapsed / 60)}m ${thinkingElapsed % 60}s` : `${thinkingElapsed}s`;
     // Live reasoning text can grow for many minutes, so the header is a toggle:
-    // the body stays visible by default but can be folded at any time.
+    // keep it out of the transcript until explicitly opened.
+    if (!liveThinkingText) return null;
     const canFold = Boolean(liveThinkingText);
     return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "wb-thinking-block my-1 flex flex-col items-start", "data-expanded": thinkingFolded ? "false" : "true", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -155180,14 +155152,11 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
           type: "button",
           onClick: canFold ? () => setThinkingFolded((folded) => !folded) : void 0,
           "aria-expanded": canFold ? !thinkingFolded : void 0,
+          title: thinkingElapsed > 0 ? t2("bubble.thoughtFor", { duration: elapsedLabel }) : void 0,
           className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors",
           children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(Clock, { size:13, "aria-hidden":true }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live wb-shimmer-text", children: t2("bubble.thinking") }),
-            thinkingElapsed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "tabular-nums", children: [
-              "· ",
-              elapsedLabel
-            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "wb-thinking-live", children: t2("bubble.thinking") }),
             canFold && /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: thinkingFolded ? "none" : "rotate(180deg)", transition: "transform .15s ease" } })
           ] })
         }
@@ -155679,7 +155648,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     )
   ] });
 });
-const ThinkingBlock = ({ text: text2, fontSize, durationMs, initialExpanded = true }) => {
+const ThinkingBlock = ({ text: text2, fontSize, durationMs, initialExpanded = false }) => {
   const { t: t2 } = useTranslation("conversationMessageBubble");
   // A folded live block stays folded when the stream finishes and this block takes over.
   const [expanded, setExpanded] = reactExports.useState(initialExpanded !== false);
@@ -155694,6 +155663,7 @@ const ThinkingBlock = ({ text: text2, fontSize, durationMs, initialExpanded = tr
       {
         type: "button",
         onClick: () => setExpanded(!expanded),
+        "aria-expanded": expanded,
         title: durationLabel ? t2("bubble.thoughtFor", { duration: durationLabel }) : void 0,
         className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors",
         children: [
@@ -196867,7 +196837,7 @@ function ModelMenuSummary({ label, value }) {
     children: [
       jsxRuntimeExports.jsx("span", { children: label }),
       jsxRuntimeExports.jsxs("span", { className: "flex min-w-0 items-center gap-1.5 text-text-muted", children: [
-        jsxRuntimeExports.jsx("span", { className: "truncate", children: value }),
+        jsxRuntimeExports.jsx("span", { className: "shine-model-value", title: value, children: value }),
         jsxRuntimeExports.jsx(ChevronRight, { size: 13, className: "shrink-0", "aria-hidden": true })
       ] })
     ]
@@ -197583,7 +197553,7 @@ const SessionToolbar = ({
   const skillPopoverStyle = useToolbarPopoverStyle(skillPopoverOpen, moreBtnRef, 320);
   const mcpPopoverStyle = useToolbarPopoverStyle(mcpPopoverOpen, moreBtnRef, 320);
   const providerPopoverStyle = useToolbarPopoverStyle(providerPopoverOpen, providerBtnRef, 256);
-  const modelPopoverStyle = useToolbarPopoverStyle(modelPopoverOpen, modelBtnRef, 256);
+  const modelPopoverStyle = useToolbarPopoverStyle(modelPopoverOpen, modelBtnRef, 336);
   const morePopoverStyle = useToolbarPopoverStyle(morePopoverOpen, moreBtnRef, 340);
   const expertPopoverStyle = useToolbarPopoverStyle(expertPopoverOpen, moreBtnRef, 384);
   const memoryPopoverStyle = useToolbarPopoverStyle(memoryPopoverOpen, memoryChipBtnRef, 320);
@@ -205450,84 +205420,11 @@ function firstMeaningfulLine(value) {
 function truncateInline(value, maxLength) {
   return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
 }
-function getCollapsedLiveSummary(operations, effectiveActive) {
-  if (!effectiveActive || operations.length === 0) {
-    return "";
-  }
-  for (let i2 = operations.length - 1; i2 >= 0; i2--) {
-    const operation = operations[i2];
-    if (!operation.liveResult || operation.result) {
-      continue;
-    }
-    const liveText = (operation.liveResult.toolResult || "").trim();
-    if (liveText) {
-      return firstMeaningfulLine(liveText);
-    }
-  }
-  return "";
-}
 const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages: messages2, isActive: isActive2, isSessionStreaming, backgroundReveal }) {
-  const { t: t2 } = useTranslation("conversationSessionToolbar");
-  const [expanded, setExpanded] = reactExports.useState(false);
-  const showLiveToolPreview = useSettingsStore((s2) => s2.settings.showLiveToolPreview);
   const operations = reactExports.useMemo(() => aggregateOperations(messages2), [messages2]);
-  reactExports.useEffect(()=>{if(backgroundReveal?.toolUseId && operations.some(op=>op.toolUseId===backgroundReveal.toolUseId))setExpanded(true);},[backgroundReveal,operations]);
-  const toolSegment = reactExports.useMemo(() => summarizeToolSegment(operations), [operations]);
-  const toolCount = operations.length;
-  const allFailed = toolCount > 0 && toolSegment.failed >= toolCount;
-  const ToolSegmentIcon = toolSegment.failed > 0 && allFailed ? CircleAlert : ({ read: FileText, search: FolderOpen, research: Globe, modify: Pencil, command: SquareTerminal, diagnostics: Wrench, plan: ListTodo, collab: Users, external: Plug })[toolSegment.group] || Wrench;
-  const toolCounts = reactExports.useMemo(() => {
-    const counts2 = {};
-    for (const operation of operations) {
-      const name2 = Object.keys(activityCounts([operation],instance.language.startsWith("zh")))[0];
-      counts2[name2] = (counts2[name2] || 0) + 1;
-    }
-    return counts2;
-  }, [operations]);
-  const { pendingCount, failedCount } = reactExports.useMemo(() => {
-    let pending2 = 0;
-    let failed2 = 0;
-    for (let idx = 0; idx < operations.length; idx++) {
-      const op = operations[idx];
-      if (!op.toolUse) {
-        pending2++;
-        continue;
-      }
-      if (op.result) {
-        const toolName = getOperationName(op);
-        if (op.result.isError && !DENY_AS_RESPONSE_TOOLS.has(toolName) && classifyOperationOutcome(op, idx, operations) === "failed") {
-          failed2++;
-        }
-      } else {
-        pending2++;
-      }
-    }
-    return { pendingCount: pending2, failedCount: failed2 };
-  }, [operations]);
-  const hasError = failedCount > 0;
-  const hasPending = pendingCount > 0;
-  const isMixedState = pendingCount > 0 && failedCount > 0;
-  const effectiveActive = isActive2 && isSessionStreaming !== false && hasPending;
-  const completedDuration = reactExports.useMemo(() => {
-    if (effectiveActive || messages2.length < 2) return null;
-    const start2 = new Date(messages2[0].timestamp).getTime();
-    const end = new Date(messages2[messages2.length - 1].timestamp).getTime();
-    const ms = end - start2;
-    if (ms < 100) return null;
-    return formatDuration$e(ms);
-  }, [effectiveActive, messages2]);
-  const [activeDurationSecs, setActiveDurationSecs] = reactExports.useState(0);
-  reactExports.useEffect(() => {
-    if (!effectiveActive || messages2.length === 0) return;
-    const start2 = new Date(messages2[0].timestamp).getTime();
-    const update2 = () => setActiveDurationSecs(Math.floor((Date.now() - start2) / 1e3));
-    update2();
-    const timer2 = setInterval(update2, 1e3);
-    return () => clearInterval(timer2);
-  }, [effectiveActive, messages2]);
-  const toolEntries = reactExports.useMemo(() => Object.entries(toolCounts), [toolCounts]);
-  const visibleToolEntries = toolEntries.slice(0, MAX_COLLAPSED_TOOL_PILLS);
-  const hiddenToolCount = Math.max(0, toolEntries.length - MAX_COLLAPSED_TOOL_PILLS);
+  const annotatedOperations = reactExports.useMemo(() => operations.map((op, idx) => op.result?.isError ? { ...op, outcomeStatus: classifyOperationOutcome(op, idx, operations) } : op), [operations]);
+  const failed = annotatedOperations.filter(op => op.outcomeStatus === "failed").length;
+  const allFailed = failed > 0 && failed === operations.length;
   const groupImages = reactExports.useMemo(() => {
     const seen3 = new Set();
     const out2 = [];
@@ -205545,72 +205442,11 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
     }
     return out2.slice(0, 6);
   }, [operations]);
-  const summaryLabel2 = reactExports.useMemo(() => {
-    if (effectiveActive) return runningToolSummary(toolSegment.text); /* wb-tool-line */
-    if (effectiveActive) {
-      const activeName = toolEntries.length > 0 ? toolEntries[toolEntries.length - 1][0] : null;
-      if (activeName) {
-        return activeDurationSecs > 0 ? t2("toolGroup.runningWithNameTimed", { name: activeName, seconds: activeDurationSecs }) : t2("toolGroup.runningWithName", { name: activeName });
-      }
-      return activeDurationSecs > 0 ? t2("toolGroup.runningWithCountTimed", { count: toolCount, seconds: activeDurationSecs }) : t2("toolGroup.runningWithCount", { count: toolCount });
-    }
-    return toolSegment.text;
-  }, [
-    effectiveActive,
-    toolEntries,
-    activeDurationSecs,
-    toolCount,
-    failedCount,
-    pendingCount,
-    completedDuration
-  ]);
-  const collapsedLiveSummary = reactExports.useMemo(
-    () => showLiveToolPreview ? getCollapsedLiveSummary(operations, effectiveActive) : "",
-    [showLiveToolPreview, operations, effectiveActive]
-  );
-  const annotatedOperations = reactExports.useMemo(
-    () => operations.map((op, idx) => op?.result?.isError ? { ...op, outcomeStatus: classifyOperationOutcome(op, idx, operations) } : op),
-    [operations]
-  );
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `wb-tool-group my-1 ${expanded ? "rounded-md border border-border-faint/60 bg-bg-tertiary/15 overflow-hidden" : ""}`, "data-expanded": expanded ? "true" : "false", "data-active": effectiveActive ? "true" : "false", "data-failed": toolSegment.failed > 0 ? "true" : "false", "data-all-failed": allFailed ? "true" : "false", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs(
-      "button",
-      {
-        onClick: () => setExpanded(!expanded),
-        "aria-expanded": expanded,
-        className: "w-full text-left py-0.5 px-0 flex items-center gap-1.5 min-w-0 hover:text-text-secondary transition-colors group",
-        children: [
-          !effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: `wb-tool-icon flex-shrink-0 ${allFailed ? "text-accent-red" : "text-text-muted"}`, "aria-hidden": true }),
-          effectiveActive && /* @__PURE__ */ jsxRuntimeExports.jsx(ToolSegmentIcon, { size: 13, className: "wb-tool-icon flex-shrink-0", "aria-hidden": true }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-caption text-text-muted flex-shrink-0 truncate${effectiveActive ? " wb-shimmer-text" : ""}`, children: summaryLabel2 }),
-          !effectiveActive && visibleToolEntries.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "wb-tool-pills flex items-center gap-1 flex-shrink min-w-0 overflow-hidden", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-muted/80", children: "·" }),
-            visibleToolEntries.map(([name2, count]) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "span",
-              {
-                className: "text-tiny text-text-muted/80 font-mono truncate",
-                children: [
-                  name2,
-                  "(",
-                  count,
-                  ")"
-                ]
-              },
-              name2
-            )),
-            hiddenToolCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-tiny text-text-muted/60 flex-shrink-0", children: [
-              "+",
-              hiddenToolCount
-            ] })
-          ] }),
-          toolSegment.failed > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `wb-tool-failed text-tiny ${allFailed ? "text-accent-red" : "text-text-muted"} flex-shrink-0`, children: instance.language.startsWith("zh") ? `${toolSegment.failed} 个失败` : `${toolSegment.failed} failed` }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })
-        ]
-      }
-    ),
-    !expanded && collapsedLiveSummary && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pl-3.5 pb-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-tiny text-text-muted/50 font-mono truncate block", children: collapsedLiveSummary }) }),
-    expanded && annotatedOperations.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, className: "border-t border-border-faint/50", children: annotatedOperations.map((operation) => /* @__PURE__ */ jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal }, operation.id)) }),
-    expanded && groupImages.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "wb-tool-group-images", children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChatToolResultImages, { paths: groupImages }) })
+  if (!operations.length) return null;
+  return jsxRuntimeExports.jsxs("div", { className: "wb-tool-group", "data-shine-tool-flow": true,
+    "data-failed": failed > 0 ? "true" : "false", "data-all-failed": allFailed ? "true" : "false", children: [
+    jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, children: annotatedOperations.map((operation) => jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id)) }),
+    groupImages.length > 0 && jsxRuntimeExports.jsx("div", { className: "wb-tool-group-images", children: jsxRuntimeExports.jsx(ChatToolResultImages, { paths: groupImages }) })
   ] });
 });
 ToolOperationGroup.displayName = "ToolOperationGroup";
@@ -253012,7 +252848,7 @@ function TodoGroup({
   ] });
 }
 const { InputFlowStatus, useInputFlow, useWithdrawnDraft, pruneWithdrawnNotices } = createInputFlowUI({React:reactExports,jsx:jsxRuntimeExports,language:()=>instance.language});
-const SessionTodoPanel = ({ sessionId }) => {
+const SessionTodoPanel = ({ sessionId, inlinePlan }) => {
   const inputFlow = useInputFlow(sessionId);
   const reviewPending = inputFlow && inputFlow.requiredRevision > inputFlow.reviewedRevision;
   const { t: t2 } = useTranslation("conversationMessageBubble");
@@ -253047,6 +252883,7 @@ const SessionTodoPanel = ({ sessionId }) => {
     };
   }, [todos]);
   if (!todos || !grouped || grouped.total === 0) return null;
+  if (inlinePlan && !reviewPending && !grouped.cancelled.length) return null;
   const unfinishedCount = grouped.inProgress.length + grouped.pending.length;
   const completionPercent = Math.round(grouped.completed.length / Math.max(1,grouped.total-grouped.cancelled.length) * 100);
   const currentItem = grouped.inProgress[0] ?? grouped.pending[0] ?? grouped.completed[grouped.completed.length - 1] ?? grouped.cancelled.at(-1);
@@ -254049,7 +253886,7 @@ function getTurnBoundaryAlignedSliceStart(groupsLength, visibleGroupCount, turnS
   if (typeof turnStart !== "number" || !Number.isFinite(turnStart)) return hardStart;
   return Math.max(0, Math.min(hardStart, Math.floor(turnStart)));
 }
-function buildTurnCollapseData(groups2, turnDurationMetaByMessageId, isStreaming, expandedTurns, sessionLive = false, sessionSettled = false, statusLive = false, nowMs = Date.now(), turnToolSummaries) {
+function buildTurnCollapseData(groups2, turnDurationMetaByMessageId, isStreaming, turnOpenOverrides, sessionLive = false, sessionSettled = false, statusLive = false, nowMs = Date.now(), turnToolSummaries) {
   const turnStartGroupIndex = buildTurnStartGroupIndex(groups2);
   const turns = [];
   let firstUserIdx = -1;
@@ -254133,7 +253970,7 @@ function buildTurnCollapseData(groups2, turnDurationMetaByMessageId, isStreaming
       }
     }
     const lightCollapseLastTurn = isLastTurn && inProgressLastTurn && hasCollapsibleContent;
-    const isExpanded = hasCollapsibleContent && expandedTurns.has(turn.turnId);
+    const isExpanded = hasCollapsibleContent && (turnOpenOverrides.get(turn.turnId) ?? turnInitiallyOpen(turnGroups, turnToolSummaries?.[turn.userGroupIdx >= 0 ? turn.turnId : "__orphan__"]));
     const firstGroup = turnGroups[0];
     const firstGroupTs = firstGroup.type === "tool_group" ? firstGroup.messages?.[0]?.timestamp : firstGroup.message.timestamp;
     const startTsSource = userMsg?.timestamp || firstGroupTs;
@@ -254189,7 +254026,6 @@ function buildTurnCollapseData(groups2, turnDurationMetaByMessageId, isStreaming
       }
       continue;
     }
-    continue; /* ag2-keep-progress-visible */
     for (let i2 = 0; i2 < turnGroups.length; i2++) {
       if (i2 === summaryLocalIdx || backgroundVisible.has(turnGroups[i2].message?.id)) continue;
       hiddenGroupKeys.add(getGroupKey(turnGroups[i2]));
@@ -254349,12 +254185,12 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   const visibleGroupCountRef = reactExports.useRef(visibleGroupCount);
   visibleGroupCountRef.current = visibleGroupCount;
   const displayGroupsLengthRef = reactExports.useRef(0);
-  const [expandedTurns, setExpandedTurns] = reactExports.useState(() => /* @__PURE__ */ new Set());
+  const [turnOpenOverrides, setTurnOpenOverrides] = reactExports.useState(() => new Map());
   const emptyHistoryReloadKeyRef = reactExports.useRef(null);
   const missingAssistantReloadKeyRef = reactExports.useRef(null);
   reactExports.useEffect(() => {
     setVisibleGroupCount(INITIAL_VISIBLE_GROUPS$1);
-    setExpandedTurns(/* @__PURE__ */ new Set());
+    setTurnOpenOverrides(new Map());
     setSeatsExpanded(false);
     setOpenExpertBadgeKey(null);
   }, [sessionId]);
@@ -255063,20 +254899,20 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   const backgroundJobs = BackgroundToolUI.useJobs(sessionId);
   const backgroundResults = reactExports.useMemo(()=>buildBackgroundResults(displayMessageGroups,backgroundJobs,sessionId),[displayMessageGroups,backgroundJobs,sessionId]);
   const [backgroundReveal,setBackgroundReveal] = reactExports.useState(null);
-  const revealBackgroundTool = reactExports.useCallback(({toolUseId,turnId})=>{setExpandedTurns(prev=>new Set([...prev,turnId]));setBackgroundReveal({toolUseId,request:Date.now()});},[]);
+  const revealBackgroundTool = reactExports.useCallback(({toolUseId,turnId})=>{setTurnOpenOverrides(prev=>new Map(prev).set(turnId,true));setBackgroundReveal({toolUseId,request:Date.now()});},[]);
   const turnCollapseData = reactExports.useMemo(() => {
     if (!settings3.collapseProcessMessages) return null;
     return buildTurnCollapseData(
       displayMessageGroups,
       turnDurationMetaByMessageId,
       !!isStreaming,
-      expandedTurns,
+      turnOpenOverrides,
       sessionLive,
       sessionSettled,
       statusLive,
       Date.now(), pagingMeta.summaries
     );
-  }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, expandedTurns, turnDurationMetaByMessageId, pagingMeta]);
+  }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, turnOpenOverrides, turnDurationMetaByMessageId, pagingMeta]);
   const LiveStatusUI = reactExports.useMemo(() => createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }), []);
   const liveFooterState = (() => {
     const recoveringActive = Boolean(streamRecovery?.active);
@@ -255104,7 +254940,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     });
     return { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus };
   })();
-  const waitingPlaceholder = (() => {
+  const agentStatusPlaceholder = (() => {
     const { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus } = liveFooterState;
     if (!liveFooterActive) {
       if (!displayMessageGroups.length || pendingPermission || pendingAskQuestion || pendingPlanApproval || hasActiveAgents) return null;
@@ -255195,13 +255031,6 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       zh: zh2,
     }, "live-turn-status-block");
   })();
-  const liveProcessWindow = reactExports.useMemo(
-    () => settings3.collapseProcessMessages ? computeLiveProcessWindow(displayMessageGroups, {
-      isLive: Boolean(isStreaming || sessionLive || statusLive),
-      expandedTurns
-    }) : null,
-    [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, statusLive, expandedTurns]
-  );
   const turnStartGroupIndex = reactExports.useMemo(
     () => turnCollapseData?.turnStartGroupIndex ?? buildTurnStartGroupIndex(displayMessageGroups),
     [displayMessageGroups, turnCollapseData?.turnStartGroupIndex]
@@ -255218,6 +255047,12 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       groups: displayMessageGroups.slice(actualStart)
     };
   }, [displayMessageGroups, visibleGroupCount, turnStartGroupIndex]);
+  const AgentUI = reactExports.useMemo(() => createAgentUI({ React: reactExports, icons: { ListChecks, Check, CircleCheck, CircleAlert, ChevronRight, FolderOpen, FileCode }, openProduct, resolvePath: resolvePathWithSession, context: getCurrentFileManagerContext }), []);
+  const agentBusy = pendingPermission || pendingAskQuestion || pendingPlanApproval || hasActiveAgents || backgroundJobs?.some(j => j.sessionId === sessionId && j.status === "running");
+  const agentView = reactExports.useMemo(() => agentTurns(visibleMessageWindow.groups, {
+    live: liveFooterState.liveFooterActive, waiting: agentBusy, status: status2, summaries: pagingMeta.summaries, todos: liveTodos
+  }), [visibleMessageWindow.groups, liveFooterState.liveFooterActive, agentBusy, status2, pagingMeta.summaries, liveTodos]);
+  const waitingPlaceholder = agentView.last && !liveFooterState.liveFooterActive ? null : agentStatusPlaceholder;
   const [applyNoviceLaunchAnim] = reactExports.useState(() => noviceLaunchAnimationPending);
   const composerRowRef = reactExports.useRef(null);
   const [composerEnterY, setComposerEnterY] = reactExports.useState(null);
@@ -256172,15 +256007,10 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     });
     return () => cancelAnimationFrame(id2);
   }, [jumpRequest?.nonce]);
-  const handleToggleTurnCollapse = reactExports.useCallback((turnId) => {
-    if(!expandedTurns.has(turnId)) void conversationPaging.loadTurn(sessionId,turnId.startsWith("orphan-") ? "__orphan__" : turnId);
-    setExpandedTurns((prev) => {
-      const next2 = new Set(prev);
-      if (next2.has(turnId)) next2.delete(turnId);
-      else next2.add(turnId);
-      return next2;
-    });
-  }, [sessionId,expandedTurns]);
+  const handleToggleTurnCollapse = reactExports.useCallback((turnId, wasOpen) => {
+    setTurnOpenOverrides(previous => new Map(previous).set(turnId, !wasOpen));
+    if (!wasOpen) void conversationPaging.loadTurn(sessionId, turnId.startsWith("orphan-") ? "__orphan__" : turnId);
+  }, [sessionId]);
   const approxTokenCount = reactExports.useMemo(() => {
     let totalLen = 0;
     for (const msg of messages2) {
@@ -256905,7 +256735,22 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                       const showCollapseHeader = !!collapseHeader && collapseHeader.turnId !== prevCollapseHeader?.turnId && collapseHeader.mode === "collapsible";
                       const elements = [];
                       const processRowIndent = settings3.showAssistantAvatar ? "ml-10" : "pl-3";
-                      if (showCollapseHeader && collapseHeader) {
+                      const agentTurn = agentView.byGroup.get(group2);
+                      const agentFinal = agentTurn && agentTurn.state !== "live";
+                      const canFoldAgent = agentFinal && !!settings3.collapseProcessMessages;
+                      const agentOpen = !canFoldAgent || (turnOpenOverrides.get(agentTurn.id) ?? agentTurn.defaultOpen);
+                      const agentZh = liveFooterState.zh2;
+                      if (canFoldAgent && agentTurn.first === group2) {
+                        elements.push(jsxRuntimeExports.jsx("div", { className: processRowIndent, children: jsxRuntimeExports.jsx(AgentUI.Summary, {
+                          turn:agentTurn, zh:agentZh, expanded:agentOpen, toggle:()=>handleToggleTurnCollapse(agentTurn.id, agentOpen)
+                        }) }, "agent-summary-"+agentTurn.id));
+                      }
+                      if (agentOpen && agentTurn?.steps.length && agentTurn.anchor === group2) {
+                        elements.push(jsxRuntimeExports.jsx("div", { className:processRowIndent, children:jsxRuntimeExports.jsx(AgentUI.Plan,{turn:agentTurn,zh:agentZh}) }, "agent-plan-"+agentTurn.id));
+                      }
+                      if (!agentOpen && group2 !== agentTurn.answer && !backgroundResults.preservedAnswers.has(group2.message?.id) && !backgroundResults.byAnswer.has(group2.message?.id) &&
+                          (group2.type === "tool_group" || group2.type === "file_change" || group2.message?.role === "assistant" && !group2.message.attachments?.length && !group2.message.isError)) return elements;
+                      if (!agentTurn && showCollapseHeader && collapseHeader) {
                         elements.push(
                           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-turn-marker": true, className: processRowIndent, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
                             TurnCollapseHeader$1,
@@ -256913,27 +256758,21 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                               durationLabel: collapseHeader.durationLabel,
                               expanded: collapseHeader.expanded,
                               mode: collapseHeader.mode,
-                              onToggle: collapseHeader.mode === "collapsible" ? () => handleToggleTurnCollapse(collapseHeader.turnId) : void 0
+                              onToggle: collapseHeader.mode === "collapsible" ? () => handleToggleTurnCollapse(collapseHeader.turnId, collapseHeader.expanded) : void 0
                             }
                           ) }, `collapse-${collapseHeader.turnId}`)
                         );
                       }
                                              if(showCollapseHeader && collapseHeader?.expanded) elements.push(jsxRuntimeExports.jsx(TurnToolsControl,{sessionId,turnId:collapseHeader.turnId.startsWith("orphan-") ? "__orphan__" : collapseHeader.turnId},"tools-control-"+collapseHeader.turnId));
 if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
-                      if (turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;
-                      if (liveProcessWindow?.anchorKey === gKey) {
-                        const zhFold = instance.language.startsWith("zh");
-                        const foldLabel = liveProcessWindow.expanded ? (zhFold ? `收起前 ${liveProcessWindow.foldedCount} 步` : `Collapse ${liveProcessWindow.foldedCount} earlier steps`) : (zhFold ? `已完成前 ${liveProcessWindow.foldedCount} 步` : `Completed ${liveProcessWindow.foldedCount} earlier steps`);
-                        elements.push(/* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `wb-live-window-fold ${processRowIndent}`, "data-testid": "wb-live-window-fold", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", "aria-expanded": liveProcessWindow.expanded ? "true" : "false", onClick: () => handleToggleTurnCollapse(liveProcessWindow.turnId), className: "wb-thinking-toggle group inline-flex items-center gap-1.5 text-caption text-text-muted hover:text-text-primary transition-colors", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: foldLabel }), /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { size: 13, className: "wb-tool-caret flex-shrink-0", "aria-hidden": true, style: { transform: liveProcessWindow.expanded ? "rotate(180deg)" : "none", transition: "transform .15s ease" } })] }) }, `live-window-fold-${liveProcessWindow.turnId}`));
-                      }
-                      if (liveProcessWindow?.hiddenKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;
+                      if (!agentTurn && turnCollapseData?.hiddenGroupKeys.has(gKey) && !backgroundResults.preservedAnswers.has(group2.message?.id)) return elements;
                       if (group2.type === "tool_group") {
                         elements.push(
                           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: processRowIndent, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
                             ToolOperationGroup,
                             {
                               messages: group2.messages,
-                              isActive: group2.isActive && isStreaming,
+                              isActive: group2.isActive && isStreaming && (agentTurn ? !agentFinal : idx === arr.length - 1),
                               isSessionStreaming: isStreaming,
                               backgroundReveal
                             }
@@ -257008,6 +256847,7 @@ if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
                       }
                       if (msg.role === "assistant") {
                         const isTurnFinalAssistant = !!turnDurationMetaByMessageId.get(msg.id)?.isLastAssistantTextInTurn && !turnDurationMetaByMessageId.get(msg.id)?.hasFollowingActivity && !(collapseHeader?.mode === "live" || (isStreaming && idx === arr.length - 1));
+                        const agentFile = agentFinal && agentTurn.answer === group2 && agentTurn.product;
                         const rawTurnMeta = turnDurationMetaByMessageId.get(msg.id);
                         const bubbleTurnDurationMeta = rawTurnMeta ? ((collapseHeader?.mode === "live" || (isStreaming && idx === arr.length - 1)) ? { ...rawTurnMeta, isTurnInProgress: true } : rawTurnMeta) : void 0;
                         elements.push(
@@ -257041,6 +256881,7 @@ if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
                             msg.id
                           )
                         );
+                        if(agentFile && !isPrototypeSession2) elements.push(jsxRuntimeExports.jsx("div",{className:processRowIndent,children:jsxRuntimeExports.jsx(AgentUI.Product,{path:agentFile,sessionId,zh:agentZh})},"agent-file-"+sessionId+"-"+msg.id+"-"+agentFile));
                         if(backgroundResults.byAnswer.has(msg.id)) elements.push(jsxRuntimeExports.jsx("div",{className:processRowIndent,children:jsxRuntimeExports.jsx(BackgroundResultsUI.Results,{rows:backgroundResults.byAnswer.get(msg.id),onReveal:revealBackgroundTool})},"background-results-"+msg.id));
                         return elements;
                       }
@@ -257266,7 +257107,7 @@ return elements;
           }),
           liveFooterState.liveFooterActive && showJumpToBottom && jsxRuntimeExports.jsx("div", { className: "flex justify-center", children: jsxRuntimeExports.jsx(LiveStatusUI.DockedRunningPill, { zh: liveFooterState.zh2, elapsedShort: liveFooterState.elapsedShort, label: liveFooterState.liveStatus?.label, onJumpToBottom: handleJumpToBottom }) }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(InputFlowStatus, { sessionId, onRestore: (text, inputId) => { setDraftReplacement({id:inputId+":"+Date.now(),text,append:true}); void reloadConversation(); void refreshQueue(); } }),
-          jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId }),
+          jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId, inlinePlan: !!agentView.last?.steps.length }),
           retiredHistory && jsxRuntimeExports.jsx(RetiredFeatureNotice, {}),
           !retiredHistory && !isSessionEnded && /* @__PURE__ */ jsxRuntimeExports.jsxs(
             "div",
@@ -412673,22 +412514,6 @@ function GeneralContent({ isNoviceMode = false } = {}) {
       )
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs(AdvancedSettingsSection, { description: tu("general.advancedDefaultDescription"), children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        SettingRow,
-        {
-          title: t2("general.settings.showLiveToolPreview.title"),
-          description: t2("general.settings.showLiveToolPreview.description"),
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-            SemanticSwitch,
-            {
-              checked: settings3.showLiveToolPreview,
-              onChange: (v2) => updateSetting("showLiveToolPreview", v2),
-              size: "sm",
-              label: t2("general.settings.showLiveToolPreview.label")
-            }
-          )
-        }
-      ),
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         SettingRow,
         {
