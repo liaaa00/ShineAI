@@ -117,7 +117,21 @@ function patchManualCollaborationAndSingleTrack(source, policy) {
   return source;
 }
 
+// The API loop checks permission and computes its own timeout before the MCP server sees a call.
+// Resolve retry identities from the same route without rewriting the original model transcript.
+export function patchGatewayLoop(source) {
+  const marker = '/* shine-mcp-loop-envelope */';
+  if (source.includes(marker)) return source;
+  const routes = 'const f2e=new Set(["call_mcp_tool"]);';
+  source = once(source, routes, `${routes}${marker}const shineNormalizeGatewayInput=(${normalizeGatewayInput.toString()});`);
+  source = once(source, `a0H=JSON["parse"](a0F||'{}');`,
+    `a0H=shineNormalizeGatewayInput(a0E,JSON["parse"](a0F||'{}'));`);
+  return once(source, `const a04=JSON['parse'](a03||'{}'),a05="string"==typeof a04["server_id"]`,
+    `const a04=shineNormalizeGatewayInput(a02,JSON['parse'](a03||'{}')),a05="string"==typeof a04["server_id"]`);
+}
+
 export function patchCollaborationMain(source) {
+  source = patchGatewayLoop(source);
   const policy = 'require("./extensions/session-collaboration.cjs")';
   source = patchManualCollaborationAndSingleTrack(patchCollaborationHistory(patchTurnDelivery(patchCollaborationTurns(source), policy), policy), policy);
   if (!source.includes('/* shine-session-collaboration-legacy-tool */')) {
@@ -340,7 +354,25 @@ export function patchCollaborationPreload(source) {
     '    save: value => electron.ipcRenderer.invoke("dev:collaboration:save", value)', '  },'].join(eol));
 }
 
+// Only unwrap a redundant gateway envelope. Never reinterpret the target tool's own arguments.
+export function normalizeGatewayInput(name, input) {
+  if (name !== 'call_mcp_tool' || !input || typeof input !== 'object' || Array.isArray(input) ||
+      !Object.hasOwn(input, 'arguments') || Object.keys(input).length !== 1) return input;
+  const call = input.arguments;
+  if (!call || typeof call !== 'object' || Array.isArray(call) ||
+      !['server_id', 'tool_name'].every(key => Object.hasOwn(call, key) && typeof call[key] === 'string' && call[key].trim()) ||
+      !Object.hasOwn(call, 'arguments') || !call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments) ||
+      Object.keys(call).some(key => !['server_id', 'tool_name', 'arguments', 'timeout'].includes(key))) return input;
+  return call;
+}
+
 export function patchCollaborationAgent(source) {
+  const marker = '/* shine-mcp-envelope */';
+  const entry = '{name:_0x56dd89,arguments:_0x4e6d49}=_0x17db0e[_0x1d3231(0xb15)];';
+  if (!source.includes(marker)) {
+    source = once(source, entry, entry.replace('_0x4e6d49}', 'shineRawArgs}').slice(0, -1) +
+      `,${marker}_0x4e6d49=(${normalizeGatewayInput.toString()})(_0x56dd89,shineRawArgs);`);
+  }
   const directMarker = '/* shine-direct-agent-tools */';
   const legacyMarker = '/* shine-live-spawn-gate */';
   if (!source.includes(legacyMarker)) {
