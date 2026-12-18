@@ -697,4 +697,4 @@ html:not(.theme-light) :is(.sa-plan,.sa-product,.sa-summary) {
 
 /* 任务进度卡放回对话流：随内容滚动、水平居中、按内容收缩不拉满 */
 .shine-plan-flow{display:flex;justify-content:center;width:100%;padding:0 16px;box-sizing:border-box}
-.shine-plan-flow .sa-plan{width:fit-content;max-width:min(100%,640px);margin:8px 0 12px}
+.shine-plan-flow .sa-plan{width:min(100%,760px);max-width:min(100%,760px);margin:8px 0 12px}

@@ -15,7 +15,7 @@ test('task plan renders in the conversation flow instead of a fixed dock', () =>
   assert.ok(!bundle.includes('/* shine-plan-dock */'));
   assert.ok(!bundle.includes('agentTurn.anchor === group2'));
   assert.match(css, /\.shine-plan-flow\s*\{[^}]*justify-content:\s*center/);
-  assert.match(css, /\.shine-plan-flow \.sa-plan\s*\{[^}]*width:\s*fit-content/);
+  assert.match(css, /\.shine-plan-flow \.sa-plan\s*\{[^}]*width:\s*min\(100%,\s*760px\)/);
 });
 
 test('status strip renders expandable badges instead of a repeated summary', () => {
