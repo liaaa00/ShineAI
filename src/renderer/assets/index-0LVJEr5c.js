@@ -256745,9 +256745,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                           turn:agentTurn, zh:agentZh, expanded:agentOpen, toggle:()=>handleToggleTurnCollapse(agentTurn.id, agentOpen)
                         }) }, "agent-summary-"+agentTurn.id));
                       }
-                      if (agentOpen && agentTurn?.steps.length && agentTurn.anchor === group2) {
-                        elements.push(jsxRuntimeExports.jsx("div", { className:processRowIndent, children:jsxRuntimeExports.jsx(AgentUI.Plan,{turn:agentTurn,zh:agentZh}) }, "agent-plan-"+agentTurn.id));
-                      }
+                      /* shine-plan-dock: inline removed */
                       if (!agentOpen && group2 !== agentTurn.answer && !backgroundResults.preservedAnswers.has(group2.message?.id) && !backgroundResults.byAnswer.has(group2.message?.id) &&
                           (group2.type === "tool_group" || group2.type === "file_change" || group2.message?.role === "assistant" && !group2.message.attachments?.length && !group2.message.isError)) return elements;
                       if (!agentTurn && showCollapseHeader && collapseHeader) {
@@ -257098,6 +257096,13 @@ return elements;
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx(BrowserPolicyWaitCard, { sessionId }),
+          /* shine-plan-dock */ (() => {
+            const dockTurn = agentView.last;
+            if (!dockTurn || !dockTurn.steps.length) return null;
+            const dockFoldable = dockTurn.state !== "live" && !!settings3.collapseProcessMessages;
+            if (dockFoldable && !(turnOpenOverrides.get(dockTurn.id) ?? dockTurn.defaultOpen)) return null;
+            return jsxRuntimeExports.jsx("div", { className: "px-4 pb-1 w-full max-w-[1040px] mx-auto", children: jsxRuntimeExports.jsx(AgentUI.Plan, { turn: dockTurn, zh: liveFooterState.zh2 }) });
+          })(),
           /* shine-task-progress: strip */ jsxRuntimeExports.jsx(TaskProgressUI.TaskProgress, {
             sessionId, status:status2, messages:messages2, jobs:backgroundJobs,
             streaming:sessionLive || isStreaming, hasActiveAgents,
