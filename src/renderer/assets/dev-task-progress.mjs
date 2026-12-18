@@ -184,12 +184,11 @@ export function deriveTaskProgress(input = {}) {
     label = zh ? ({ starting: '正在启动对话运行环境', tool: `正在${operationLabel(runningOp, true)}`, answer: '正在生成回复', thinking: '等待模型返回' })[stage]
       : ({ starting: 'Starting conversation runtime', tool: `Running · ${operationLabel(runningOp, false)}`, answer: 'Writing the reply', thinking: 'Waiting for the model' })[stage];
   }
-  else if (background.length) { stage = 'background'; animate = true; label = zh ? `回复已结束，${background.length} 个后台任务仍在运行` : `Reply ended · ${background.length} background tasks running`; }
+  else if (background.length) { stage = 'background'; animate = false; label = zh ? '回复已结束' : 'Reply ended'; }
   else if (input.hasActiveAgents) { stage = 'agents'; animate = true; label = zh ? '子任务仍在运行' : 'Child tasks still running'; }
-  else if (ended && (hasAnswer || ops.length)) { stage = pendingOps.length || unknownOps.length ? 'unconfirmed' : 'complete'; label = zh ? stage === 'unconfirmed' ? '本轮已结束，部分操作结果未确认' : failed ? '本轮回复已结束，有操作失败' : '本轮回复已结束' : 'Turn ended'; }
+  else if (ended && (hasAnswer || ops.length)) { stage = pendingOps.length || unknownOps.length ? 'unconfirmed' : 'complete'; label = zh ? stage === 'unconfirmed' ? '本轮已结束，部分操作结果未确认' : '本轮回复已结束' : 'Turn ended'; }
   else { label = zh ? '状态暂未确认' : 'Status not confirmed'; }
   const allRelatedFailures = relatedFailures.filter(job => ops.some(op => op.id === job.toolUseId));
-  if (stage === 'complete' && allRelatedFailures.length) label = zh ? '本轮回复已结束，后台执行失败' : 'Reply ended · background task failed';
   // 与 WorkBuddy 对齐：过程信息由对话内的折叠头承载，输入框上方不再常驻状态框。
   // 这里只在「需要你介入」时保留一行轻提示：等待授权、等待回答、失败或后台任务未结束。
   const needsAttention = !!(waiting || status === 'error' || answerFailed || status === 'terminated' || status === 'interrupted' || background.length > 0 || input.hasActiveAgents);
@@ -215,6 +214,7 @@ export function createTaskProgressUI({ React, jsx, language }) {
     const zh = String(language?.() || 'zh-CN').startsWith('zh');
     const [now, setNow] = React.useState(Date.now);
     const data = React.useMemo(() => deriveTaskProgress({ ...props, zh, now }), [props, zh, now]);
+    const [openBadge, setOpenBadge] = React.useState(null);
     React.useEffect(() => {
       if (!data.animate) return;
       setNow(Date.now());
@@ -222,15 +222,39 @@ export function createTaskProgressUI({ React, jsx, language }) {
       return () => clearInterval(timer);
     }, [data.animate, props.sessionId]);
     if (!data.visible) return null;
-    // 只在需要你介入时出现的一行轻提示：无边框、无底色、无「详情」展开。
-    // 过程与耗时由对话内的折叠头表达，这里不重复。
-    const summaryText = data.summary.split(' · ').filter(part => !/以回复与验证结果为准|verification for the outcome/.test(part)).join(' · ');
+    const failedOps = data.operations.filter(op => op.state === 'failed');
+    const backgroundOps = data.operations.filter(op => op.state === 'background');
+    const backgroundCount = Math.max(backgroundOps.length, data.background.length);
+    const badges = [];
+    if (backgroundCount > 0) badges.push({ key: 'background', variant: 'waiting', label: zh ? `${backgroundCount} 个后台任务` : `${backgroundCount} background` });
+    if (data.failed > 0) badges.push({ key: 'failed', variant: 'failed', label: zh ? `${data.failed} 个失败` : `${data.failed} failed` });
+    const activeKey = badges.some(badge => badge.key === openBadge) ? openBadge : null;
+    const rows = activeKey === 'failed' ? failedOps : activeKey === 'background' ? backgroundOps : [];
+    const noteOf = row => {
+      const raw = row?.result?.toolResult ?? row?.result?.content ?? '';
+      const text = String(raw || '').replace(/\s+/g, ' ').trim();
+      return text.length > 140 ? `${text.slice(0, 139)}…` : text;
+    };
+    const indicator = data.animate ? '' : data.failed || data.stage === 'failed' ? '!' : data.stage === 'complete' ? '✓' : '•';
     return jsx.jsxs('section', { className: 'shine-task-progress', 'data-testid': 'task-progress', 'data-task-stage': data.stage, 'data-animating': String(data.animate), children: [
       jsx.jsxs('div', { className: 'shine-task-progress-heading', children: [
-        jsx.jsx('span', { className: `shine-task-indicator ${data.animate ? 'is-running' : data.failed || data.stage === 'failed' ? 'is-failed' : data.stage === 'complete' ? 'is-ended' : 'is-waiting'}`, 'aria-hidden': true, children: data.animate ? '' : data.failed || data.stage === 'failed' ? '!' : data.stage === 'complete' ? '✓' : '•' }),
+        jsx.jsx('span', { className: `shine-task-indicator ${data.animate ? 'is-running' : data.failed || data.stage === 'failed' ? 'is-failed' : data.stage === 'complete' ? 'is-ended' : 'is-waiting'}`, 'aria-hidden': true, children: indicator }),
         jsx.jsx('span', { className: 'shine-task-label', role: 'status', 'aria-live': 'polite', children: data.label }),
-        summaryText && jsx.jsx('span', { className: 'shine-task-summary', children: summaryText })
-      ] })
+        ...badges.map(badge => jsx.jsx('button', {
+          type: 'button',
+          className: `shine-task-badge is-${badge.variant}`,
+          'data-testid': `task-badge-${badge.key}`,
+          'aria-expanded': String(activeKey === badge.key),
+          onClick: () => setOpenBadge(current => current === badge.key ? null : badge.key),
+          children: badge.label
+        }, badge.key))
+      ] }),
+      activeKey && jsx.jsx('ul', { className: 'shine-task-badge-rows', 'data-testid': `task-badge-rows-${activeKey}`, children: rows.length
+        ? rows.map((row, index) => jsx.jsxs('li', { children: [
+            jsx.jsx('span', { className: 'shine-task-badge-row-label', children: row.label || row.name || '' }),
+            noteOf(row) && jsx.jsx('span', { className: 'shine-task-badge-row-note', children: noteOf(row) })
+          ] }, row.id || index))
+        : jsx.jsx('li', { className: 'shine-task-badge-row-note', children: zh ? '没有可显示的条目' : 'Nothing to show' }) })
     ] });
   }
   return { TaskProgress };

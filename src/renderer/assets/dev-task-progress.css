@@ -32,3 +32,17 @@
 [data-testid="input-flow-recovery"] > summary::before{content:'!';display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-right:6px;border-radius:50%;background:var(--color-accent-yellow,#d29922);color:#fff;font-size:10px;font-weight:700;vertical-align:-2px}
 [data-testid="input-flow-status"]:has(> [data-testid="input-flow-recovery"]){padding-left:16px;padding-right:16px}
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-summary,:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-time,:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-details summary{color:rgba(0,0,0,.5)}:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-indicator.is-running{border-color:rgba(0,0,0,.5);border-top-color:transparent}:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-operation{border-top-color:#ebebeb}:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-task-label{color:rgba(0,0,0,.7)}
+
+/* 居中状态胶囊 + 可展开徽章（替代重复的一长串灰字） */
+.shine-task-progress{align-self:center;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:calc(100% - 32px);width:auto;margin:6px auto 0;padding:0;flex-shrink:0}
+.shine-task-progress-heading{display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 8px;max-width:100%;padding:4px 12px;border-radius:999px;background:var(--color-bg-secondary,rgba(0,0,0,.045));font-size:12px;line-height:1.6;color:var(--color-text-secondary,#707b89)}
+.shine-task-badge{appearance:none;border:0;border-radius:999px;padding:1px 9px;font-size:12px;line-height:1.6;cursor:pointer;white-space:nowrap;background:transparent;color:inherit;transition:background-color .12s ease}
+.shine-task-badge:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+.shine-task-badge[aria-expanded="true"]{background:color-mix(in srgb,currentColor 16%,transparent)}
+.shine-task-badge.is-waiting{background:color-mix(in srgb,var(--color-accent-yellow,#bd8b38) 16%,transparent);color:var(--color-accent-yellow,#bd8b38)}
+.shine-task-badge.is-failed{background:color-mix(in srgb,var(--color-accent-red,#d55a62) 14%,transparent);color:var(--color-accent-red,#d55a62);font-weight:550}
+.shine-task-badge:focus-visible{outline:2px solid var(--color-accent-blue,#3169cc);outline-offset:1px}
+.shine-task-badge-rows{list-style:none;margin:0;padding:4px 10px;display:flex;flex-direction:column;gap:4px;max-width:min(640px,100%);border-radius:10px;background:var(--color-bg-secondary,rgba(0,0,0,.035));font-size:12px;line-height:1.5;color:var(--color-text-secondary,#707b89)}
+.shine-task-badge-rows li{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 8px;min-width:0}
+.shine-task-badge-row-label{color:var(--color-text-primary,#2b3a4b);font-weight:500}
+.shine-task-badge-row-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;opacity:.8}

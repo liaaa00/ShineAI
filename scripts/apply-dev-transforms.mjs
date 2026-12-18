@@ -206,6 +206,6 @@ await import('./patch-bash-timeout.mjs').then(module => module.patchBashTimeout(
 await import('./patch-codex-shell-result.mjs').then(module => module.patchCodexShellResult());
 await import('./patch-read-file-image-hint.mjs').then(module => module.patchReadFileImageHint());
 await import('./patch-bash-timeout-limit.mjs').then(module => module.patchBashTimeoutLimit());
-await import('./patch-plan-dock.mjs').then(module => module.patchPlanDock());
+await import('./patch-plan-flow.mjs').then(module => module.patchPlanFlow());
 await import('./patch-edit-file-guidance.mjs').then(module => module.patchEditFileGuidance());
 

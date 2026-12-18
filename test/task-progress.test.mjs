@@ -89,14 +89,14 @@ test('missing tool results and unknown background outcomes do not become success
   const bg = derive({ status: 'waiting_input', messages: [user, use('a'), result('a'), answer], jobs: [{ sessionId: 's', toolUseId: 'a', status: 'exited' }] });
   assert.equal(bg.stage, 'unconfirmed'); assert.equal(bg.completed, 0);
 });
-test('background process remains visibly running after the model reply ends', () => {
+test('background process stays visible as a badge after the model reply ends', () => {
   const p = derive({ status: 'waiting_input', messages: [user, use('a'), result('a'), answer], jobs: [{ sessionId: 's', toolUseId: 'a', status: 'running' }, { sessionId: 'other', status: 'running' }] });
-  assert.equal(p.stage, 'background'); assert.equal(p.animate, true); assert.equal(p.background.length, 1);
-  assert.match(p.label, /1 个后台任务仍在运行/); assert.equal(p.completed, 0);
+  assert.equal(p.stage, 'background'); assert.equal(p.animate, false); assert.equal(p.background.length, 1);
+  assert.equal(p.label, '回复已结束'); assert.equal(p.completed, 0);
 });
 test('failed results and nonzero exits are counted as failures, not successes', () => {
   for (const input of [{ messages: [user, use('a'), result('a', { isError: true }), answer] }, { messages: [user, use('a'), result('a'), answer], jobs: [{ sessionId: 's', toolUseId: 'a', status: 'exited', exitCode: 1 }] }]) {
-    const p = derive({ status: 'waiting_input', ...input }); assert.equal(p.completed, 0); assert.equal(p.failed, 1); assert.match(p.label, /失败/);
+    const p = derive({ status: 'waiting_input', ...input }); assert.equal(p.completed, 0); assert.equal(p.failed, 1); assert.equal(p.label, '本轮回复已结束');
   }
 });
 test('idle empty sessions have no invented task; elapsed accepts ISO times', () => {

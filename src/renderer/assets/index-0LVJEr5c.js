@@ -256908,6 +256908,13 @@ if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
 return elements;
                     })
                   ] }),
+                  /* shine-plan-flow */ (() => {
+                    const flowTurn = agentView.last;
+                    if (!flowTurn || !flowTurn.steps.length) return null;
+                    const flowFoldable = flowTurn.state !== "live" && !!settings3.collapseProcessMessages;
+                    if (flowFoldable && !(turnOpenOverrides.get(flowTurn.id) ?? flowTurn.defaultOpen)) return null;
+                    return jsxRuntimeExports.jsx("div", { className: "shine-plan-flow", children: jsxRuntimeExports.jsx(AgentUI.Plan, { turn: flowTurn, zh: liveFooterState.zh2 }) });
+                  })(),
                   waitingPlaceholder,
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
                     SubAgentRoster,
@@ -257096,13 +257103,6 @@ return elements;
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx(BrowserPolicyWaitCard, { sessionId }),
-          /* shine-plan-dock */ (() => {
-            const dockTurn = agentView.last;
-            if (!dockTurn || !dockTurn.steps.length) return null;
-            const dockFoldable = dockTurn.state !== "live" && !!settings3.collapseProcessMessages;
-            if (dockFoldable && !(turnOpenOverrides.get(dockTurn.id) ?? dockTurn.defaultOpen)) return null;
-            return jsxRuntimeExports.jsx("div", { className: "px-4 pb-1 w-full max-w-[1040px] mx-auto", children: jsxRuntimeExports.jsx(AgentUI.Plan, { turn: dockTurn, zh: liveFooterState.zh2 }) });
-          })(),
           /* shine-task-progress: strip */ jsxRuntimeExports.jsx(TaskProgressUI.TaskProgress, {
             sessionId, status:status2, messages:messages2, jobs:backgroundJobs,
             streaming:sessionLive || isStreaming, hasActiveAgents,
