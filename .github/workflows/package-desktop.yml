@@ -10,7 +10,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: desktop-release-v2-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   prepare:
