@@ -1,4 +1,6 @@
 'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
 
 // The Claude PreToolUse hook is the only point where ShineAI sees a tool name
 // and its arguments before execution. This module is the typed decision layer
@@ -117,7 +119,9 @@ const READ_ONLY_TOOLS = new Set([
 /** 必须问用户的写入类工具。 */
 const WRITE_TOOLS = new Set([
   'Write', 'write_file', 'Edit', 'edit_file', 'MultiEdit', 'multi_edit', 'NotebookEdit',
-  'create_file', 'delete_file', 'spectrai_create_file', 'spectrai_delete_file',
+  'create_file', 'delete_file',
+  'shineai_edit_file', 'shineai_write_file', 'shineai_create_file', 'shineai_delete_file',
+  'spectrai_edit_file', 'spectrai_write_file', 'spectrai_create_file', 'spectrai_delete_file',
 ]);
 
 const SYSTEM_DESTRUCTIVE = [
@@ -154,6 +158,11 @@ function shellSegments(command) {
     const ch = text[i];
     if (quote) {
       buf += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        buf += text[i];
+        continue;
+      }
       if (ch === quote) quote = '';
       continue;
     }
@@ -170,8 +179,18 @@ function shellSegments(command) {
       if (text[i + 1] === '|') i += 1;
       continue;
     }
-    if (ch === '&' && text[i + 1] === '&') {
-      out.push(buf); buf = ''; i += 1; continue;
+    if (ch === '&') {
+      if (text[i + 1] === '&') {
+        out.push(buf); buf = ''; i += 1; continue;
+      }
+      // Keep redirection forms like `2>&1`, `>&2`, `&>` intact; split bare background `&`.
+      const prev = i > 0 ? text[i - 1] : '';
+      const next = text[i + 1] || '';
+      if (prev === '>' || next === '>') {
+        buf += ch;
+        continue;
+      }
+      out.push(buf); buf = ''; continue;
     }
     buf += ch;
   }
@@ -190,15 +209,76 @@ function shellShape(command) {
   return { head, gitSub, text };
 }
 
+function splitSegmentTokens(segment) {
+  const tokens = [];
+  let cur = '';
+  let quote = '';
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i];
+    if (quote) {
+      cur += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < segment.length) {
+        i += 1;
+        cur += segment[i];
+        continue;
+      }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur) { tokens.push(cur); cur = ''; }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur) tokens.push(cur);
+  return tokens;
+}
+
+function hasCommandSubstitution(segment) {
+  let quote = '';
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i];
+    if (quote === '\'') {
+      if (ch === '\'') quote = '';
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < segment.length) { i += 1; continue; }
+      if (ch === '"') { quote = ''; continue; }
+    } else if (ch === '\'' || ch === '"') {
+      quote = ch;
+      continue;
+    } else if (ch === '\\' && i + 1 < segment.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === '`') return true;
+    if (ch === '$' && segment[i + 1] === '(') return true;
+  }
+  return false;
+}
+
+const ENV_ASSIGN_TOKEN_RE = /^[A-Za-z_][A-Za-z0-9_]*=.*$/;
+
 /** 只改变进程状态、不碰文件系统的段：跳过不看。 */
 function isNoiseSegment(segment) {
   const s = segment.trim();
   if (!s) return true;
+  if (hasCommandSubstitution(s)) return false;
   if (/^(cd|pushd|popd)(\s|$)/i.test(s)) return true;
   if (/^set\s+-[a-z]+$/i.test(s)) return true;
-  if (/^(export\s+)?[A-Za-z_][A-Za-z0-9_]*=/.test(s) && !/&&|\|\|/.test(s)) {
-    // 纯赋值/导出（右侧允许有引号内容）
-    return /^(export\s+)?[A-Za-z_][A-Za-z0-9_]*=[^;&|]*$/.test(s);
+  const tokens = splitSegmentTokens(s);
+  if (tokens.length > 0) {
+    const start = tokens[0] === 'export' ? 1 : 0;
+    if (start < tokens.length && tokens.slice(start).every((tok) => ENV_ASSIGN_TOKEN_RE.test(tok))) {
+      return true;
+    }
   }
   if (/^(true|:|exit\s+0)$/i.test(s)) return true;
   if (/^sleep\s+\d+(\.\d+)?$/.test(s)) return true;
@@ -208,8 +288,9 @@ function isNoiseSegment(segment) {
 /** 单段裁决。 */
 function judgeSegment(segment) {
   const s = segment.trim();
+  if (hasCommandSubstitution(s)) return askRule('命令替换可能执行任意命令');
   // 引号里的 `>` 是内容不是重定向（如 `'<!--BODY-->'`），先剥掉再判。
-  const bare = s.replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+  const bare = s.replace(/'[^']*'/g, "''").replace(/"(?:\\.|[^"\\])*"/g, '""');
   // 输出重定向到 /dev/null、NUL 之类不写任何文件，不算写入。
   const sinks = /^(\/dev\/null|\/dev\/stdout|\/dev\/stderr|nul|NUL|nul:|\$null)$/;
   const redirects = bare.match(/[0-9]?>>?\s*[^\s&|>]+/g) || [];
@@ -217,16 +298,20 @@ function judgeSegment(segment) {
     const target = hit.replace(/^[0-9]?>>?\s*/, '').replace(/^["']|["']$/g, '');
     if (!sinks.test(target)) return askRule('重定向写入文件');
   }
-  if (/\|\s*tee\b/.test(bare)) return askRule('重定向写入文件');
   if (/\bsed\s+(-[a-z]*i|-[a-z]*f\s+\S+\s+[a-z]*i)/.test(bare)) return askRule('sed 原地修改文件');
   for (const rule of NEEDS_CONFIRMATION) {
     if (rule.re.test(s)) return askRule(rule.why);
   }
-  const words = s.split(/\s+/);
+  // 剥离前导环境变量赋值（如 `FOO=1 git push` / `NODE_ENV=prod node x.js`）后再判真实命令。
+  const allTokens = splitSegmentTokens(s);
+  let cmdIdx = 0;
+  while (cmdIdx < allTokens.length && ENV_ASSIGN_TOKEN_RE.test(allTokens[cmdIdx])) cmdIdx += 1;
+  const words = allTokens.slice(cmdIdx);
   const head = (words[0] ?? '').replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/i, '');
   const sub = words[1] ?? '';
   const rest = words.slice(1).join(' ');
 
+  if (head === 'tee') return askRule('重定向写入文件');
   // 看似只读、实则能删改的形态。
   if (head === 'find' && /(-delete|-exec\b|-execdir\b|-ok\b)/.test(rest)) return askRule('find 带删除或执行参数');
   if (head === 'awk' && /system\s*\(/.test(rest)) return askRule('awk 调用 system()');
@@ -243,7 +328,10 @@ function judgeSegment(segment) {
   // 包管理器：安全子命令（npm test / npm run build / npm ls …）放行。
   if (['npm', 'pnpm', 'yarn'].includes(head)) {
     if (SAFE_SCRIPT_SUBCOMMANDS.has(sub)) return allowRule(head + ' ' + sub + ' 属只读');
-    if (sub === 'run' && SAFE_RUN_SCRIPTS.has(words[2] ?? '')) return allowRule(head + ' run ' + words[2]);
+    const scriptName = words[2] ?? '';
+    if (sub === 'run' && (SAFE_RUN_SCRIPTS.has(scriptName) || scriptName.startsWith('test:'))) {
+      return allowRule(head + ' run ' + scriptName);
+    }
     return askRule(head + ' ' + (sub || '') + ' 可能安装依赖或执行脚本');
   }
   if (INTERPRETERS.has(head)) return askRule('执行 ' + head + ' 脚本可能改动工作区');
@@ -326,6 +414,63 @@ function evaluateToolRule(toolName, toolInput, sources = []) {
  * 一律 ask 意味着约 15% 的调用都要弹窗。取向属于用户习惯，不该污染规则判定本身。
  * @param {{ toolName: string, toolInput: unknown, workspaceRoot?: string, env?: NodeJS.ProcessEnv }} input
  */
+function realpathNearest(targetPath) {
+  let cur = path.resolve(targetPath);
+  const suffix = [];
+  for (let depth = 0; depth < 64; depth += 1) {
+    try {
+      const real = fs.realpathSync.native ? fs.realpathSync.native(cur) : fs.realpathSync(cur);
+      return suffix.length ? path.join(real, ...suffix.reverse()) : real;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      suffix.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+  return path.resolve(targetPath);
+}
+
+function isPathInsideWorkspace(rawPath, workspaceRoot) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) return false;
+  if (typeof workspaceRoot !== 'string' || !workspaceRoot.trim()) return false;
+  try {
+    const absRoot = realpathNearest(workspaceRoot.trim());
+    const resolvedTarget = path.isAbsolute(rawPath.trim())
+      ? rawPath.trim()
+      : path.resolve(absRoot, rawPath.trim());
+    const absTarget = realpathNearest(resolvedTarget);
+    const normRoot = process.platform === 'win32' ? absRoot.toLowerCase() : absRoot;
+    const normTarget = process.platform === 'win32' ? absTarget.toLowerCase() : absTarget;
+    const rel = path.relative(normRoot, normTarget);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true when an `ask` decision represents a high-risk operation
+ * (destructive command like `git push`, `rm -rf`, or an out-of-workspace file write)
+ * that must NEVER be silently bypassed by a blanket `allow-session-tool` grant.
+ */
+function isHighRiskAsk(toolName, toolInput, workspaceRoot) {
+  const name = typeof toolName === 'string' ? toolName.trim() : '';
+  const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
+  const command = typeof input.command === 'string' ? input.command : '';
+  if (command) {
+    for (const rule of NEEDS_CONFIRMATION) {
+      if (rule.re.test(command)) return true;
+    }
+    if (hasCommandSubstitution(command)) return true;
+  }
+  if (WRITE_TOOLS.has(name)) {
+    const raw = input.file_path ?? input.path ?? input.filePath ?? '';
+    if (workspaceRoot && !isPathInsideWorkspace(raw, workspaceRoot)) return true;
+  }
+  return false;
+}
+
 function evaluateToolRuleWithOrientation(input) {
   const { toolName, toolInput, workspaceRoot, env = process.env } = input ?? {};
   const base = ruleDecision(toolName, toolInput);
@@ -335,9 +480,7 @@ function evaluateToolRuleWithOrientation(input) {
   const tool = String(toolName ?? '');
   if (!WRITE_TOOLS.has(tool)) return plain;
   const raw = toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? '';
-  const target = typeof raw === 'string' ? raw.replace(/\\/g, '/').toLowerCase() : '';
-  const root = typeof workspaceRoot === 'string' ? workspaceRoot.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '') : '';
-  if (root && target && target.startsWith(root + '/')) {
+  if (isPathInsideWorkspace(raw, workspaceRoot)) {
     return { allow: true, decision: 'allow', reason: '工作区内写入（按取向放行）', rule: 'allow' };
   }
   return plain;
@@ -345,6 +488,9 @@ function evaluateToolRuleWithOrientation(input) {
 
 module.exports = {
   evaluateToolRuleWithOrientation,
+  isPathInsideWorkspace,
+  isHighRiskAsk,
+  hasCommandSubstitution,
   MAX_REASON, VOCABULARY, PRECEDENCE, reason, normalize, aggregate, decide, failed, evaluate,
   ruleDecision, evaluateToolRule, shellShape, shellSegments, judgeSegment, judgeCommand, isNoiseSegment,
   READ_ONLY_COMMANDS, READ_ONLY_GIT, READ_ONLY_TOOLS, WRITE_TOOLS,

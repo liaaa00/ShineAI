@@ -22,10 +22,10 @@ html.theme-dark {
   --color-border: rgba(255, 255, 255, 0.07);
   --color-border-faint: rgba(255, 255, 255, 0.045);
 
-  --color-text-primary: #f4f4f5;
-  --color-text-secondary: #a1a1aa;
-  --color-text-muted: #7e7e88;
-  --color-text-tertiary: #63636d;
+  --color-text-primary: #eceef2;
+  --color-text-secondary: #a1a7b3;
+  --color-text-muted: #7e8490;
+  --color-text-tertiary: #636874;
 
   /* Muted cool-slate accent only for links & focus outlines — never gaudy solid fills */
   --color-accent-blue: #d4d4d8;
@@ -64,9 +64,9 @@ html.theme-dark {
   --shine-accent-edge: rgba(255, 255, 255, 0.2);
 
   --wbc-bubble: #27272c;
-  --wbc-text: #f4f4f5;
-  --wbc-text-2: #b4b4bd;
-  --wbc-text-3: #83838e;
+  --wbc-text: #eceef2;
+  --wbc-text-2: #b2b7c2;
+  --wbc-text-3: #838996;
   --wbc-border: rgba(255, 255, 255, 0.085);
   --wbc-border-2: rgba(255, 255, 255, 0.06);
   --wbc-hover: rgba(255, 255, 255, 0.06);
@@ -87,10 +87,10 @@ html.theme-dark {
   --color-border: #ececef;
   --color-border-faint: #f2f2f5;
 
-  --color-text-primary: #18181b;
-  --color-text-secondary: #52525b;
-  --color-text-muted: #71717a;
-  --color-text-tertiary: #94949d;
+  --color-text-primary: #1f2328;
+  --color-text-secondary: #57606a;
+  --color-text-muted: #76808c;
+  --color-text-tertiary: #9aa3ae;
 
   --color-accent-blue: #27272a;
   --ag-cta-bg: #18181b;
@@ -128,9 +128,9 @@ html.theme-dark {
   --shine-accent-edge: rgba(24, 24, 27, 0.22);
 
   --wbc-bubble: #f1f1f4;
-  --wbc-text: #18181b;
-  --wbc-text-2: #52525b;
-  --wbc-text-3: #71717a;
+  --wbc-text: #1f2328;
+  --wbc-text-2: #57606a;
+  --wbc-text-3: #76808c;
   --wbc-border: #e4e4e7;
   --wbc-border-2: #efefef;
   --wbc-hover: #ececef;
@@ -145,14 +145,27 @@ html.theme-dark {
    2. Typography, Scrollbars, Selection & Caret
    ========================================================================== */
 :root {
-  --shine-font-sans: "Inter", "PingFang SC", "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --shine-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --shine-font-mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "SFMono-Regular", ui-monospace, Consolas, "Microsoft YaHei UI", monospace;
+}
+
+body,
+.font-sans {
+  font-family: var(--shine-font-sans);
 }
 
 body {
-  font-family: var(--shine-font-sans);
-  letter-spacing: -0.005em;
-  text-rendering: optimizeLegibility;
+  letter-spacing: normal;
+  text-rendering: auto;
   -webkit-font-smoothing: antialiased;
+}
+
+code,
+kbd,
+pre,
+samp,
+.font-mono {
+  font-family: var(--shine-font-mono);
 }
 
 ::selection {
@@ -205,9 +218,9 @@ textarea,
 }
 
 [data-shine-desktop] [data-shine-titlebar] > div:first-child:has(> img[src*="shineai-mark"]) {
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
   color: var(--color-text-primary);
 }
 
@@ -1189,55 +1202,96 @@ html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-dock="open"]:f
 /* ==========================================================================
    8C. Crisp Toggle Switches (Off-State Contrast) & Antigravity Memory UI
    ========================================================================== */
-button[role="switch"][aria-checked="false"] {
+button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"] {
   background-color: #e4e4e7 !important;
   border-color: rgba(24, 24, 27, 0.14) !important;
 }
 
-button[role="switch"][aria-checked="false"]:hover:not(:disabled) {
+button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"]:hover:not(:disabled) {
   background-color: #d4d4d8 !important;
   border-color: rgba(24, 24, 27, 0.2) !important;
 }
 
-button[role="switch"][aria-checked="false"] > span:last-child {
+button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"] > span:last-child {
   background-color: #ffffff !important;
   box-shadow: 0 1px 2px rgba(24, 24, 27, 0.18), 0 0 0 1px rgba(24, 24, 27, 0.06) !important;
 }
 
-button[role="switch"][aria-checked="false"] svg {
+button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"] svg {
   color: #71717a !important;
 }
 
-button[role="switch"][aria-checked="true"] {
+button[role="switch"]:not([data-shine-collaboration])[aria-checked="true"] {
   background-color: var(--ag-cta-bg) !important;
   border-color: transparent !important;
 }
 
-html.dark button[role="switch"][aria-checked="false"] {
+html.dark button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"] {
   background-color: #2c2c34 !important;
   border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
-html.dark button[role="switch"][aria-checked="false"]:hover:not(:disabled) {
+html.dark button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"]:hover:not(:disabled) {
   background-color: #383842 !important;
   border-color: rgba(255, 255, 255, 0.22) !important;
 }
 
-html.dark button[role="switch"][aria-checked="false"] > span:last-child {
+html.dark button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"] > span:last-child {
   background-color: #e4e4e7 !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45) !important;
 }
 
-html.dark button[role="switch"][aria-checked="false"] svg {
+html.dark button[role="switch"]:not([data-shine-collaboration])[aria-checked="false"] svg {
   color: #a1a1aa !important;
 }
 
-html.dark button[role="switch"][aria-checked="true"] > span:last-child {
+html.dark button[role="switch"]:not([data-shine-collaboration])[aria-checked="true"] > span:last-child {
   background-color: #141417 !important;
 }
 
-html.dark button[role="switch"][aria-checked="true"] svg {
+html.dark button[role="switch"]:not([data-shine-collaboration])[aria-checked="true"] svg {
   color: #141417 !important;
+}
+
+/* Full-width collaboration switch row inside model popover: style only its nested pill track */
+button[role="switch"][data-shine-collaboration] {
+  background-color: transparent !important;
+  color: var(--color-text-primary) !important;
+}
+
+button[role="switch"][data-shine-collaboration]:hover:not(:disabled) {
+  background-color: var(--shine-bg-hover) !important;
+}
+
+button[role="switch"][data-shine-collaboration][aria-checked="false"] > span:last-child {
+  background-color: #d4d4d8 !important;
+  border-color: rgba(24, 24, 27, 0.14) !important;
+}
+
+button[role="switch"][data-shine-collaboration][aria-checked="true"] > span:last-child {
+  background-color: var(--ag-cta-bg) !important;
+  border-color: transparent !important;
+}
+
+html.dark button[role="switch"][data-shine-collaboration][aria-checked="false"] > span:last-child {
+  background-color: #2c2c34 !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+html.dark button[role="switch"][data-shine-collaboration][aria-checked="true"] > span:last-child > span {
+  background-color: #141417 !important;
+}
+
+/* Keep 2-character CJK subagent avatar chips single-line inside SubAgentRoster */
+[data-subagent-roster] button > span:nth-of-type(1) > span {
+  width: auto !important;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 500;
 }
 
 /* Antigravity Memory Library Panel */
@@ -1604,7 +1658,12 @@ html.dark button[role="switch"][aria-checked="true"] svg {
 }
 
 [data-shine-desktop] .shine-ag2-breadcrumb {
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
+  font-size: 13px;
+}
+
+[data-shine-desktop] .shine-ag2-breadcrumb .font-semibold {
+  font-weight: 500;
 }
 
 [data-shine-desktop] .shine-ag2-status-pill {
@@ -1614,7 +1673,7 @@ html.dark button[role="switch"][aria-checked="true"] svg {
   padding: 0 8px;
   border-radius: 999px;
   font-size: 11.5px;
-  font-weight: 540;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -1704,7 +1763,7 @@ html.dark [data-shine-desktop] .shine-ag2-status-pill.is-error {
   background: transparent;
   color: var(--color-text-secondary);
   font-size: 13px;
-  font-weight: 480;
+  font-weight: 400;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -1727,12 +1786,12 @@ html.dark [data-shine-desktop] .shine-ag2-status-pill.is-error {
 [data-shine-desktop] .shine-ag2-nav-item.is-active {
   background: var(--ag-active-bg);
   color: var(--color-text-primary);
-  font-weight: 560;
+  font-weight: 500;
 }
 
 [data-shine-desktop] .shine-ag2-new-chat-row {
   color: var(--color-text-primary);
-  font-weight: 520;
+  font-weight: 400;
 }
 
 [data-shine-desktop] .shine-ag2-kbd {
@@ -1756,7 +1815,7 @@ html.dark [data-shine-desktop] .shine-ag2-status-pill.is-error {
   border-radius: 999px;
   border: 1px solid transparent;
   font-size: 11px;
-  font-weight: 560;
+  font-weight: 500;
   cursor: pointer;
   transition: filter 120ms ease, border-color 120ms ease;
 }
@@ -1887,7 +1946,7 @@ html:not([data-dev-material="on"]) [data-shine-desktop] .shine-ag2-canvas {
   background: transparent;
   color: var(--color-text-muted);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -1899,8 +1958,8 @@ html:not([data-dev-material="on"]) [data-shine-desktop] .shine-ag2-canvas {
 
 [data-shine-desktop] .shine-ag2-canvas-tab.is-active {
   background: #e8edf5;
-  color: #18181b;
-  font-weight: 600;
+  color: #1f2328;
+  font-weight: 500;
 }
 
 html.dark [data-shine-desktop] .shine-ag2-canvas-tab.is-active {
@@ -1961,7 +2020,7 @@ html.dark [data-shine-desktop] [data-shine-composer]:not([data-composer-dragging
 [data-shine-desktop] [data-composer-toolbar] [data-composer-tools] button[data-shine-model-menu] {
   background-color: transparent !important;
   color: var(--color-text-primary) !important;
-  font-weight: 540 !important;
+  font-weight: 500 !important;
   padding: 0 8px !important;
   gap: 5px !important;
 }
@@ -2110,35 +2169,55 @@ html[data-dev-material="on"] [data-shine-settings-page="true"] [data-provider-id
 /* Crisp Markdown emphasis & inline code contrast inside chat messages */
 [data-shine-desktop] .markdown-renderer__body strong,
 [data-shine-desktop] .markdown-renderer__body b {
-  font-weight: 680 !important;
+  font-weight: 600 !important;
   color: var(--color-text-primary) !important;
 }
 
-[data-shine-desktop] .markdown-renderer__body h1,
+[data-shine-desktop] .markdown-renderer__body h1 {
+  font-weight: 600 !important;
+  color: var(--color-text-primary) !important;
+  margin-top: 1.15em;
+  margin-bottom: 0.45em;
+  padding-bottom: 0 !important;
+}
+
 [data-shine-desktop] .markdown-renderer__body h2,
 [data-shine-desktop] .markdown-renderer__body h3,
 [data-shine-desktop] .markdown-renderer__body h4 {
-  font-weight: 680 !important;
+  font-weight: 500 !important;
   color: var(--color-text-primary) !important;
-  margin-top: 0.9em;
-  margin-bottom: 0.35em;
+  margin-top: 1.15em;
+  margin-bottom: 0.45em;
+  padding-bottom: 0 !important;
+}
+
+[data-shine-desktop] .markdown-renderer__body > :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
 }
 
 [data-shine-desktop] .markdown-renderer__body .markdown-inline-code,
 [data-shine-desktop] .markdown-renderer__body :not(pre) > code {
-  background: rgba(15, 23, 42, 0.065) !important;
-  border: 1px solid rgba(15, 23, 42, 0.08) !important;
-  border-radius: 5px !important;
-  padding: 0.08em 0.38em !important;
-  font-size: 0.9em !important;
-  font-weight: 540 !important;
-  color: var(--color-text-primary) !important;
+  font-family: var(--shine-font-mono) !important;
+  background: rgba(15, 23, 42, 0.042) !important;
+  border: 1px solid rgba(15, 23, 42, 0.06) !important;
+  border-radius: 4px !important;
+  padding: 0.08em 0.34em !important;
+  font-size: 0.875em !important;
+  font-weight: 400 !important;
+  color: #2b313a !important;
 }
 
 html.dark [data-shine-desktop] .markdown-renderer__body .markdown-inline-code,
 html.dark [data-shine-desktop] .markdown-renderer__body :not(pre) > code {
-  background: rgba(255, 255, 255, 0.09) !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.075) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #e2e6ee !important;
+}
+
+/* Keep sidebar headings & session rows sleek on Windows (avoid YaHei 700-bold snap) */
+[data-shine-desktop] .shine-ag2-sidebar [data-tour="session-list"] [data-session-id] :is(.font-semibold, .font-bold),
+[data-shine-desktop] .shine-ag2-sidebar [data-tour="session-list"] [data-shine-space-heading] h2 {
+  font-weight: 500 !important;
 }
 
 [data-shine-desktop] .markdown-renderer__body blockquote {

@@ -154,11 +154,13 @@ export function createInputFlowUI({React,jsx,language}) {
   // iterator, or is briefly unknown before sendMessage enqueues it. Refresh
   // hidden submissions too; UI visibility must not stop queue discovery.
   // The main process still re-checks ownership on click.
+  const hasInFlightInput=inputs.some(i=>['queued','submitted','dispatching'].includes(i.state));
   React.useEffect(()=>{
-   if(!inputs.some(i=>['queued','submitted','dispatching'].includes(i.state)))return;
-   const timer=setInterval(()=>window.development?.inputFlow?.get(sessionId).then(accept).catch(()=>{}),1000);
-   return()=>clearInterval(timer);
-  },[sessionId,inputs.some(i=>['queued','submitted','dispatching'].includes(i.state))]);
+   if(!hasInFlightInput)return;
+   const quick=setTimeout(()=>window.development?.inputFlow?.get(sessionId).then(accept).catch(()=>{}),1200);
+   const timer=setInterval(()=>window.development?.inputFlow?.get(sessionId).then(accept).catch(()=>{}),4000);
+   return()=>{clearTimeout(quick);clearInterval(timer);};
+  },[sessionId,hasInFlightInput]);
   React.useEffect(()=>{if(!queueCount){setCollapsedQueue(null);setOpenText(null);setEditing(null);}},[sessionId,queueCount]);
   if(!rows.length&&!error&&!notice)return null;
   const labels=zh()?{dispatching:'正在准备发送',queued:'待发送',failed:'发送失败',interrupted:'上次关闭时未确认送达'}:{dispatching:'Preparing to send',queued:'Queued',failed:'Send failed',interrupted:'Delivery unconfirmed when app closed'};

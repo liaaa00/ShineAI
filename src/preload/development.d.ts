@@ -113,7 +113,7 @@ export interface DailyBoardBridge {
 export interface Local108BridgeAdditions {
   dailyBoard:DailyBoardBridge;webLlm:WebLlmBridge;
   workspace:{reorder(ids:string[]):Promise<{success:boolean;error?:string}>};
-  browser:{importCookies(options?:{scope:'shared'|'web-llm'}):Promise<{ok:boolean;canceled?:boolean;parsed?:number;imported?:number;skipped?:number;error?:string}>;pageContext(tabId?:string):Promise<{ok:boolean;title?:string;url?:string;text?:string;error?:string}>};
+  browser:{createTab?(url?:string,opts?:{sessionId?:string}):Promise<{tabId:string}>;openWindow?(url?:string,opts?:{newTab?:boolean;sessionId?:string}):Promise<void>;importCookies(options?:{scope:'shared'|'web-llm'}):Promise<{ok:boolean;canceled?:boolean;parsed?:number;imported?:number;skipped?:number;error?:string}>;pageContext(tabId?:string):Promise<{ok:boolean;title?:string;url?:string;text?:string;error?:string}>};
   butler?:{
     createMemory(input:{type?:'user'|'feedback'|'project'|'reference';name?:string;description:string;tags?:string[]|string;projectPath?:string;pinned?:boolean}):Promise<{success:boolean;action?:string;memory?:Record<string,unknown>;error?:string}>;
     updateMemory(memoryId:string,input:{name?:string;description?:string;tags?:string[]|string;projectPath?:string;pinned?:boolean}):Promise<{success:boolean;memory?:Record<string,unknown>;error?:string}>;

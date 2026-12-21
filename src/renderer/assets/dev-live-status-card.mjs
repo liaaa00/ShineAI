@@ -1,25 +1,5 @@
 import { formatOperationStepLabel } from './dev-task-progress.mjs';
 
-function stepIcon(status, jsx) {
-  if (status === 'completed') {
-    return jsx('span', { className: 'wb-step-icon wb-step-icon--done', 'aria-hidden': true, children: '✓' });
-  }
-  if (status === 'in_progress') {
-    return jsx('span', {
-      className: 'wb-step-icon wb-step-icon--active wb-step-dots',
-      'aria-hidden': true,
-      children: [0, 1, 2, 3].map(idx => jsx('i', { className: 'wb-step-dot' }, idx)),
-    });
-  }
-  if (status === 'error' || status === 'failed') {
-    return jsx('span', { className: 'wb-step-icon wb-step-icon--err', 'aria-hidden': true, children: '!' });
-  }
-  if (status === 'cancelled') {
-    return jsx('span', { className: 'wb-step-icon wb-step-icon--cancelled', 'aria-hidden': true, children: '—' });
-  }
-  return jsx('span', { className: 'wb-step-icon wb-step-icon--pending', 'aria-hidden': true });
-}
-
 export function deriveLiveSteps({ sessionTodos, progress, liveLabel, waitingFirstReply, zh = true }) {
   if (Array.isArray(sessionTodos?.items) && sessionTodos.items.length > 0) {
     return sessionTodos.items.slice(0, 6).map(item => ({
@@ -44,16 +24,6 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
   const { jsx, jsxs } = jsxRuntimeExports;
 
   function LiveTurnStatusBlock({
-    sessionId,
-    status,
-    messages,
-    jobs,
-    streaming,
-    hasActiveAgents,
-    lastActivity,
-    liveProgressText,
-    toolStatus,
-    sessionTodos,
     liveStatus,
     elapsedShort,
     recoveringActive,
@@ -65,22 +35,6 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
     liveHint,
     zh,
   }) {
-    const progress = deriveTaskProgress({
-      sessionId,
-      status,
-      messages,
-      jobs,
-      streaming,
-      hasActiveAgents,
-      lastActivity,
-      liveProgressText,
-      toolStatus,
-      zh,
-    });
-    const steps = recoveringActive
-      ? []
-      : deriveLiveSteps({ sessionTodos, progress, liveLabel: liveStatus?.label || '', waitingFirstReply, zh });
-
     const statusLine = (() => {
       if (recoveringActive) {
         return jsxs('div', {

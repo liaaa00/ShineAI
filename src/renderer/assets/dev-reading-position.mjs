@@ -52,11 +52,57 @@ function uniqueCharacter(root, sample) {
 
 function visibleMessage(viewport) {
   const box = viewport.getBoundingClientRect();
-  const rows = [...viewport.querySelectorAll('[data-message-id]')];
-  return rows
-    .map(row => ({ row, rect: row.getBoundingClientRect() }))
-    .filter(({ rect }) => rect.bottom > box.top + 6 && rect.top < box.bottom - 6)
-    .sort((a, b) => a.rect.top - b.rect.top)[0];
+  const rows = viewport.querySelectorAll('[data-message-id]');
+  const len = rows.length;
+  if (!len) return null;
+  const topEdge = box.top + 6;
+  const bottomEdge = box.bottom - 6;
+  if (len <= 16) {
+    let best = null;
+    for (let i = 0; i < len; i++) {
+      const row = rows[i];
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > topEdge && rect.top < bottomEdge) {
+        if (!best || rect.top < best.rect.top) best = { row, rect };
+      }
+    }
+    return best;
+  }
+  // Messages are stacked top-to-bottom; binary search for the first row whose bottom crosses topEdge.
+  let lo = 0, hi = len - 1, firstIdx = len;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const rect = rows[mid].getBoundingClientRect();
+    if (rect.bottom > topEdge) {
+      firstIdx = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  let best = null;
+  for (let i = Math.max(0, firstIdx - 1); i < Math.min(len, firstIdx + 3); i++) {
+    const row = rows[i];
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > topEdge && rect.top < bottomEdge) {
+      if (!best || rect.top < best.rect.top) best = { row, rect };
+    }
+  }
+  return best;
+}
+
+function findRowById(viewport, id) {
+  if (!viewport || id == null) return null;
+  const str = String(id);
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    const direct = viewport.querySelector(`[data-message-id="${CSS.escape(str)}"]`);
+    if (direct) return direct;
+  }
+  const rows = viewport.querySelectorAll('[data-message-id]');
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].dataset.messageId === str) return rows[i];
+  }
+  return null;
 }
 
 function snapshot(viewport) {
@@ -95,8 +141,7 @@ export function createReadingViewport(React) {
       const { viewportRef, follow } = this.props;
       const viewport = viewportRef.current;
       if (!viewport || follow.current) return;
-      const row = [...viewport.querySelectorAll('[data-message-id]')]
-        .find(item => item.dataset.messageId === anchor.id);
+      const row = findRowById(viewport, anchor.id);
       if (!row) return;
       const box = viewport.getBoundingClientRect();
       const nextTop = row.getBoundingClientRect().top - box.top;
@@ -113,7 +158,8 @@ export function createReadingViewport(React) {
         if (!hit) continue;
         const top = characterTop(hit.node, hit.offset);
         if (top == null) continue;
-        viewport.scrollTop += top - viewport.getBoundingClientRect().top - sample.top;
+        const textDelta = top - viewport.getBoundingClientRect().top - sample.top;
+        if (Math.abs(textDelta) > 0.25) viewport.scrollTop += textDelta;
         break;
       }
     }
@@ -123,13 +169,13 @@ export function createReadingViewport(React) {
       if (this.repairFrame != null) cancelAnimationFrame(this.repairFrame);
       if (this.repairFrame2 != null) cancelAnimationFrame(this.repairFrame2);
       this.repair(anchor);
+      const viewport = this.props.viewportRef.current;
+      const prevHeight = viewport ? viewport.scrollHeight : -1;
       this.repairFrame = requestAnimationFrame(() => {
         this.repairFrame = null;
-        this.repair(anchor);
-        this.repairFrame2 = requestAnimationFrame(() => {
-          this.repairFrame2 = null;
-          this.repair(anchor);
-        });
+        const cur = this.props.viewportRef.current;
+        if (!cur || this.props.follow.current) return;
+        if (cur.scrollHeight !== prevHeight) this.repair(anchor);
       });
     }
 

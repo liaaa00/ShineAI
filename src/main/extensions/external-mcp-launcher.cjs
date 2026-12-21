@@ -27,19 +27,29 @@ function parseArgs(argv) {
 }
 
 function getCandidateDiscoveryPaths(explicitUserDataDir) {
-  const candidates = [];
   if (explicitUserDataDir) {
-    candidates.push(path.join(explicitUserDataDir, DISCOVERY_FILENAME));
+    return [path.join(explicitUserDataDir, DISCOVERY_FILENAME)];
   }
+  const candidates = [];
   const appData = process.env.APPDATA || (
     process.platform === 'darwin'
       ? path.join(os.homedir(), 'Library', 'Application Support')
       : path.join(os.homedir(), '.config')
   );
-  for (const appName of ['ShineAI', 'ShineAI-Dev', 'ClaudeOps', 'claudeops-dev']) {
-    const p = path.join(appData, appName, DISCOVERY_FILENAME);
+  const relativeCandidates = [
+    path.join('ShineAI', 'Desktop'),
+    'ShineAI',
+    'ShineAI-Dev',
+    'ClaudeOps',
+    'claudeops-dev',
+  ];
+  for (const rel of relativeCandidates) {
+    const p = path.join(appData, rel, DISCOVERY_FILENAME);
     if (!candidates.includes(p)) candidates.push(p);
   }
+  // Dev workspace fallback (<repo>/.data/external-mcp-bridge.json)
+  const devData = path.resolve(__dirname, '..', '..', '..', '.data', DISCOVERY_FILENAME);
+  if (!candidates.includes(devData)) candidates.push(devData);
   return candidates;
 }
 
@@ -69,6 +79,7 @@ async function discoverLiveBridge({ userDataDir } = {}) {
   if (Number.isInteger(envPort) && envPort > 0 && await probePort(envPort)) {
     return {
       bridgePort: envPort,
+      bridgeToken: process.env.CLAUDEOPS_BRIDGE_TOKEN || process.env.SHINEAI_BRIDGE_TOKEN || '',
       agentMcpServerPath: path.join(__dirname, '..', 'agent', 'AgentMCPServer.js'),
       source: 'env',
     };
@@ -82,6 +93,7 @@ async function discoverLiveBridge({ userDataDir } = {}) {
       if (await probePort(port)) {
         return {
           bridgePort: port,
+          bridgeToken: typeof data?.bridgeToken === 'string' ? data.bridgeToken : '',
           agentMcpServerPath: data.agentMcpServerPath || path.join(__dirname, '..', 'agent', 'AgentMCPServer.js'),
           execPath: data.execPath,
           source: filePath,
@@ -108,6 +120,7 @@ async function main() {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       CLAUDEOPS_BRIDGE_PORT: String(discovered.bridgePort),
+      ...(discovered.bridgeToken ? { CLAUDEOPS_BRIDGE_TOKEN: discovered.bridgeToken } : {}),
       CLAUDEOPS_SESSION_ID: process.env.CLAUDEOPS_SESSION_ID || 'external-mcp-client',
       CLAUDEOPS_SESSION_MODE: process.env.CLAUDEOPS_SESSION_MODE || 'supervisor',
       CLAUDEOPS_WORK_DIR: process.env.CLAUDEOPS_WORK_DIR || process.cwd(),

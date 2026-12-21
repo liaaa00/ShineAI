@@ -336,7 +336,7 @@ function register(deps, bridge) {
       contents = tab?.view?.webContents;
     if (!contents || contents.isDestroyed()) throw Error('请先在内置浏览器打开网页。');
     const url = contents.getURL();
-    if (!/^https?:\/\//i.test(url)) throw Error('只能将普通网页交给 AI。');
+    if (!/^(?:https?|shineai-html):\/\//i.test(url)) throw Error('只能将普通网页或本地 HTML 预览交给 AI。');
     const content = await contents.executeJavaScript('(()=>{const root=document.querySelector("article,main,[role=main]")||document.body;return(root?.innerText||"").slice(0,24000)})()');
     return {
       ok: true,

@@ -48,6 +48,7 @@ export function patchPerformanceImportFiles(){
   const after='if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;';
   s=once(s,after,'                       if(showCollapseHeader && collapseHeader?.expanded) elements.push(jsxRuntimeExports.jsx(TurnToolsControl,{sessionId,turnId:collapseHeader.turnId.startsWith("orphan-") ? "__orphan__" : collapseHeader.turnId},"tools-control-"+collapseHeader.turnId));\n'+after);
   const tail=s.slice(s.indexOf('visibleMessageWindow.groups.flatMap')).match(/return elements;\n\s+\}\)\n\s+\] \}\),/)?.[0];if(!tail)throw Error('Conversation map end changed');
+  if(s.includes('tools-fallback-'))return s;
   return once(s,tail,'                       if(msg.role === "user" && ![...(turnCollapseData?.collapseHeaders.values() || [])].some(header=>header.turnId===msg.id)) elements.push(jsxRuntimeExports.jsx(TurnToolsControl,{sessionId,turnId:msg.id},"tools-fallback-"+msg.id));\n'+tail);
  });
 }

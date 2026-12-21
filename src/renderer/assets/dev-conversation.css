@@ -137,9 +137,9 @@
 
 .shine-queue-title-main {
   flex: 0 0 auto;
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
   color: var(--wbc-text, var(--color-text-primary));
 }
 
@@ -350,7 +350,7 @@
 
 
 [data-shine-transcript] .markdown-renderer__body.markdown-body {
-  letter-spacing: -0.01em;
+  letter-spacing: normal;
   color: var(--color-text-primary);
 }
 

@@ -18,12 +18,14 @@ test('task plan renders in the conversation flow instead of a fixed dock', () =>
   assert.match(css, /\.shine-plan-flow \.sa-plan\s*\{[^}]*width:\s*min\(100%,\s*760px\)/);
 });
 
-test('status strip renders expandable badges instead of a repeated summary', () => {
-  assert.ok(progress.includes('shine-task-badge'));
-  assert.ok(progress.includes('task-badge-${badge.key}'));
-  assert.ok(progress.includes("activeKey === 'failed' ? failedOps"));
+test('bottom status strip above composer is disabled while native status views remain', () => {
+  assert.ok(!progress.includes('shine-task-badge'));
   assert.ok(!progress.includes('shine-task-summary'));
-  assert.match(progressCss, /\.shine-task-badge-rows/);
+  assert.match(progress, /const visible = false;/);
+  assert.match(progress, /function TaskProgress\(\)\s*\{\s*return null;\s*\}/);
+  assert.ok(!progressCss.includes('.shine-task-progress'));
+  assert.ok(!progressCss.includes('.shine-task-badge-rows'));
+  assert.ok(progressCss.includes('[data-testid="input-flow-recovery"]'));
 });
 
 test('edit_file description tells the model to re-read before retrying', () => {

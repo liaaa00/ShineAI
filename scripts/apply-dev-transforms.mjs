@@ -174,8 +174,6 @@ await import('./patch-windows-path-escapes.mjs').then(module => module.patchWind
 await import('./patch-resident-flag.mjs').then(module => module.patchResidentFlag());
 // P2: expose the recovered bundle's session manager to the plugin host (anchor-guarded, idempotent).
 await import('./patch-session-service.mjs').then(module => module.patchSessionService());
-// ChatV2 mount: the new session page rides on top of the old one and can hand control back.
-await import('./patch-chat-v2-mount.mjs').then(module => module.patchChatV2Mount());
 // Derived sessions never wrote parentSessionId, so the resident "back to main session" breadcrumb
 // stayed hidden; also adds "derive into side chat" (source stays in the main pane, derived opens beside it).
 await import('./patch-derived-session-nav.mjs').then(module => module.patchDerivedSessionNavFiles());
@@ -208,4 +206,32 @@ await import('./patch-read-file-image-hint.mjs').then(module => module.patchRead
 await import('./patch-bash-timeout-limit.mjs').then(module => module.patchBashTimeoutLimit());
 await import('./patch-plan-flow.mjs').then(module => module.patchPlanFlow());
 await import('./patch-edit-file-guidance.mjs').then(module => module.patchEditFileGuidance());
+await import('./patch-bash-bg-script.mjs').then(module => module.patchBashBgScript());
+await import('./patch-codex-shell-env.mjs').then(module => module.patchCodexShellEnv());
+await import('./patch-plan-no-autocomplete.mjs').then(module => module.patchPlanNoAutocomplete());
+await import('./patch-mcp-file-tools.mjs').then(module => module.patchMcpFileTools());
+await import('./patch-tool-pairing-order.mjs').then(module => module.patchToolPairingOrder());
+await import('./patch-agent-recovery-bridge.mjs').then(module => module.patchAgentRecoveryBridge());
+await import('./patch-composer-send-mode.mjs').then(module => module.patchComposerSendMode());
+await import('./patch-bash-command-guard.mjs').then(module => module.patchBashCommandGuard());
+await import('./patch-dir-menu-cleanup.mjs').then(module => module.patchDirMenuCleanup());
+await import('./patch-web-llm-driver.mjs').then(module => module.patchWebLlmDriver());
+await import('./patch-agent-dispatch-pool.mjs').then(module => module.patchAgentDispatchPool());
+await import('./patch-browser-session-scope.mjs').then(module => module.patchBrowserSessionScope());
+await import('./patch-sidebar-subagents.mjs').then(module => module.patchSidebarSubagents());
+await import('./patch-tool-json-resilience.mjs').then(module => module.patchToolJsonResilience());
+await import('./patch-qa-fixes.mjs').then(module => module.patchQaFixes());
+await import('./patch-session-reliability-fixes.mjs').then(module => module.patchSessionReliabilityFiles());
+await import('./patch-system-prompt-hygiene.mjs').then(module => module.patchSystemPromptHygiene());
+await import('./patch-harness-optimization.mjs').then(module => module.patchHarnessOptimization());
+await import('./patch-security-and-stability.mjs').then(module => module.patchSecurityStabilityFiles());
+await import('./patch-renderer-perf.mjs').then(module => module.patchRendererPerfFiles());
+await import('./patch-background-ai.mjs').then(module => module.patchBackgroundAiFiles());
+await import('./patch-harness-v2.mjs').then(module => module.patchHarnessV2Files());
+await import('./patch-harness-v3.mjs').then(module => module.patchHarnessV3Files());
+await import('./patch-p0-killers.mjs').then(module => module.patchP0KillersFiles());
+await import('./patch-resilience-v4.mjs').then(module => module.patchResilienceV4Files());
+await import('./patch-resilience-v5.mjs').then(module => module.patchResilienceV5Files());
+await import('./patch-resilience-v6.mjs').then(module => module.patchResilienceV6Files());
+await import('./patch-resilience-v7.mjs').then(module => module.patchResilienceV7Files());
 

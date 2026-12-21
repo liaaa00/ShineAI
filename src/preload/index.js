@@ -1554,6 +1554,33 @@ const ALLOWED_ON_CHANNELS = /* @__PURE__ */ new Set([
   "meeting:screen-share-takeover-request",
   "meeting:signaling"
 ]);
+const safeIpcListenerWrappers = new WeakMap();
+const getWrapperBucket = (callback, channel, create) => {
+  let byChannel = safeIpcListenerWrappers.get(callback);
+  if (!byChannel) {
+    if (!create) return null;
+    byChannel = new Map();
+    safeIpcListenerWrappers.set(callback, byChannel);
+  }
+  let wrappers = byChannel.get(channel);
+  if (!wrappers && create) {
+    wrappers = new Set();
+    byChannel.set(channel, wrappers);
+  }
+  return wrappers || null;
+};
+const detachSafeListener = (channel, callback) => {
+  const wrappers = typeof callback === "function" ? getWrapperBucket(callback, channel, false) : null;
+  if (wrappers && wrappers.size > 0) {
+    for (const wrapped of wrappers) {
+      electron.ipcRenderer.removeListener(channel, wrapped);
+    }
+    wrappers.clear();
+  }
+  if (typeof callback === "function") {
+    electron.ipcRenderer.removeListener(channel, callback);
+  }
+};
 const safeIpcRenderer = {
   invoke: (channel, ...args) => {
     if (!ALLOWED_INVOKE_CHANNELS.has(channel)) {
@@ -1576,14 +1603,19 @@ const safeIpcRenderer = {
       };
     }
     const listener = (_event, ...args) => callback(...args);
+    const wrappers = typeof callback === "function" ? getWrapperBucket(callback, channel, true) : null;
+    wrappers?.add(listener);
     electron.ipcRenderer.on(channel, listener);
-    return () => electron.ipcRenderer.removeListener(channel, listener);
+    return () => {
+      wrappers?.delete(listener);
+      electron.ipcRenderer.removeListener(channel, listener);
+    };
   },
   off: (channel, callback) => {
-    electron.ipcRenderer.removeListener(channel, callback);
+    detachSafeListener(channel, callback);
   },
   removeListener: (channel, callback) => {
-    electron.ipcRenderer.removeListener(channel, callback);
+    detachSafeListener(channel, callback);
   }
 };
 electron.contextBridge.exposeInMainWorld("electron", {
@@ -2596,7 +2628,7 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     cancel: () => electron.ipcRenderer.send("screenshot:editor-cancel"),
     /** 通知主进程编辑器已就绪 */
     onImageData: (callback) => {
-      const listener = (_event, dataUrl) => callback(_event, dataUrl);
+      const listener = (_event, dataUrl) => callback(null, dataUrl);
       electron.ipcRenderer.on("screenshot:image-data", listener);
       return () => electron.ipcRenderer.removeListener("screenshot:image-data", listener);
     }
@@ -2763,7 +2795,9 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     // Stream A: MCP 一键安装
     install: (id) => electron.ipcRenderer.invoke(IPC.MCP_INSTALL, id),
     onInstallProgress: (cb) => {
-      electron.ipcRenderer.on(IPC.MCP_INSTALL_PROGRESS, (_e, data) => cb(data));
+      const listener = (_e, data) => cb(data);
+      electron.ipcRenderer.on(IPC.MCP_INSTALL_PROGRESS, listener);
+      return () => electron.ipcRenderer.removeListener(IPC.MCP_INSTALL_PROGRESS, listener);
     },
     listTools: (query) => electron.ipcRenderer.invoke(IPC.MCP_LIST_TOOLS, query)
   },
@@ -3499,7 +3533,9 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     maximizeWindow: () => electron.ipcRenderer.invoke(IPC.OFFICE_MAXIMIZE_WINDOW),
     syncInstance: (instanceId) => electron.ipcRenderer.invoke(IPC.OFFICE_SYNC_INSTANCE, instanceId),
     onWindowClosed: (callback) => {
-      electron.ipcRenderer.on(IPC.OFFICE_WINDOW_CLOSED, () => callback());
+      const listener = () => callback();
+      electron.ipcRenderer.on(IPC.OFFICE_WINDOW_CLOSED, listener);
+      return () => electron.ipcRenderer.removeListener(IPC.OFFICE_WINDOW_CLOSED, listener);
     }
   },
   // ==================== ScreenShare API（投屏独立窗口）====================
@@ -3510,7 +3546,9 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     minimizeWindow: () => electron.ipcRenderer.invoke(IPC.SCREENSHARE_MINIMIZE_WINDOW),
     maximizeWindow: () => electron.ipcRenderer.invoke(IPC.SCREENSHARE_MAXIMIZE_WINDOW),
     onWindowClosed: (callback) => {
-      electron.ipcRenderer.on(IPC.SCREENSHARE_WINDOW_CLOSED, () => callback());
+      const listener = () => callback();
+      electron.ipcRenderer.on(IPC.SCREENSHARE_WINDOW_CLOSED, listener);
+      return () => electron.ipcRenderer.removeListener(IPC.SCREENSHARE_WINDOW_CLOSED, listener);
     }
   },
   // ==================== Butler API（AI 管家） ====================
@@ -4017,7 +4055,7 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
   browser: {
     importCookies: options => electron.ipcRenderer.invoke("browser:cookies:import", options),
     pageContext: tabId => electron.ipcRenderer.invoke("browser:page-context", tabId),
-    createTab: (url) => electron.ipcRenderer.invoke(IPC.BROWSER_CREATE_TAB, { url }),
+    createTab: (url, opts) => electron.ipcRenderer.invoke(IPC.BROWSER_CREATE_TAB, { url, /* shine-browser-preload-create-scope */sessionId: typeof opts?.sessionId === "string" ? opts.sessionId : void 0 }),
     closeTab: (tabId) => electron.ipcRenderer.invoke(IPC.BROWSER_CLOSE_TAB, { tabId }),
     activateTab: (tabId) => electron.ipcRenderer.invoke(IPC.BROWSER_ACTIVATE_TAB, { tabId }),
     takeoverTab: (tabId) => electron.ipcRenderer.invoke(IPC.BROWSER_TAKEOVER_TAB, { tabId }),
@@ -4041,7 +4079,7 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
       electron.ipcRenderer.on(IPC.BROWSER_AI_ACTIVITY, handler);
       return () => electron.ipcRenderer.removeListener(IPC.BROWSER_AI_ACTIVITY, handler);
     },
-    openWindow: (url, opts) => electron.ipcRenderer.invoke(IPC.BROWSER_OPEN_WINDOW, { url, newTab: opts?.newTab }),
+    openWindow: (url, opts) => electron.ipcRenderer.invoke(IPC.BROWSER_OPEN_WINDOW, { url, newTab: opts?.newTab, /* shine-browser-preload-open-scope */sessionId: typeof opts?.sessionId === "string" ? opts.sessionId : void 0 }),
     // main → renderer：请求把内置浏览器「视角」切到前台（软件内点 http 链接时，见 main/browser/browserLinkRouting.ts）
     onEnsurePane: (callback) => {
       const handler = (_event, payload) => callback(payload ?? {});
@@ -4208,6 +4246,17 @@ electron.contextBridge.exposeInMainWorld("development", {
   chatFiles: { readImage: (path, context) => electron.ipcRenderer.invoke("file-manager:read-file", { path, context, includeImageData: true, cacheChatImage: true }), prepare: (path, context) => electron.ipcRenderer.invoke("dev:chat-file:prepare", { path, context }) },
   inputFlow: {cancel:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:cancel",id,inputId),resolve:(id,inputId,action)=>electron.ipcRenderer.invoke("dev:input-flow:resolve",id,inputId,action),settle:(id)=>electron.ipcRenderer.invoke("dev:input-flow:settle",id),get: id => electron.ipcRenderer.invoke("dev:input-flow:get",id),retry:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:retry",id,inputId),update:(id,inputId,text)=>electron.ipcRenderer.invoke("dev:input-flow:update",id,inputId,text),move:(id,inputId,direction)=>electron.ipcRenderer.invoke("dev:input-flow:move",id,inputId,direction),clear:(id)=>electron.ipcRenderer.invoke("dev:input-flow:clear",id),sendNow:(id,inputId)=>electron.ipcRenderer.invoke("dev:input-flow:send-now",id,inputId),onChanged:callback=>{const listener=(_event,value)=>callback(value);electron.ipcRenderer.on("dev:input-flow:changed",listener);return()=>electron.ipcRenderer.removeListener("dev:input-flow:changed",listener);}},
   streamRecovery: { get: id => electron.ipcRenderer.invoke("dev:stream-recovery:get", id), continue: id => electron.ipcRenderer.invoke("dev:stream-recovery:continue", id), onChanged: callback => { const listener = (_event, value) => callback(value); electron.ipcRenderer.on("dev:stream-recovery:changed", listener); return () => electron.ipcRenderer.removeListener("dev:stream-recovery:changed", listener); } },
+  checkpoints: {
+    list: (params) => electron.ipcRenderer.invoke("dev:checkpoint:list", params),
+    create: (params) => electron.ipcRenderer.invoke("dev:checkpoint:create", params),
+    diff: (params) => electron.ipcRenderer.invoke("dev:checkpoint:diff", params),
+    restore: (params) => electron.ipcRenderer.invoke("dev:checkpoint:restore", params),
+    onUpdated: (callback) => {
+      const listener = (_event, value) => callback(value);
+      electron.ipcRenderer.on("dev:checkpoint:updated", listener);
+      return () => electron.ipcRenderer.removeListener("dev:checkpoint:updated", listener);
+    }
+  },
   getRequestSummary: (sessionId) => electron.ipcRenderer.invoke("dev:request-summary", sessionId), getRuntimeInfo: () => electron.ipcRenderer.invoke("dev:runtime-info"),
   getServiceAccess: () => electron.ipcRenderer.invoke("dev:service-access"),
   startup: {

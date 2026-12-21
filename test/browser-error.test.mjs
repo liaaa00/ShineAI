@@ -14,12 +14,16 @@ const paneHost = () => {
 test('the embedded pane stops covering the page with an empty native view when loading fails', () => {
   const body = paneHost();
   assert.match(body, /const activeError = typeof activeTab\?\.errorText === "string" && activeTab\.errorText\.trim\(\) \? activeTab\.errorText\.trim\(\) : null;/);
-  // 原生 view 必须让位，否则错误说明会被白板盖住。
+  // 原生 view 必须让位，否则错误说明会被白板盖住；同时使用 ref 避免 activeError 变化反复触发 detachEmbed/attachEmbed 闪烁。
   assert.ok(
-    body.includes('if (activeError) {\n      sendRect(null);\n      return;\n    }'),
+    body.includes('if (activeErrorRef.current) {\n      sendRect(null);\n      return;\n    }')
+    || body.includes('if (activeError) {\n      sendRect(null);\n      return;\n    }'),
     'the native view must collapse before any rect is sent'
   );
-  assert.ok(body.includes('[activeError, bridge, isHostOccluded, sendRect]'), 'the rect reporter must react to error changes');
+  assert.ok(
+    body.includes('[isBlankPage, activeError, report2]') || body.includes('[activeError, bridge, isHostOccluded, sendRect]'),
+    'the rect reporter must react to error changes'
+  );
 });
 
 test('the failed page explains itself and offers a way out', () => {
@@ -31,7 +35,7 @@ test('the failed page explains itself and offers a way out', () => {
   assert.ok(body.includes('children: activeError'));
   assert.ok(body.includes('onClick: () => reload()'), 'retry must reload the tab');
   assert.ok(body.includes('void bridge?.back(activeTabId)'), 'going back must remain possible');
-  assert.ok(body.includes('void openInSystem(activeTab.url)'), 'a blocked page must still be reachable externally');
+  assert.ok(body.includes('void bridge?.openInSystem?.(activeTab.url)'), 'a blocked page must still be reachable externally via bridge.openInSystem');
 });
 
 test('the error view only renders when the tab actually failed', () => {

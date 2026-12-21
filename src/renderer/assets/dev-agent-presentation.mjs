@@ -11,6 +11,15 @@ function timeOf(value) {
   if (typeof value !== 'string' || !value.trim()) return NaN;
   return /^\d+$/.test(value.trim()) ? Number(value) : Date.parse(value);
 }
+function mapPlanStatus(rawStatus) {
+  const raw = String(rawStatus || '').toLowerCase().replace(/[-_\s]/g, '');
+  if (/^(completed|done|finished)$/.test(raw)) return 'done';
+  if (/^(inprogress|running|active|current|doing)$/.test(raw)) return 'active';
+  if (/^(failed|error)$/.test(raw)) return 'failed';
+  if (/^cancelled$|^canceled$/.test(raw)) return 'cancelled';
+  if (/^(deleted|removed)$/.test(raw)) return 'deleted';
+  return 'pending';
+}
 function planRows(input) {
   const rows = [input.steps, input.plan, input.plan?.steps, input.todos, input.items].find(Array.isArray);
   if (!rows) return null;
@@ -18,16 +27,15 @@ function planRows(input) {
     const label = typeof row === 'string' ? row : [row?.content, row?.step, row?.subject, row?.text, row?.title, row?.description, row?.activeForm]
       .find(value => typeof value === 'string' && value.trim());
     if (!label?.trim()) return [];
-    const raw = String(row.status || '').toLowerCase().replace(/[-_\s]/g, '');
-    const state = /^(completed|done|finished)$/.test(raw) ? 'done'
-      : /^(inprogress|running|active|current|doing)$/.test(raw) ? 'active'
-      : /^(failed|error)$/.test(raw) ? 'failed'
-      : /^cancelled$|^canceled$/.test(raw) ? 'cancelled' : 'pending';
-    return [{ label: label.trim(), state }];
+    const state = mapPlanStatus(row.status);
+    return state === 'deleted' ? [] : [{ label: label.trim(), state }];
   });
   return items.length || !rows.length ? items : null;
 }
-const isPlan = m => /^(update_plan|todo_?write|todo-write)$/i.test(m.toolName?.split('__').pop());
+const baseToolName = m => String(m?.toolName || '').split('__').pop();
+const isPlan = m => /^(update_plan|todo_?write|todo-write)$/i.test(baseToolName(m));
+const isTaskCreate = m => /^task_?create$/i.test(baseToolName(m));
+const isTaskUpdate = m => /^task_?update$/i.test(baseToolName(m));
 const media = /\.(?:html?|png|jpe?g|webp|gif)$/i;
 function addChange(files, path, deleted) {
   if (typeof path !== 'string' || !media.test(path) || /^(?:[a-z]+:|[/\\]{2})/i.test(path.replace(/^[a-z]:[\\/]/i, '')) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path)) return;
@@ -55,8 +63,8 @@ export function agentTurns(groups, { live, status, waiting, summaries = {}, todo
     const current = end === groups.length;
     const events = rows.flatMap(g => g.messages || [g.message]).filter(Boolean);
     const results = new Map(events.filter(m=>m.role==='tool_result' && m.toolUseId).map(m=>[m.toolUseId,m]));
-    const files = new Map(), planOnly = new Set();
-    let steps = [], anchor, planAt, answer, calls = 0, lastAction = -1, answerAt = -1, failedTool = false;
+    const files = new Map(), planOnly = new Set(), taskMap = new Map();
+    let steps = [], anchor, planAt, answer, calls = 0, lastAction = -1, answerAt = -1, failedTool = false, nextTaskId = 1;
     for (const [i,g] of rows.entries()) {
       const msg = g.message;
       if (g.type === 'tool_group') {
@@ -72,11 +80,51 @@ export function agentTurns(groups, { live, status, waiting, summaries = {}, todo
             if (next) {
               const at = timeOf(m.timestamp);
               if (!anchor || !(at < planAt)) {
+                taskMap.clear();
                 steps = next;
                 planAt = at;
                 anchor ??= g;
               }
               plans++;
+            }
+          } else if (isTaskCreate(m)) {
+            const inp = inputOf(m);
+            const label = [inp.subject, inp.title, inp.content, inp.description, inp.activeForm].find(v => typeof v === 'string' && v.trim());
+            if (label) {
+              const rawId = inp.taskId ?? inp.id;
+              const id = rawId != null && String(rawId).trim() ? String(rawId).trim() : String(nextTaskId++);
+              const numId = Number(id);
+              if (Number.isInteger(numId) && numId >= nextTaskId) nextTaskId = numId + 1;
+              const st = mapPlanStatus(inp.status || 'pending');
+              taskMap.set(id, { label: label.trim(), state: st === 'deleted' ? 'pending' : st });
+              steps = [...taskMap.values()];
+              planAt = timeOf(m.timestamp);
+              anchor ??= g;
+              plans++;
+            }
+          } else if (isTaskUpdate(m)) {
+            const inp = inputOf(m);
+            const rawId = inp.taskId ?? inp.id;
+            const id = rawId != null ? String(rawId).trim() : '';
+            if (id) {
+              const prev = taskMap.get(id);
+              const st = inp.status != null ? mapPlanStatus(inp.status) : (prev?.state || 'pending');
+              if (st === 'deleted') {
+                taskMap.delete(id);
+                steps = [...taskMap.values()];
+                planAt = timeOf(m.timestamp);
+                anchor ??= g;
+                plans++;
+              } else {
+                const label = [inp.subject, inp.title, inp.content, inp.description].find(v => typeof v === 'string' && v.trim()) || prev?.label;
+                if (label) {
+                  taskMap.set(id, { label: label.trim(), state: st });
+                  steps = [...taskMap.values()];
+                  planAt = timeOf(m.timestamp);
+                  anchor ??= g;
+                  plans++;
+                }
+              }
             }
           } else if (result && /^(write|write_file|write_to_file|create_file|shineai_write_file)$/i.test(m.toolName?.split('__').pop())) {
             const input = inputOf(m);
@@ -100,7 +148,7 @@ export function agentTurns(groups, { live, status, waiting, summaries = {}, todo
     if (current && Array.isArray(todos?.items) && (!todos.sessionId || !user.sessionId || todos.sessionId === user.sessionId)
         && (!todos.turnId || todos.turnId === (user.turnId || user.id))) {
       const updatedAt = timeOf(todos.updatedAt);
-      if (updatedAt >= startedAt && (!anchor || updatedAt > planAt)) {
+      if (updatedAt >= startedAt && (!anchor || !Number.isFinite(planAt) || updatedAt >= planAt)) {
         steps = planRows(todos) ?? steps;
       }
     }

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { configureQueryOptions, setSessionEffort, synchronizeBeforeInput, selectedEffort, requiresAdaptiveThinkingOverride } = require('../src/main/extensions/claude-effort.cjs');
+const { configureQueryOptions, setSessionEffort, synchronizeBeforeInput, selectedEffort, requiresAdaptiveThinkingOverride, sanitizeWindowsClaudeEnv } = require('../src/main/extensions/claude-effort.cjs');
 const { rewriteMessagesBody, installFetchShim } = require('../src/main/extensions/claude-adaptive-shim.cjs');
 function adapter(config) { return { sessionEfforts: new Map(), sessionConfigs: new Map([['test', config]]), sdkQueries: new Map(), sessions: new Map() }; }
 test('Claude custom model aliases forward explicit effort and override stale inherited effort', () => {
@@ -77,4 +77,31 @@ test('changing Claude effort resumes the pipeline before the next idle input and
   assert.equal(selectedEffort(instance, 'test', config), undefined);
   assert.equal(updates[1].effort, undefined);
   assert.throws(() => setSessionEffort(instance, 'test', 'invalid'), /Invalid/);
+});
+
+test('sanitizeWindowsClaudeEnv merges Path/PATH, prepends Git Bash bin, and strips MSIX WindowsApps pwsh', () => {
+  const gitBash = 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Git\\bin\\bash.exe';
+  const winAppsPwsh = 'C:\\Users\\Dev\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe';
+  const winPs = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const existing = new Set([gitBash.toLowerCase(), winAppsPwsh.toLowerCase(), winPs.toLowerCase()]);
+  const existsSync = (p) => existing.has(String(p).toLowerCase());
+
+  const env = {
+    LOCALAPPDATA: 'C:\\Users\\Dev\\AppData\\Local',
+    SystemRoot: 'C:\\Windows',
+    Path: 'C:\\Windows\\System32;C:\\Users\\Dev\\AppData\\Local\\Microsoft\\WindowsApps;C:\\Users\\Dev\\AppData\\Local\\Programs\\Git\\cmd',
+    PATH: 'C:\\Program Files\\nodejs',
+  };
+  const changed = sanitizeWindowsClaudeEnv(env, { platform: 'win32', existsSync });
+  assert.equal(changed, true);
+  assert.equal(Object.keys(env).filter(k => k.toLowerCase() === 'path').length, 1);
+  assert.equal(env.CLAUDE_CODE_GIT_BASH_PATH, gitBash);
+  const segs = env.PATH.split(';');
+  assert.equal(segs[0], 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Git\\bin');
+  assert.ok(!segs.some(s => /windowsapps/i.test(s)), 'MSIX WindowsApps must be stripped from PATH');
+  assert.ok(segs.some(s => /windowspowershell\\v1\.0/i.test(s)), 'native WindowsPowerShell must be present');
+
+  const emptyEnv = {};
+  assert.equal(sanitizeWindowsClaudeEnv(emptyEnv, { platform: 'win32', existsSync }), false);
+  assert.deepEqual(emptyEnv, {});
 });

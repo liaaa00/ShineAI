@@ -13,7 +13,7 @@ const TURN_TIMEOUT_MS = 5 * 60 * 1000;
 const POLL_MS = 700;
 
 const RUNNING = new Set(['running', 'starting']);
-const TERMINAL = new Set(['done', 'failed', 'cancelled', 'sleeping', 'paused', 'waiting_approval', 'idle']);
+const TERMINAL = new Set(['done', 'completed', 'waiting_input', 'failed', 'error', 'cancelled', 'terminated', 'sleeping', 'paused', 'waiting_approval', 'idle']);
 const NON_ANSWER_PART_TYPES = new Set(['tool_use', 'tool_result', 'thinking', 'reasoning']);
 
 function textOf(content) {

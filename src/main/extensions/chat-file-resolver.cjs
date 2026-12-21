@@ -9,7 +9,7 @@ const SKIP_DIRS = new Set(['node_modules', '.git', '.svn', '.hg', '.shineai-work
 const DEFERRED_DIRS = new Set(['out', 'dist', 'build', '.next', '.nuxt', '.turbo', '.cache', '__pycache__', '.venv', 'venv', 'target', 'coverage', 'tmp', 'temp', 'logs']);
 const MAX_SCAN_FILES = 20000;
 const MAX_SCAN_DEPTH = 10;
-const SCAN_TTL_MS = 2500;
+const SCAN_TTL_MS = 20000;
 const scanCache = new Map();
 
 function normKey(value) {

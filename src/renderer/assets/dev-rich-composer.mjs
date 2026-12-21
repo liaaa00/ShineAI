@@ -412,9 +412,18 @@ export function createRichComposerEditor(React) {
       const el = editorRef.current;
       if (!el || composingRef.current) return;
       const str = String(value || '');
-      const expectedChipCount = parseInlineTokens(str).filter(t => t.type === 'chip').length;
+      const mayHaveChip = str.includes('[');
+      if (lastValueRef.current === str && !mayHaveChip && !el.querySelector('.shine-inline-pill')) {
+        if (pendingSelectionRef.current && document.activeElement === el) {
+          const sel = pendingSelectionRef.current;
+          pendingSelectionRef.current = null;
+          applySelection(Math.min(sel.start, str.length), Math.min(sel.end, str.length));
+        }
+        return;
+      }
+      const expectedChipCount = mayHaveChip ? parseInlineTokens(str).filter(t => t.type === 'chip').length : 0;
       const domChipCount = el.querySelectorAll('.shine-inline-pill').length;
-      if (lastValueRef.current !== str || serializeEditorDom(el) !== str || expectedChipCount !== domChipCount) {
+      if (lastValueRef.current !== str || expectedChipCount !== domChipCount || serializeEditorDom(el) !== str) {
         const hadFocus = document.activeElement === el;
         const sel = pendingSelectionRef.current || (hadFocus ? readSelection() : null);
         renderTokensIntoDom(el, str, handleRemoveChip);
@@ -499,7 +508,9 @@ export function createRichComposerEditor(React) {
       if (e.defaultPrevented || disabled || composingRef.current || e.nativeEvent?.isComposing) return;
       const el = editorRef.current;
       if (!el) return;
-      if (e.key === 'Enter' && e.shiftKey) {
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // Handles both Shift+Enter and bare Enter when parent onKeyDown chose newline
+        // (e.g. Ctrl+Enter send mode) instead of preventDefault()-ing to send.
         e.preventDefault();
         const { start, end } = readSelection();
         const cur = serializeEditorDom(el);

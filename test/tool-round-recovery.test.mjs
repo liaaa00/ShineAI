@@ -11,6 +11,8 @@ test('count rounds not parallel failures and isolate logical tools',()=>{
   for(let n=0;n<3;n++)assert.equal(guard.observe(methods,[failure,failure]),false);
   assert.equal(guard.blocked(methods,'gateway','{"tool":"read"}'),true);
   assert.equal(guard.blocked(methods,'gateway','{"tool":"list"}'),false);
+  // First attempt on a paused tool gives the model one grace turn to pivot; second ignored attempt stops.
+  assert.equal(guard.observe(methods,[failure]),false);
   assert.equal(guard.observe(methods,[failure]),true);
   assert.equal(new ToolRoundRecovery().blocked(methods,'gateway',failure.toolCall.function.arguments),false);
 });

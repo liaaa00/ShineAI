@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { displayToolName, displayRuntimeActivity, formatTaskElapsed, deriveTaskProgress, formatOperationStepLabel } from '../src/renderer/assets/dev-task-progress.mjs';
+import { displayToolName, displayRuntimeActivity, formatTaskElapsed, deriveTaskProgress, formatOperationStepLabel, createTaskProgressUI } from '../src/renderer/assets/dev-task-progress.mjs';
 import { deriveLiveSteps } from '../src/renderer/assets/dev-live-status-card.mjs';
 import { patchTaskProgressMain, patchTaskProgressRenderer, patchTaskProgressHtml } from '../scripts/patch-task-progress.mjs';
 const user = { role: 'user', timestamp: 100000, content: '检查项目' };
@@ -37,7 +37,7 @@ test('an API error assistant reply surfaces as failed instead of normal completi
   const apiErr = { role: 'assistant', content: 'API Error: 400 {"error":{"message":"requires adaptive thinking"}}', timestamp: 103000 };
   const p = derive({ status: 'waiting_input', messages: [user, apiErr] });
   assert.equal(p.stage, 'failed');
-  assert.equal(p.visible, true);
+  assert.equal(p.visible, false);
   assert.match(p.label, /失败/);
 });
 test('runtime counts come from actual uses and results, not plan or percentages', () => {
@@ -77,11 +77,18 @@ test('a finished turn no longer keeps a status strip above the composer', () => 
   assert.doesNotMatch(p.label, /全部完成|任务成功/);
 });
 
-test('the strip only appears when the user has to act', () => {
-  assert.equal(derive({ pendingPermission: true }).visible, true, 'waiting for a permission needs the user');
-  assert.equal(derive({ pendingAskQuestion: true }).visible, true, 'waiting for an answer needs the user');
-  assert.equal(derive({ status: 'error' }).visible, true, 'a failed turn must be reported');
-  assert.equal(derive({ status: 'waiting_input', messages: [user, answer] }).visible, false, 'a normal finished turn shows nothing');
+test('the floating bottom status strip stays hidden because native views carry those states', () => {
+  const { TaskProgress } = createTaskProgressUI();
+  for (const input of [
+    { pendingPermission: true },
+    { pendingAskQuestion: true },
+    { status: 'error' },
+    { status: 'waiting_input', messages: [user, answer], jobs: [{ sessionId: 's', toolUseId: 'a', status: 'running' }] },
+    { status: 'waiting_input', messages: [user, answer] },
+  ]) {
+    assert.equal(derive(input).visible, false);
+    assert.equal(TaskProgress(input), null);
+  }
 });
 test('missing tool results and unknown background outcomes do not become success', () => {
   const p = derive({ status: 'waiting_input', messages: [user, use('a'), answer] });

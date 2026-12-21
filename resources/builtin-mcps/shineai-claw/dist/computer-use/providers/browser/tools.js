@@ -235,6 +235,9 @@ export function registerBrowserComputerUseTools() {
             quality: { type: 'number', minimum: 1, maximum: 100, description: 'JPEG quality 1-100. Ignored unless format=jpeg.' },
             fullPage: { type: 'boolean', description: 'When true, Page.captureScreenshot uses captureBeyondViewport: true.' },
             savePath: { type: 'string', description: 'File path to save screenshot. Default: temp shineai_browser_ss_yyyyMMdd_HHmmss_fff.png|.jpg.' },
+            /* shine-resilience-v4-screenshot-tool-timeout */
+            timeoutMs: { type: 'number', description: 'CDP screenshot timeout in ms (5000-60000, default 20000).' },
+            timeout: { type: 'number', description: 'Alias for timeoutMs.' },
         },
         additionalProperties: false,
     }, async (args) => {
@@ -243,6 +246,7 @@ export function registerBrowserComputerUseTools() {
             format: args.format === 'jpeg' ? 'jpeg' : 'png',
             quality: typeof args.quality === 'number' ? args.quality : undefined,
             fullPage: args.fullPage === true,
+            timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : (typeof args.timeout === 'number' ? args.timeout : undefined),
         }, readObject(args.target));
         const persisted = await persistBrowserScreenshot(result, typeof args.savePath === 'string' ? args.savePath : undefined);
         return {
@@ -350,6 +354,57 @@ export function registerBrowserComputerUseTools() {
         const result = await provider.closeTab(readObject(args.target));
         return json(result);
     }, { title: 'Browser close tab', readOnlyHint: false, destructiveHint: true, idempotentHint: false });
+    /* shine-browser-diagnostics-tools */
+    registerTool('browser_get_diagnostics', 'Browser Computer Use (ShineAI built-in browser): inspect page console messages, uncaught JS exceptions, failed/4xx/5xx network requests, broken images, and viewport horizontal overflow via CDP. Optionally set reload=true to capture startup errors cleanly.', {
+        type: 'object',
+        properties: {
+            connection: connectionSchema,
+            target: targetSchema,
+            reload: { type: 'boolean', description: 'Reload page before collecting diagnostics so load-time errors are captured.' },
+            ignoreCache: { type: 'boolean', description: 'Bypass cache when reload is true.' },
+            waitMs: { type: 'number', description: 'Milliseconds to listen for console/network events (50-15000, default 600).' },
+            /* shine-resilience-v4-diag-tool-timeout */
+            timeoutMs: { type: 'number', description: 'CDP diagnostics command timeout in ms (5000-60000).' },
+            timeout: { type: 'number', description: 'Alias for timeoutMs.' },
+        },
+        additionalProperties: false,
+    }, async (args) => {
+        const provider = await createProvider(args);
+        const result = await provider.getDiagnostics({
+            reload: args.reload === true,
+            ignoreCache: args.ignoreCache === true,
+            waitMs: args.waitMs,
+            timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : (typeof args.timeout === 'number' ? args.timeout : undefined),
+        }, readObject(args.target));
+        return json(result);
+    }, { title: 'Browser page diagnostics', readOnlyHint: true, destructiveHint: false, idempotentHint: true });
+    registerTool('browser_set_viewport', 'Browser Computer Use (ShineAI built-in browser): emulate a specific viewport width/height/deviceScaleFactor/mobile mode via CDP Emulation.setDeviceMetricsOverride (or pass reset=true to clear). Useful for responsive UI verification.', {
+        type: 'object',
+        properties: {
+            connection: connectionSchema,
+            target: targetSchema,
+            width: { type: 'number', description: 'Viewport width in CSS pixels (240-3840).' },
+            height: { type: 'number', description: 'Viewport height in CSS pixels (240-2160).' },
+            deviceScaleFactor: { type: 'number', description: 'Device scale factor (1-4, default 1).' },
+            mobile: { type: 'boolean', description: 'Emulate mobile viewport.' },
+            reset: { type: 'boolean', description: 'Clear viewport override when true.' },
+            /* shine-resilience-v4-viewport-tool-timeout */
+            timeoutMs: { type: 'number', description: 'CDP viewport command timeout in ms (5000-60000, default 20000).' },
+            timeout: { type: 'number', description: 'Alias for timeoutMs.' },
+        },
+        additionalProperties: false,
+    }, async (args) => {
+        const provider = await createProvider(args);
+        const result = await provider.setViewport({
+            width: args.width,
+            height: args.height,
+            deviceScaleFactor: args.deviceScaleFactor,
+            mobile: args.mobile === true,
+            reset: args.reset === true,
+            timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : (typeof args.timeout === 'number' ? args.timeout : undefined),
+        }, readObject(args.target));
+        return json(result);
+    }, { title: 'Browser set viewport', readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     registerTool('browser_get_capabilities', 'Browser Computer Use (ShineAI built-in browser by default — use browser_* for all web tasks): report DOM/CDP background read/invoke/type capability, limitations, frame/permission/userGesture constraints and fallback order.', {
         type: 'object',
         properties: {
@@ -395,7 +450,14 @@ function formatBrowserScreenshotStamp(now) {
     return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}_${pad(now.getMilliseconds(), 3)}`;
 }
 async function createProvider(args) {
-    const options = readObject(args.connection) ?? {};
+    /* shine-resilience-v4-provider-default-timeout */
+    const options = { ...(readObject(args.connection) ?? {}) };
+    if (options.defaultTimeoutMs == null) {
+        const req = Number(args.timeoutMs ?? args.timeout ?? 0);
+        options.defaultTimeoutMs = Number.isFinite(req) && req > 0
+            ? Math.max(5_000, Math.min(60_000, Math.round(req)))
+            : 15_000;
+    }
     await ensureDebugBrowser(options);
     return new BrowserDomCdpProvider(options);
 }

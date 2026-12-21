@@ -44,7 +44,7 @@ const ERROR_PANEL = `jsxRuntimeExports.jsxs("div", { "data-testid": "browser-pag
           }),
           activeTab?.url && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
             type: "button",
-            onClick: () => void openInSystem(activeTab.url),
+            onClick: () => void bridge?.openInSystem?.(activeTab.url),
             className: "flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-hover",
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(ExternalLink, { className: "h-3.5 w-3.5" }),
@@ -88,9 +88,16 @@ export function patchBrowserErrorRenderer(source) {
       'error view'
     );
   }
-  body = once(body, REPORT_ANCHOR, REPORT_PATCH, 'embed rect suppression');
-  body = once(body, DEPS_ANCHOR, DEPS_PATCH, 'report deps');
-  body = once(body, HOST_ANCHOR, HOST_PATCH, 'error panel');
+  // Upgrade previously patched bundles that referenced undefined `openInSystem(activeTab.url)`.
+  body = body.replaceAll('onClick: () => void openInSystem(activeTab.url)', 'onClick: () => void bridge?.openInSystem?.(activeTab.url)');
+  const hasRefErrorGuard = body.includes('if (activeErrorRef.current) {\n      sendRect(null);\n      return;\n    }');
+  if (!hasRefErrorGuard) {
+    body = once(body, REPORT_ANCHOR, REPORT_PATCH, 'embed rect suppression');
+    body = once(body, DEPS_ANCHOR, DEPS_PATCH, 'report deps');
+  }
+  if (!body.includes('"data-testid": "browser-page-error"')) {
+    body = once(body, HOST_ANCHOR, HOST_PATCH, 'error panel');
+  }
 
   return head + body + tail;
 }

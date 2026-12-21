@@ -108,7 +108,7 @@ function createWatcher(context, store, notify, options = {}) {
       if (String(session.id).startsWith('resident:')) continue; // never watch ourselves
       const status = statusOf(session);
       const view = { ...session, status };
-      if (isStuck(view, lastActivityOf(session), now, threshold)) {
+      if (view.status === 'running' && isStuck(view, lastActivityOf(session), now, threshold)) {
         candidates.push({
           kind: 'session_stuck',
           type: 'session_stuck',
@@ -144,9 +144,10 @@ function createWatcher(context, store, notify, options = {}) {
         // One judgement per finding, not per expert: the question "is this worth
         // interrupting about" has the same answer for everyone who follows you.
         let verdict = null;
-        if (typeof options.judgeCandidate === 'function') {
+        const judgeFn = typeof judgeCandidate === 'function' ? judgeCandidate : options.judgeCandidate;
+        if (typeof judgeFn === 'function') {
           try {
-            verdict = await options.judgeCandidate(candidate);
+            verdict = await judgeFn(candidate);
           } catch (error) {
             verdict = { skipped: 'judge-error' };
             log.warn?.('[resident] judge failed:', error instanceof Error ? error.message : String(error));

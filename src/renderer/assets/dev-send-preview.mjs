@@ -122,12 +122,21 @@ export function createSendPreviewUI({React,jsx,language}) {
   const [,refresh]=React.useState(0),latest=React.useRef();latest.current={sessionId,messages};
   React.useEffect(()=>store.subscribe(sessionId,()=>refresh(n=>n+1)),[sessionId]);
   React.useEffect(()=>{
-   const api=window.development?.inputFlow;if(!api)return;let live=true;
+   const api=window.development?.inputFlow;if(!api)return;let live=true,timer=null;
    const accept=state=>{if(live&&state?.sessionId===sessionId){store.updateInputs(sessionId,state.inputs,state.version);}};
    const off=api.onChanged(accept);
-   const refresh=()=>api.get(sessionId).then(accept).catch(()=>{});refresh();
-   const timer=setInterval(()=>{if(store.read(sessionId).some(i=>i.inputId))refresh();},1000);
-   return()=>{live=false;clearInterval(timer);off?.();};
+   const refresh=()=>api.get(sessionId).then(accept).catch(()=>{});
+   const arm=()=>{
+    if(!live||timer||!store.read(sessionId).some(i=>i.inputId))return;
+    timer=setTimeout(()=>{
+     timer=null;
+     if(!live||!store.read(sessionId).some(i=>i.inputId))return;
+     refresh().finally(arm);
+    },3500);
+   };
+   const offStore=store.subscribe(sessionId,arm);
+   void refresh().finally(arm);
+   return()=>{live=false;if(timer)clearTimeout(timer);offStore?.();off?.();};
   },[sessionId]);
   React.useEffect(()=>store.reconcile(sessionId,messages),[sessionId,messages]);
   const run=React.useCallback(async(text,options,send)=>{

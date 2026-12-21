@@ -2,6 +2,24 @@ const loadCinematic = () => import('./vendor/startup-cinematic.mjs');
 let cancelPendingPreview;
 const bridge=window.development?.startup;
 let running=null;
+let startupCssUsers=0,startupCssLink=null;
+function acquireStartupCss(){
+ startupCssUsers++;
+ if(startupCssLink&&startupCssLink.isConnected)return startupCssLink;
+ const existing=document.querySelector('link[href$="dev-startup.css"]');
+ if(existing){startupCssLink=existing;return existing;}
+ const link=document.createElement('link');
+ link.id='shine-startup-css';link.rel='stylesheet';link.href='./assets/dev-startup.css';
+ document.head.appendChild(link);
+ startupCssLink=link;
+ return link;
+}
+function releaseStartupCss(){
+ startupCssUsers=Math.max(0,startupCssUsers-1);
+ if(startupCssUsers===0&&startupCssLink&&startupCssLink.id==='shine-startup-css'){
+  startupCssLink.remove();startupCssLink=null;
+ }
+}
 const day=()=>{const d=new Date();return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;};
 function theme(config){return config.theme==='system'?(document.documentElement.style.colorScheme|| (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')):config.theme;}
 export function showStartup(snapshot, options = {}) {
@@ -17,13 +35,14 @@ export function showStartup(snapshot, options = {}) {
 }
 function mountStartup(snapshot,{preview=false,onClose}={},mountCinematic){
  running?.finish(true);
+ acquireStartupCss();
  const config=snapshot.config,previousFocus=document.activeElement,host=document.createElement('div');
  host.id='shine-startup';host.dataset.theme=theme(config);host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-label',preview?'ShineAI 启动动画预览':'ShineAI 正在启动');
  const root=document.querySelector('#root'),wasInert=root?.inert;
  if(root)root.inert=true;
  document.body.append(host);
  let stopScene=()=>{};
- try{stopScene=mountCinematic(host,{theme:host.dataset.theme,speed:config.duration==='short'?1.65:1,facts:{...snapshot.facts,music:config.music==='silent'?'SILENT':config.music==='local'?'LOCAL':'STREAM'}},()=>finish());}catch(error){host.remove();if(root)root.inert=wasInert;console.warn('[ShineAI opening]',error);onClose?.();return()=>{};}
+ try{stopScene=mountCinematic(host,{theme:host.dataset.theme,speed:config.duration==='short'?1.65:1,facts:{...snapshot.facts,music:config.music==='silent'?'SILENT':config.music==='local'?'LOCAL':'STREAM'}},()=>finish());}catch(error){host.remove();releaseStartupCss();if(root)root.inert=wasInert;console.warn('[ShineAI opening]',error);onClose?.();return()=>{};}
  const controls=document.createElement('div');controls.className='ss-controls';controls.innerHTML='<div class="ss-audio"><button type="button" data-ss="sound" hidden>开启音乐</button><p></p></div><button type="button" data-ss="skip">跳过 · Esc</button>';host.append(controls);
  const skip=host.querySelector('[data-ss=skip]'),sound=host.querySelector('[data-ss=sound]'),musicNote=host.querySelector('.ss-audio p');
  skip.focus({preventScroll:true});
@@ -34,7 +53,7 @@ function mountStartup(snapshot,{preview=false,onClose}={},mountCinematic){
   document.removeEventListener('keydown',key,true);document.removeEventListener('visibilitychange',visibility);
   if(audio){audioGeneration++;audio.pause();audio.removeAttribute('src');audio.load();audio=null;}
   if(root)root.inert=wasInert;
-  host.remove();if(running?.host===host)running=null;
+  host.remove();releaseStartupCss();if(running?.host===host)running=null;
   if(previousFocus?.isConnected)previousFocus.focus?.({preventScroll:true});onClose?.();
  };
  const finish=(immediate=false)=>{if(finished){if(immediate)cleanup();return;}finished=true;if(!preview)try{localStorage.setItem('shineai-startup:day',day());}catch{}
@@ -63,6 +82,7 @@ function mountStartup(snapshot,{preview=false,onClose}={},mountCinematic){
 }
 export function mountStartupPanel(host){
  if(!host||!bridge)return()=>{};
+ acquireStartupCss();
  host.className='shine-startup-settings';let snapshot,disposed=false,busy=false,closePreview;
  host.innerHTML=`<div class="ss-settings-head"><div><h3>启动动画</h3><p>完整开场：黑幕标识、扫描解码、环形光场与故障揭幕。</p></div><label class="ss-enable"><input type="checkbox" data-key="enabled">启用</label></div>
  <div class="ss-settings-grid"><label>显示频率<select data-key="frequency"><option value="always">每次启动</option><option value="daily">每天首次启动</option></select></label>
@@ -89,7 +109,7 @@ export function mountStartupPanel(host){
  };
  host.addEventListener('change',change);host.addEventListener('input',input);host.addEventListener('click',click);
  bridge.get().then(result=>{if(disposed)return;if(!result.success)throw Error(result.error);snapshot=result;paint();message('已保存到本机');}).catch(e=>message(e.message,true));
- return()=>{disposed=true;host.removeEventListener('change',change);host.removeEventListener('input',input);host.removeEventListener('click',click);closePreview?.();};
+ return()=>{disposed=true;host.removeEventListener('change',change);host.removeEventListener('input',input);host.removeEventListener('click',click);closePreview?.();releaseStartupCss();};
 }
 async function boot(){
  if(!bridge||/^#\/(session-chat-window|butler-float)/.test(location.hash))return;

@@ -25,9 +25,18 @@ fs.mkdirSync(config.userData, { recursive: true });
 process.chdir(root);
 process.env.SHINEAI_USER_DATA_DIR = config.userData;
 process.env.SHINEAI_DEV_USER_DATA_DIR = config.userData;
+if (!process.env.SHINEAI_DEV_BUTLER_DIR) {
+  process.env.SHINEAI_DEV_BUTLER_DIR = path.join(config.userData, 'butler');
+}
+if (!process.env.SHINEAI_DEV_IMAGE_STATE_DIR) {
+  process.env.SHINEAI_DEV_IMAGE_STATE_DIR = path.join(config.userData, 'relay-image-mcp', '_state');
+}
 process.env.MEETING_GATEWAY_PORT = String(config.meetingPort);
 Object.defineProperty(process, 'resourcesPath', { value: config.resources, configurable: true });
 app.name = 'shineai-dev';
+if (typeof app.userAgentFallback === 'string' && app.userAgentFallback) {
+  app.userAgentFallback = app.userAgentFallback.replace(/ shineai[^\s/]*\/\S+/gi, '').replace(/ Electron\/\S+/g, '');
+}
 app.setPath('userData', config.userData);
 app.setPath('sessionData', path.join(config.userData, 'chromium'));
 // The recovered bundle also sets an upstream AppUserModelID. Keep one identity
@@ -70,12 +79,30 @@ if (!app.requestSingleInstanceLock()) { app.quit(); } else {
   require('./extensions/retired-features.cjs').installRetiredFeaturePolicy(ipcMain);
   require('./extensions/session-collaboration.cjs').registerCollaborationSettings(ipcMain, config.userData);
   require('./extensions/transient-stream-recovery.cjs').register(ipcMain);
+  require('./extensions/shadow-checkpoint.cjs').registerShadowCheckpoints({ ipcMain, BrowserWindow: require('electron').BrowserWindow, config });
   require('./index.js');
   registerSchemes([...schemes.values()]);
   protocol.registerSchemesAsPrivileged = registerSchemes;
   // 插件宿主（P0）：只建 ctx 与基础服务并加载 src/main/plugins/*.mjs。
   // 默认不接管任何现有功能；SHINEAI_PLUGINS=0 可整体关闭；失败只记日志，不影响启动。
   const pluginHost = require('./runtime/plugin-host.cjs');
+  // Connect a native confirmation fallback for tool-gate `ask` decisions in live
+  // desktop sessions so Claude balanced/manual modes prompt the user instead of
+  // failing immediately with "approval ui not connected".
+  if (process.env.SHINEAI_DISABLE_APPROVAL_DIALOG !== '1') {
+    try {
+      const approvalChannel = require('./extensions/approval-request.cjs');
+      const { createDialogApprovals } = require('./extensions/web-llm-approval.cjs');
+      const dialogApprovals = createDialogApprovals({ channel: approvalChannel });
+      approvalChannel.setConsumer((payload) => dialogApprovals.emit(null, payload));
+    } catch {}
+  }
   app.whenReady().then(() => pluginHost.startPluginHost({ app, ipc: ipcMain })).catch(error => console.warn('[plugins] host start failed:', error && error.message));
-  app.on('will-quit', () => { pluginHost.stopPluginHost().catch(() => {}); });
+  app.on('will-quit', () => {
+    pluginHost.stopPluginHost().catch(() => {});
+    try { require('./extensions/approval-request.cjs').reset(); } catch {}
+    try { require('./extensions/extension-registry.cjs').disposeAll(); } catch {}
+    try { require('./extensions/claude-sse-proxy.cjs').closeSharedProxy().catch(() => {}); } catch {}
+    try { require('./extensions/image-async-adapter.cjs').shutdown().catch(() => {}); } catch {}
+  });
 }

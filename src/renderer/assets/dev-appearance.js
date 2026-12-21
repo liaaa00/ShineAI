@@ -1,5 +1,5 @@
 // Local background preferences. All filesystem access stays behind the preload.
-import {registerMaterials} from './dev-material.js';
+import {registerMaterials, unregisterMaterials} from './dev-material.js';
 import {applyTextAppearance,defaultText} from './dev-text-appearance.js';
 const bridge = window.development?.appearance;
 let config, media, stage, activeMedia, serial = 0, revision = 0, saveTimer, saveQueue = Promise.resolve();
@@ -38,8 +38,10 @@ function paint() {
   ensureStage();
   const root = document.documentElement, values = config[mode()];
   root.dataset.devBackground = config.enabled && !!activeMedia ? 'on' : 'off';
-  registerMaterials();
-  root.dataset.devMaterial = config.enabled && !!activeMedia && values.transparency > 0 ? 'on' : 'off';
+  const materialOn = config.enabled && !!activeMedia && values.transparency > 0;
+  root.dataset.devMaterial = materialOn ? 'on' : 'off';
+  if (materialOn) registerMaterials();
+  else unregisterMaterials();
   const surface = (100 - values.transparency) / 100;
   root.style.setProperty('--dev-material-scale', surface / 2);
   root.style.setProperty('--dev-floating-opacity', ((1 - (1 - surface) * (1 - surface / 2)) * 100).toFixed(2) + '%');

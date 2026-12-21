@@ -46,6 +46,16 @@ function read(id) {
   // Before showing "unconfirmed after restart", check the saved conversation.
   if (reconcileFromHistory(id, value)) recovered = true;
   ledgers.set(id, value);
+  if (ledgers.size > 200) {
+    for (const [oldId, oldState] of ledgers) {
+      if (oldId === id) continue;
+      const busy = Array.isArray(oldState?.inputs) && oldState.inputs.some(i => waiting.has(i.state));
+      if (!busy) {
+        ledgers.delete(oldId);
+        if (ledgers.size <= 200) break;
+      }
+    }
+  }
   // Persist the recovery transition once; otherwise every app launch rediscovers
   // the same submitted row as a fresh interruption.
   if(recovered)save(value);
@@ -512,33 +522,28 @@ function installManager(manager) {
     // Handed-off SDK input is not withdrawn by clearing the manager queue.
     return clear.call(this,id);
   };
+  const onStatusChange=(id,status)=>{
+    if(!id||['running','starting'].includes(status))return;
+    if(!ledgers.has(id))return;
+    try{
+      const state=read(id);
+      let changed=reconcileFromHistory(id,state);
+      if(settleOrphans(id,Date.now(),{immediate:true}))changed=true;
+      if(changed)save(state);
+    }catch{}
+  };
   if(typeof manager.on==='function'){
-    manager.on('status-change',(id,status)=>{
-      if(!id||['running','starting'].includes(status))return;
-      if(!ledgers.has(id))return;
-      try{
-        const state=read(id);
-        let changed=reconcileFromHistory(id,state);
-        if(settleOrphans(id,Date.now(),{immediate:true}))changed=true;
-        if(changed)save(state);
-      }catch{}
-    });
-  }
-  const emit=manager.emit;
-  if(typeof emit==='function'&&!manager.__shineStatusHook){
-    manager.__shineStatusHook=true;
-    manager.emit=function(event,id,status,...rest){
-      const result=emit.call(this,event,id,status,...rest);
-      if(event==='status-change'&&id&&!['running','starting'].includes(status)&&ledgers.has(id)){
-        try{
-          const state=read(id);
-          let changed=reconcileFromHistory(id,state);
-          if(settleOrphans(id,Date.now(),{immediate:true}))changed=true;
-          if(changed)save(state);
-        }catch{}
-      }
-      return result;
-    };
+    manager.on('status-change',onStatusChange);
+  }else{
+    const emit=manager.emit;
+    if(typeof emit==='function'&&!manager.__shineStatusHook){
+      manager.__shineStatusHook=true;
+      manager.emit=function(event,id,status,...rest){
+        const result=emit.call(this,event,id,status,...rest);
+        if(event==='status-change')onStatusChange(id,status);
+        return result;
+      };
+    }
   }
   const abort=manager.abortSession;
   manager.abortSession=async function(id){
@@ -767,7 +772,9 @@ function register(ipcMain) {
     if(!item||!['failed','interrupted'].includes(item.state))return {success:false,error:'这条消息当前不需要重试'};
     const manager=managers.get(id)||[...managerSet].find(m=>m.sessions.has(id));
     if(!manager)return {success:false,error:'请先恢复此会话再重试'};
-    const adapter=manager.resolveAdapter(manager.sessions.get(id).provider),session=adapter.sessions?.get(id);
+    const sessionMeta=manager.sessions.get(id);
+    if(!sessionMeta)return {success:false,error:'请先恢复此会话再重试'};
+    const adapter=manager.resolveAdapter(sessionMeta.provider),session=adapter?.sessions?.get(id);
     const loopState=session?.agentLoop?.getState();
     if(loopState&&!['idle','turn_complete','error','aborted'].includes(loopState))return {success:false,error:'模型仍在处理或自动重试，请稍后再试'};
     if(session?.agentLoop&&session.contextManager){

@@ -1,89 +1,40 @@
 'use strict';
 
-// Preloaded into the bundled @anthropic-ai/claude-agent-sdk Node child process.
-// Repairs third-party Anthropic-compatible /v1/messages SSE streams that
-// concatenate multiple JSON objects into one tool_use block's input_json_delta
-// (e.g. `{"file_path":"a.md"}{"file_path":"b.md"}`), splitting them into
-// valid separate tool_use blocks so Claude CLI does not fail with
-// `InputValidationError: ... could not be parsed as JSON`.
+// Repairs third-party Anthropic-compatible /v1/messages SSE streams that:
+// 1. Concatenate multiple JSON objects into one tool_use block's input_json_delta
+//    (e.g. `{"file_path":"a.md"}{"file_path":"b.md"}` or parallel `Write` calls).
+// 2. Prepend/append spurious empty `{}` objects (e.g. `{}{"query":"..."}`).
+// 3. Emit raw unescaped control characters (newline/tab/CR) inside JSON string values.
+// 4. Reuse a content_block index without emitting `content_block_stop` first.
+//
+// Used both by the legacy JS CLI fetch preload shim AND by `claude-sse-proxy.cjs`
+// (which works with the native `claude.exe` binary in `@anthropic-ai/claude-agent-sdk >= 0.3.x`).
+
+const {
+  findCompleteJsonEnd,
+  splitConcatenatedJsonObjects,
+  repairMalformedJsonString,
+  isEmptyJsonObject,
+  isTrailingJsonNoise,
+  resolveToolUsePayloads,
+} = require('./tool-json-repair.cjs');
 
 function isMessagesUrl(input) {
   try {
     const raw = typeof input === 'string' ? input : input?.url;
     if (!raw) return false;
-    return /\/v1\/messages$/i.test(new URL(raw).pathname);
+    return /\/(?:v1\/)?messages\/?$/i.test(new URL(raw).pathname);
   } catch {
     return false;
   }
 }
 
-// Find the index right after the first complete top-level JSON object/array in `str`,
-// or -1 if the first object is still incomplete or invalid.
-function findCompleteJsonEnd(str) {
-  let i = 0;
-  while (i < str.length && /\s/.test(str[i])) i++;
-  if (i >= str.length) return -1;
-  const open = str[i];
-  if (open !== '{' && open !== '[') return -1;
-  const close = open === '{' ? '}' : ']';
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (; i < str.length; i++) {
-    const ch = str[i];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-    } else if (ch === open) {
-      depth++;
-    } else if (ch === close) {
-      depth--;
-      if (depth === 0) return i + 1;
-    }
-  }
-  return -1;
-}
-
-function splitConcatenatedJsonObjects(buffer) {
-  const objects = [];
-  let rest = buffer;
-  while (true) {
-    const end = findCompleteJsonEnd(rest);
-    if (end === -1) break;
-    const head = rest.slice(0, end).trim();
-    const tail = rest.slice(end);
-    // Only split if there is non-whitespace after this complete JSON object,
-    // indicating a concatenated second object rather than a normal single object.
-    if (!/\S/.test(tail)) {
-      return { objects: objects.length ? [...objects, head] : null, remainder: '' };
-    }
-    try {
-      JSON.parse(head);
-    } catch {
-      return { objects: null, remainder: buffer };
-    }
-    objects.push(head);
-    rest = tail;
-  }
-  if (objects.length > 0) {
-    return { objects, remainder: rest };
-  }
-  return { objects: null, remainder: buffer };
-}
-
 class AnthropicToolJsonSseRepairer {
-  constructor() {
+  constructor(options = {}) {
     this.indexOffset = 0;
-    this.blocks = new Map(); // origIndex -> { isToolUse, id, name, partialJson, splitCount, outIndex }
+    this.blocks = new Map(); // origIndex -> block state
+    this.onRepair = typeof options.onRepair === 'function' ? options.onRepair : null;
+    this.onUnrepairable = typeof options.onUnrepairable === 'function' ? options.onUnrepairable : null;
   }
 
   _outIndex(origIndex) {
@@ -93,6 +44,155 @@ class AnthropicToolJsonSseRepairer {
 
   _formatEvent(eventName, payload) {
     return `event: ${eventName || payload.type}\ndata: ${JSON.stringify(payload)}\n\n`;
+  }
+
+  hasOpenBufferedToolBlock() {
+    for (const block of this.blocks.values()) {
+      if (block.isToolUse && !block.closed) return true;
+    }
+    return false;
+  }
+
+  _closeToolBlock(block) {
+    if (!block || !block.isToolUse || block.closed) return '';
+    block.closed = true;
+
+    let out = '';
+    const raw = block.partialJson;
+    if (!raw.trim()) {
+      if (block.seedInput) {
+        out += this._formatEvent('content_block_delta', {
+          type: 'content_block_delta',
+          index: block.outIndex,
+          delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.seedInput) },
+        });
+      }
+      out += this._formatEvent('content_block_stop', {
+        type: 'content_block_stop',
+        index: block.outIndex,
+      });
+      return out;
+    }
+
+    let resolved = resolveToolUsePayloads(raw);
+    if (!resolved.payloads) {
+      // If a relay concatenated one or more complete tool calls followed by a truncated tail,
+      // rescue the complete objects onto their own blocks and isolate the truncated tail onto
+      // a trailing block so only the incomplete call needs a retry.
+      const repairedForSplit = repairMalformedJsonString(raw) || raw;
+      const partialSplit = splitConcatenatedJsonObjects(repairedForSplit);
+      const rescued = (partialSplit.objects || []).filter((o) => !isEmptyJsonObject(o));
+      if (rescued.length > 0 && partialSplit.remainder && /\S/.test(partialSplit.remainder)) {
+        const remTrim = partialSplit.remainder.trim();
+        const strippedEmpty = (partialSplit.objects || []).length - rescued.length;
+        if (isTrailingJsonNoise(remTrim)) {
+          resolved = {
+            payloads: rescued,
+            repaired: true,
+            reason: 'partial_split_dropped_noise',
+            strippedEmpty,
+          };
+        } else if (remTrim.startsWith('{')) {
+          resolved = {
+            payloads: [...rescued, remTrim],
+            repaired: true,
+            reason: 'partial_split_rescue',
+            strippedEmpty,
+          };
+        } else {
+          // Stray trailing non-JSON tag/text (e.g. `</tool_call>`) after complete tool object(s):
+          // drop it instead of spawning a phantom broken second tool_use block.
+          resolved = {
+            payloads: rescued,
+            repaired: true,
+            reason: 'partial_split_dropped_junk',
+            strippedEmpty,
+          };
+        }
+      }
+    }
+    if (!resolved.payloads) {
+      if (this.onUnrepairable) {
+        try {
+          this.onUnrepairable({
+            toolName: block.name,
+            toolId: block.id,
+            originalLen: raw.length,
+            tail: raw.slice(-160),
+            error: resolved.error || 'JSON parse failed',
+            likelyTruncated: Boolean(resolved.likelyTruncated),
+          });
+        } catch {}
+      }
+      out += this._formatEvent('content_block_delta', {
+        type: 'content_block_delta',
+        index: block.outIndex,
+        delta: { type: 'input_json_delta', partial_json: raw },
+      });
+      out += this._formatEvent('content_block_stop', {
+        type: 'content_block_stop',
+        index: block.outIndex,
+      });
+      return out;
+    }
+
+    if (resolved.repaired && this.onRepair) {
+      try {
+        this.onRepair({
+          toolName: block.name,
+          toolId: block.id,
+          originalLen: raw.length,
+          splitCount: resolved.payloads.length,
+          strippedEmpty: resolved.strippedEmpty || 0,
+          reason: resolved.reason,
+        });
+      } catch {}
+    }
+
+    // First object emits onto the already-started block.
+    out += this._formatEvent('content_block_delta', {
+      type: 'content_block_delta',
+      index: block.outIndex,
+      delta: { type: 'input_json_delta', partial_json: resolved.payloads[0] },
+    });
+    out += this._formatEvent('content_block_stop', {
+      type: 'content_block_stop',
+      index: block.outIndex,
+    });
+
+    // Any additional split objects get fresh tool_use blocks with shifted indices.
+    for (let k = 1; k < resolved.payloads.length; k++) {
+      this.indexOffset += 1;
+      block.splitCount += 1;
+      block.outIndex += 1;
+      const newId = `${block.id}_s${block.splitCount}`;
+      out += this._formatEvent('content_block_start', {
+        type: 'content_block_start',
+        index: block.outIndex,
+        content_block: { type: 'tool_use', id: newId, name: block.name, input: {} },
+      });
+      out += this._formatEvent('content_block_delta', {
+        type: 'content_block_delta',
+        index: block.outIndex,
+        delta: { type: 'input_json_delta', partial_json: resolved.payloads[k] },
+      });
+      out += this._formatEvent('content_block_stop', {
+        type: 'content_block_stop',
+        index: block.outIndex,
+      });
+    }
+
+    return out;
+  }
+
+  flushOpenBlocks() {
+    let out = '';
+    for (const block of this.blocks.values()) {
+      if (block.isToolUse && !block.closed) {
+        out += this._closeToolBlock(block);
+      }
+    }
+    return out;
   }
 
   processEvent(eventName, rawData) {
@@ -109,21 +209,40 @@ class AnthropicToolJsonSseRepairer {
     const type = payload?.type;
     if (type === 'content_block_start' && typeof payload.index === 'number') {
       const origIndex = payload.index;
+      let prefix = '';
+      // Some relays reuse an index without sending content_block_stop first.
+      const prev = this.blocks.get(origIndex);
+      if (prev && prev.isToolUse && !prev.closed) {
+        prefix += this._closeToolBlock(prev);
+        this.indexOffset += 1;
+      }
+
       const outIndex = origIndex + this.indexOffset;
       const cb = payload.content_block;
       const isToolUse = cb?.type === 'tool_use';
+      let seedInput = null;
+      let emittedCb = cb;
+      if (isToolUse && cb.input && typeof cb.input === 'object' && Object.keys(cb.input).length > 0) {
+        seedInput = cb.input;
+        emittedCb = { ...cb, input: {} };
+      }
+
       this.blocks.set(origIndex, {
         isToolUse,
         id: cb?.id || `toolu_split_${origIndex}`,
         name: cb?.name || 'Read',
         partialJson: '',
+        seedInput,
         splitCount: 0,
-        outIndex
+        outIndex,
+        closed: false,
       });
-      if (outIndex !== origIndex) {
-        payload = { ...payload, index: outIndex };
-      }
-      return this._formatEvent(eventName || type, payload);
+
+      const nextPayload =
+        outIndex !== origIndex || emittedCb !== cb
+          ? { ...payload, index: outIndex, content_block: emittedCb }
+          : payload;
+      return prefix + this._formatEvent(eventName || type, nextPayload);
     }
 
     if (type === 'content_block_delta' && typeof payload.index === 'number') {
@@ -136,94 +255,34 @@ class AnthropicToolJsonSseRepairer {
       }
 
       const chunk = typeof payload.delta.partial_json === 'string' ? payload.delta.partial_json : '';
-      const combined = block.partialJson + chunk;
-      const split = splitConcatenatedJsonObjects(combined);
-
-      if (!split.objects) {
-        block.partialJson = combined;
-        const outIndex = block.outIndex;
-        if (outIndex !== origIndex) payload = { ...payload, index: outIndex };
-        return this._formatEvent(eventName || type, payload);
-      }
-
-      // We detected concatenated JSON objects like `{"file_path":"a"}{"file_path":"b"}`!
-      let out = '';
-      // Replace current block's remaining delta with the tail of the first object
-      const firstObj = split.objects[0];
-      const alreadySentLen = block.partialJson.length;
-      const firstSuffix = firstObj.slice(Math.min(alreadySentLen, firstObj.length));
-      if (firstSuffix) {
-        out += this._formatEvent('content_block_delta', {
-          type: 'content_block_delta',
-          index: block.outIndex,
-          delta: { type: 'input_json_delta', partial_json: firstSuffix }
-        });
-      }
-      // Close the first tool_use block
-      out += this._formatEvent('content_block_stop', {
-        type: 'content_block_stop',
-        index: block.outIndex
-      });
-
-      // Emit each subsequent complete object as its own tool_use block
-      for (let k = 1; k < split.objects.length; k++) {
-        this.indexOffset += 1;
-        block.splitCount += 1;
-        block.outIndex += 1;
-        const newId = `${block.id}_s${block.splitCount}`;
-        out += this._formatEvent('content_block_start', {
-          type: 'content_block_start',
-          index: block.outIndex,
-          content_block: { type: 'tool_use', id: newId, name: block.name, input: {} }
-        });
-        out += this._formatEvent('content_block_delta', {
-          type: 'content_block_delta',
-          index: block.outIndex,
-          delta: { type: 'input_json_delta', partial_json: split.objects[k] }
-        });
-        if (k < split.objects.length - 1 || /\S/.test(split.remainder)) {
-          out += this._formatEvent('content_block_stop', {
-            type: 'content_block_stop',
-            index: block.outIndex
-          });
-        }
-      }
-
-      if (/\S/.test(split.remainder)) {
-        this.indexOffset += 1;
-        block.splitCount += 1;
-        block.outIndex += 1;
-        const newId = `${block.id}_s${block.splitCount}`;
-        out += this._formatEvent('content_block_start', {
-          type: 'content_block_start',
-          index: block.outIndex,
-          content_block: { type: 'tool_use', id: newId, name: block.name, input: {} }
-        });
-        out += this._formatEvent('content_block_delta', {
-          type: 'content_block_delta',
-          index: block.outIndex,
-          delta: { type: 'input_json_delta', partial_json: split.remainder.trimStart() }
-        });
-        block.partialJson = split.remainder.trimStart();
-      } else {
-        block.partialJson = split.objects[split.objects.length - 1];
-      }
-      return out;
+      block.partialJson += chunk;
+      // Hold tool_use JSON deltas until content_block_stop so leading `{}` or
+      // multi-chunk concatenated objects can be repaired cleanly before emission.
+      return '';
     }
 
     if (type === 'content_block_stop' && typeof payload.index === 'number') {
       const origIndex = payload.index;
+      const block = this.blocks.get(origIndex);
+      if (block && block.isToolUse) {
+        return this._closeToolBlock(block);
+      }
       const outIndex = this._outIndex(origIndex);
       if (outIndex !== origIndex) payload = { ...payload, index: outIndex };
       return this._formatEvent(eventName || type, payload);
+    }
+
+    if (type === 'message_delta' || type === 'message_stop') {
+      const prefix = this.flushOpenBlocks();
+      return prefix + this._formatEvent(eventName || type, payload);
     }
 
     return this._formatEvent(eventName || type, payload);
   }
 }
 
-function createSseRepairTransformStream() {
-  const repairer = new AnthropicToolJsonSseRepairer();
+function createSseRepairTransformStream(options = {}) {
+  const repairer = new AnthropicToolJsonSseRepairer(options);
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let textBuffer = '';
@@ -246,7 +305,7 @@ function createSseRepairTransformStream() {
         continue;
       }
       const repaired = repairer.processEvent(eventName, dataLines.join('\n'));
-      controller.enqueue(encoder.encode(repaired));
+      if (repaired) controller.enqueue(encoder.encode(repaired));
     }
   }
 
@@ -258,10 +317,12 @@ function createSseRepairTransformStream() {
     flush(controller) {
       textBuffer += decoder.decode();
       drainCompleteEvents(controller);
+      const pending = repairer.flushOpenBlocks();
+      if (pending) controller.enqueue(encoder.encode(pending));
       if (textBuffer.trim()) {
         controller.enqueue(encoder.encode(textBuffer));
       }
-    }
+    },
   });
 }
 
@@ -282,7 +343,7 @@ function installToolJsonSseShim(host = globalThis) {
         return new Response(transformedBody, {
           status: response.status,
           statusText: response.statusText,
-          headers: response.headers
+          headers: response.headers,
         });
       }
     } catch {
@@ -294,11 +355,18 @@ function installToolJsonSseShim(host = globalThis) {
   host.fetch = wrapped;
 }
 
-if (typeof globalThis.fetch === 'function') installToolJsonSseShim(globalThis);
+// Only auto-patch globalThis.fetch when explicitly preloaded into a child Node CLI process
+// via `-r .../claude-tool-json-shim.cjs` with SHINEAI_PRELOAD_TOOL_JSON_SHIM=1; never mutate
+// the Electron main process's globalThis.fetch merely from `require()`.
+if (process.env.SHINEAI_PRELOAD_TOOL_JSON_SHIM === '1' && typeof globalThis.fetch === 'function') {
+  installToolJsonSseShim(globalThis);
+}
 
 module.exports = {
   AnthropicToolJsonSseRepairer,
   splitConcatenatedJsonObjects,
+  repairMalformedJsonString,
+  resolveToolUsePayloads,
   createSseRepairTransformStream,
-  installToolJsonSseShim
+  installToolJsonSseShim,
 };

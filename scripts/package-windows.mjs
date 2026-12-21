@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { prepareExtractor } from './packaging/nsis-extractor.mjs';
+import { prepareExtractor, enableDirectUninstallerExtraction } from './packaging/nsis-extractor.mjs';
 import { brandWindowsExecutable } from './packaging/windows-brand.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -141,6 +141,11 @@ else if (!reusePayload) { fs.unlinkSync(cachedArchive); fs.linkSync(archive, cac
 const nsisRuntime = requireTool('app-builder-lib/out/targets/nsis/nsisUtil.js');
 if (typeof nsisRuntime.nsisTemplatesDir !== 'string') throw new Error('Unsupported NSIS tool layout');
 nsisRuntime.nsisTemplatesDir = prepareExtractor(root, toolRoot, requireTool('7zip-bin').path7za);
+enableDirectUninstallerExtraction(
+  requireTool,
+  path.join(output, `ShineAI-${metadata.version}-windows-x64-setup.exe`),
+  path.join(output, `__uninstaller-nsis-${metadata.name}.exe`),
+);
 const files = await build({
   publish: 'never',
   projectDir: root, prepackaged: stage, targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64),

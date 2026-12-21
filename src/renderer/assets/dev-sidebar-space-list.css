@@ -27,7 +27,7 @@
 }
 
 /* ---- WorkBuddy 风格：空间 → 会话两级平铺列表 ---- */
-[data-shine-space-heading] h2 { font-size: 14px; font-weight: 640; }
+[data-shine-space-heading] h2 { font-size: 13px; font-weight: 500; }
 [data-tour="session-list"] [data-shine-space-group] + [data-shine-space-group] { margin-top: 8px; }
 
 /* 空间标题：只显示文件夹名，路径在悬停提示里 */
@@ -35,21 +35,21 @@
 .shine-space-header:hover { background-color: color-mix(in srgb, var(--color-bg-hover) 60%, transparent); }
 .shine-space-header > button + button:hover { background-color: transparent; }
 .shine-space-header > button + button > svg:first-child { color: var(--color-text-secondary); }
-.shine-space-header > button + button > div.flex-col > span:first-child { font-size: 13.5px; line-height: 20px; font-weight: 600; }
+.shine-space-header > button + button > div.flex-col > span:first-child { font-size: 13px; line-height: 20px; font-weight: 500; }
 .shine-space-header > button + button > div.flex-col > span + span { display: none; }
 
 /* 会话与文件夹名对齐 */
 .shine-space-body { padding-left: 0; padding-right: 0; }
-[data-shine-space-list] { padding-left: 1.75rem; }
+[data-shine-space-list] { padding-left: 1.15rem; }
 .shine-space-session-row [draggable] {
   min-height: 34px;
   display: flex;
   align-items: center;
   border-radius: 9px;
-  padding: 4px 9px;
+  padding: 4px 7px;
 }
 .shine-space-session-row [draggable] > div:last-child { width: 100%; }
-.shine-space-session-row .text-ui { font-size: 13.5px; line-height: 1.42; font-weight: 450; }
+.shine-space-session-row .text-ui { font-size: 13px; line-height: 1.42; font-weight: 400; }
 
 /* 选中：浅蓝底 + 左侧蓝色短条 */
 .shine-space-session-row [draggable] > .absolute.w-1 {
@@ -159,7 +159,72 @@ html:not([data-dev-material="on"]) [data-tour="session-list"] [data-appearance-s
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: var(--shine-bg-hover, rgba(15, 23, 42, 0.045)) !important; }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] > .absolute.w-1 { display: none; }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] { box-shadow: none !important; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 580; color: #12151b; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 500; color: #1f2328; }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: #475467; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #12151b; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #1f2328; }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: #667085; }
+
+/* ---- 子 Agent 列表精简展示：去冗余前缀、弱化已完成标签、限高可滚动 ---- */
+.shine-subagent-tree {
+  margin-left: 0.65rem;
+}
+.shine-subagent-branch {
+  padding-left: 0.5rem;
+  border-left: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+  margin-top: 2px;
+}
+.shine-subagent-scroll {
+  max-height: 236px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 2px;
+}
+.shine-subagent-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.shine-subagent-row:hover {
+  background-color: color-mix(in srgb, var(--color-bg-hover) 68%, transparent);
+  color: var(--color-text-primary);
+}
+.shine-subagent-row[data-selected="true"] {
+  background-color: var(--wbs-selected, var(--shine-bg-active-row, var(--color-bg-hover)));
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+.shine-subagent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.shine-subagent-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 2px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.shine-subagent-more:hover {
+  background-color: color-mix(in srgb, var(--color-bg-hover) 55%, transparent);
+  color: var(--color-text-primary);
+}
+[data-shine-agent-badge="true"] {
+  font-variant-numeric: tabular-nums;
+  padding: 1px 4px;
+  font-size: 10.5px;
+  line-height: 1.2;
+}

@@ -14,13 +14,22 @@ const richComposerJs = fs.readFileSync(new URL('../src/renderer/assets/dev-rich-
 const runningInputJs = fs.readFileSync(new URL('../src/renderer/assets/dev-running-input.mjs', import.meta.url), 'utf8');
 const rendererJs = fs.readFileSync(new URL('../src/renderer/assets/index-0LVJEr5c.js', import.meta.url), 'utf8');
 
+const polishCss = fs.readFileSync(new URL('../src/renderer/assets/dev-design-polish.css', import.meta.url), 'utf8');
+
 test('dev-chat-reading.css keeps balanced desktop typography and covers rich composer editor', () => {
   assert.match(readingCss, /--wbr-max:\s*840px;/);
-  assert.match(readingCss, /--wbr-body-size:\s*calc\(var\(--font-size-base,\s*14px\)\s*\*\s*14\.5\s*\/\s*14\)/);
+  assert.match(readingCss, /--wbr-body-size:\s*calc\(var\(--font-size-base,\s*14px\)\s*\*\s*14\s*\/\s*14\)/);
   assert.match(readingCss, /\[data-shine-composer\]\s*:is\(textarea,\s*\[data-shine-composer-editor\]\)/);
   assert.match(readingCss, /\.text-caption\s*\{[^}]*11\.5\s*\/\s*14/);
   assert.match(readingCss, /\.text-tiny\s*\{[^}]*11\s*\/\s*14/);
   assert.match(readingCss, /\.text-micro\s*\{[^}]*10\.5px/);
+  for (const sheet of [readingCss, polishCss]) {
+    const stack = sheet.match(/--shine-font-sans:\s*([^;]+);/)?.[1] || '';
+    const segoeIdx = stack.indexOf('Segoe UI Variable');
+    const yaheiIdx = stack.indexOf('Microsoft YaHei');
+    assert.ok(segoeIdx !== -1 && yaheiIdx !== -1 && segoeIdx < yaheiIdx, 'Latin Segoe UI Variable must precede Microsoft YaHei so English/digits stay crisp on Windows');
+  }
+  assert.doesNotMatch(polishCss, /body\s*\{[^}]*letter-spacing:\s*-0\.005em/);
 });
 
 test('dev-desktop-shell.css hides secondary header details, calibrates rail, and fixes narrow browser toolbar', () => {

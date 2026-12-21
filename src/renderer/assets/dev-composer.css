@@ -822,3 +822,138 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
   flex-shrink: 0;
 }
 
+/* Composer send/newline shortcut switcher (Enter vs Ctrl+Enter) */
+[data-composer-actions] .shine-send-mode-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+[data-composer-actions] button.shine-send-mode-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px !important;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+[data-composer-actions] button.shine-send-mode-trigger:hover:not(:disabled),
+[data-composer-actions] button.shine-send-mode-trigger[aria-expanded="true"] {
+  background: var(--shine-bg-hover, var(--color-bg-hover));
+  color: var(--color-text-primary);
+}
+
+[data-composer-actions] button.shine-send-mode-trigger.is-ctrl-enter {
+  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+  border-color: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+}
+
+[data-composer-actions] button.shine-send-mode-trigger.is-ctrl-enter:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+  color: var(--color-text-primary);
+}
+
+[data-composer-actions] button.shine-send-mode-trigger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.shine-send-mode-badge {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.shine-send-mode-caret {
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.shine-send-mode-menu {
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--shine-border-popover, var(--color-border));
+  background: var(--shine-bg-elevated, var(--color-bg-secondary));
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+}
+
+.dark .shine-send-mode-menu {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.shine-send-mode-header {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.shine-send-mode-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--color-text-primary);
+  transition: background-color 110ms ease;
+}
+
+.shine-send-mode-item:hover {
+  background: var(--shine-bg-hover, var(--color-bg-hover));
+}
+
+.shine-send-mode-item.is-active {
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+}
+
+.shine-send-mode-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shine-send-mode-item-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--color-text-primary);
+}
+
+.shine-send-mode-item-desc {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--color-text-muted);
+}
+
+.shine-send-mode-check {
+  color: var(--color-text-primary);
+  flex-shrink: 0;
+}
+
+.shine-send-mode-check-spacer {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+

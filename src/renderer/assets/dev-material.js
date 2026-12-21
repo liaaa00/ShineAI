@@ -1,9 +1,9 @@
 // Adapt the actual CSS rules, including lazy stylesheets and interaction states.
 // Keep the original theme palette and inline styles intact for native consumers.
-import {registerOcclusion} from './dev-occlusion.js';
+import {registerOcclusion, unregisterOcclusion} from './dev-occlusion.js';
 const scope = 'html[data-dev-material="on"]';
 const excluded = ':not([data-appearance-surface]):not([data-shine-floating]):not([data-shine-composer-popover]):not(.shine-agent-list):not([role="menu"]):not([role="listbox"]):not([role="img"]):not([role="progressbar"]):not(.cn-dot):not(.cn-last):not(#dev-background):not(.dev-background-mask):not(.dev-background-content):not(.dev-preview-picture):not(.dev-preview-mask):not(#dev-edition-banner):not(img):not(video):not(canvas):not(svg)';
-let sheet, scheduled = false;
+let sheet, scheduled = false, headObserver = null, bodyObserver = null, onHeadLoad = null;
 const inline = new WeakMap();
 const mix = color => `color-mix(in srgb, ${color} calc(var(--dev-material-scale) * 100%), transparent)`;
 function matchingParen(text, start) {
@@ -148,13 +148,16 @@ export function registerMaterials() {
   registerOcclusion();
   sheet = document.createElement('style'); sheet.id = 'dev-glass-material';
   document.head.append(sheet); rebuild();
-  new MutationObserver(records => {
+  headObserver = new MutationObserver(records => {
+    if (!sheet) return;
     if (records.some(record => record.target !== sheet && !sheet.contains(record.target) &&
       (record.type === 'attributes' || record.type === 'characterData' || [...record.addedNodes, ...record.removedNodes].some(node => node !== sheet)))) schedule();
-  }).observe(document.head, {childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['media','disabled','href','rel']});
-  document.head.addEventListener('load', event => { if (event.target.tagName === 'LINK') schedule(); }, true);
+  });
+  headObserver.observe(document.head, {childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['media','disabled','href','rel']});
+  onHeadLoad = event => { if (event.target.tagName === 'LINK') schedule(); };
+  document.head.addEventListener('load', onHeadLoad, true);
   document.body.querySelectorAll('[style]').forEach(adaptInline);
-  new MutationObserver(records => {
+  bodyObserver = new MutationObserver(records => {
     for (const record of records) {
       if (record.type === 'attributes') {
         if (withoutInternalStyleVars(record.oldValue) === withoutInternalStyleVars(record.target?.getAttribute?.('style'))) continue;
@@ -166,5 +169,14 @@ export function registerMaterials() {
         if (node.childElementCount > 0) node.querySelectorAll('[style]').forEach(adaptInline);
       }
     }
-  }).observe(document.body, {childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['style']});
+  });
+  bodyObserver.observe(document.body, {childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['style']});
+}
+export function unregisterMaterials() {
+  scheduled = false;
+  headObserver?.disconnect(); headObserver = null;
+  bodyObserver?.disconnect(); bodyObserver = null;
+  if (onHeadLoad) { document.head.removeEventListener('load', onHeadLoad, true); onHeadLoad = null; }
+  if (sheet) { sheet.remove(); sheet = null; }
+  unregisterOcclusion();
 }

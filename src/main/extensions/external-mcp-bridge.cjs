@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { getBridgeToken } = require('./bridge-auth.cjs');
 
 const DISCOVERY_FILENAME = 'external-mcp-bridge.json';
 
@@ -25,13 +26,14 @@ function resolveLauncherPath(baseDir = __dirname) {
   return candidate;
 }
 
-function buildBridgeRecord({ userDataDir, bridgePort, execPath = process.execPath, pid = process.pid }) {
+function buildBridgeRecord({ userDataDir, bridgePort, bridgeToken = getBridgeToken(), execPath = process.execPath, pid = process.pid }) {
   const launcherPath = resolveLauncherPath();
   const agentMcpServerPath = resolveAgentMcpServerPath();
   return {
     version: 1,
     pid,
     bridgePort,
+    bridgeToken,
     userDataDir,
     execPath,
     launcherPath,
@@ -45,15 +47,15 @@ function buildBridgeRecord({ userDataDir, bridgePort, execPath = process.execPat
   };
 }
 
-function install({ userDataDir, bridgePort, execPath = process.execPath } = {}) {
+function install({ userDataDir, bridgePort, bridgeToken = getBridgeToken(), execPath = process.execPath } = {}) {
   if (!userDataDir || !Number.isInteger(bridgePort) || bridgePort <= 0) {
     return { installed: false, dispose: () => {} };
   }
   const filePath = path.join(userDataDir, DISCOVERY_FILENAME);
-  const record = buildBridgeRecord({ userDataDir, bridgePort, execPath });
+  const record = buildBridgeRecord({ userDataDir, bridgePort, bridgeToken, execPath });
   try {
     fs.mkdirSync(userDataDir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(record, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(filePath, JSON.stringify(record, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
   } catch (err) {
     console.warn('[external-mcp-bridge] Failed to write discovery file:', err?.message || err);
     return { installed: false, dispose: () => {} };

@@ -278,6 +278,54 @@ test('WebLlmAdapter exposes a permission handler so file baselines are captured 
   assert.equal((await check('Bash', { command: 'npm install x' })).behavior, 'ask');
 });
 
+test('WebLlmAdapter emits error only via error event (not duplicate conversation-message)', async () => {
+  const store = {
+    enabled: true,
+    riskAcknowledgedAt: '2026-01-01T00:00:00Z',
+    sites: [{ id: 'gemini', name: 'Gemini', url: 'https://gemini.google.com/app', enabled: true, isDefault: true }],
+  };
+  const adapter = new WebLlmAdapter({
+    getRuntime: () => ({
+      storePath: 'dummy.json',
+      ensurePort: async () => 9222,
+      presets: {
+        DEFAULT_MAX_CHARS: 50000,
+        readStore: () => store,
+        pickDefaultSite: (s) => s.sites[0],
+        withPresetDefaults: (_p, site) => site,
+        assertLength: () => {},
+        askSite: async () => {
+          throw new Error('Gemini 未登录。');
+        },
+      },
+    }),
+  });
+
+  const convMessages = [];
+  const errorEvents = [];
+  const statuses = [];
+  adapter.on('conversation-message', (_sid, msg) => convMessages.push(msg));
+  adapter.on('event', (ev) => {
+    if (ev.type === 'error') errorEvents.push(ev);
+  });
+  adapter.on('status-change', (_sid, st) => statuses.push(st));
+
+  await adapter.startSession('err-session', { model: 'gemini', initialPrompt: '你好' });
+
+  assert.equal(errorEvents.length, 1);
+  assert.equal(errorEvents[0].data.text, '❌ Gemini 未登录。');
+  assert.equal(
+    convMessages.filter((m) => m.role === 'system').length,
+    0,
+    'adapter must not emit a duplicate system conversation-message alongside error event',
+  );
+  assert.equal(
+    adapter.getConversation('err-session').filter((m) => m.role === 'system').length,
+    1,
+  );
+  assert.equal(statuses[statuses.length - 1], 'waiting_input');
+});
+
 test('main/index.js registers web-llm adapter type, availability check, and test handler', () => {
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf8');
   assert.ok(mainSrc.includes('case "web-llm":return "web-llm"===a02;'));

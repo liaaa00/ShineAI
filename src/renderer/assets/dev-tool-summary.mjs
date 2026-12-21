@@ -9,10 +9,10 @@ const FILE_FIELDS = ['filePath', 'file_path', 'path', 'notebook_path', 'target_f
 // action：单条有目标；noObject：单条无目标。
 const TOOL_SPECS = [
   { aliases: ['read_file', 'Read', 'read-file', 'shineai_read_file', 'read_document', 'read_attachment'], category: 'file_read', group: 'read', action: '读取', noObject: '查看相关文件', fields: FILE_FIELDS },
-  { aliases: ['write_to_file', 'Write', 'write-file', 'write_file', 'shineai_write_file', 'create_file'], category: 'file_write', group: 'modify', action: '写入', noObject: '写入文件', fields: FILE_FIELDS },
-  { aliases: ['replace_in_file', 'Edit', 'MultiEdit', 'edit-file', 'edit_file', 'apply_patch', 'apply_diff', 'shineai_edit_file', 'multi_edit', 'NotebookEdit', 'ReplaceFile', 'IDEReplaceFile', 'update_file'], category: 'file_edit', group: 'modify', action: '修改', noObject: '修改文件', fields: FILE_FIELDS },
+  { aliases: ['write_to_file', 'Write', 'write-file', 'write_file', 'shineai_write_file', 'shineai_create_file', 'spectrai_write_file', 'spectrai_create_file', 'create_file'], category: 'file_write', group: 'modify', action: '写入', noObject: '写入文件', fields: FILE_FIELDS },
+  { aliases: ['replace_in_file', 'Edit', 'MultiEdit', 'edit-file', 'edit_file', 'apply_patch', 'apply_diff', 'shineai_edit_file', 'spectrai_edit_file', 'multi_edit', 'NotebookEdit', 'ReplaceFile', 'IDEReplaceFile', 'update_file'], category: 'file_edit', group: 'modify', action: '修改', noObject: '修改文件', fields: FILE_FIELDS },
   { aliases: ['append_to_file', 'append-to-file', 'NotebookWrite'], category: 'file_append', group: 'modify', action: '追加内容到', noObject: '追加文件内容', fields: FILE_FIELDS },
-  { aliases: ['delete_files', 'delete_file', 'delete-files', 'remove_file'], category: 'file_delete', group: 'modify', action: '删除', noObject: '删除文件', fields: ['target_file', 'filePath', 'file_path', 'path', 'file'] },
+  { aliases: ['delete_files', 'delete_file', 'delete-files', 'remove_file', 'shineai_delete_file', 'spectrai_delete_file'], category: 'file_delete', group: 'modify', action: '删除', noObject: '删除文件', fields: ['target_file', 'filePath', 'file_path', 'path', 'file'] },
   { aliases: ['list_dir', 'LS', 'list-dir', 'list_files', 'list-files', 'list_directory'], category: 'dir_list', group: 'read', action: '查看文件列表', noObject: '查看文件列表', fields: ['target_directory', 'root', 'path'] },
   { aliases: ['search_file', 'Glob', 'search-file', 'search_files', 'find', 'find_files'], category: 'file_search', group: 'search', action: '搜索文件', noObject: '搜索相关文件', fields: ['pattern', 'query', 'key', 'directory'] },
   { aliases: ['search_content', 'Grep', 'search-content', 'rg', 'search', 'search_file_content', 'RgSearchContent'], category: 'content_search', group: 'search', action: '搜索代码', noObject: '搜索相关代码', fields: ['pattern', 'query', 'key', 'directory'] },
@@ -95,13 +95,39 @@ export function describeTool(toolName, toolInput) {
 }
 
 function operationName(op) { return op?.toolUse?.toolName || op?.result?.toolName || op?.liveResult?.toolName || op?.toolName || op?.name || ''; }
+const parsedStringCache = new Map();
+const opInputCache = new WeakMap();
+const opInputKeyCache = new WeakMap();
 export function parseStepInput(input) {
   if (typeof input === 'string') {
-    try { input = JSON.parse(input); } catch { return {}; }
+    if (parsedStringCache.has(input)) return parsedStringCache.get(input);
+    let parsed;
+    try { parsed = JSON.parse(input); } catch { parsed = {}; }
+    const result = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    if (parsedStringCache.size >= 512) parsedStringCache.delete(parsedStringCache.keys().next().value);
+    parsedStringCache.set(input, result);
+    return result;
   }
   return input && typeof input === 'object' && !Array.isArray(input) ? input : {};
 }
-function operationInput(op) { return parseStepInput(op?.toolUse?.toolInput || op?.result?.toolInput || op?.toolInput || op?.input); }
+function operationInput(op) {
+  if (!op || typeof op !== 'object') return {};
+  const raw = op.toolUse?.toolInput || op.result?.toolInput || op.toolInput || op.input;
+  const cached = opInputCache.get(op);
+  if (cached && cached.raw === raw) return cached.parsed;
+  const parsed = parseStepInput(raw);
+  opInputCache.set(op, { raw, parsed });
+  return parsed;
+}
+function operationInputKey(op) {
+  if (!op || typeof op !== 'object') return '';
+  const input = operationInput(op);
+  const cached = opInputKeyCache.get(op);
+  if (cached && cached.input === input) return cached.key;
+  const key = Object.keys(input).length ? JSON.stringify(input) : '';
+  opInputKeyCache.set(op, { input, key });
+  return key;
+}
 function operationFailed(op) { return !!(op?.result?.isError || op?.isError || op?.status === 'failed' || op?.state === 'failed'); }
 
 // 一段连续工具的摘要（WorkBuddy Epe + Lpe）。
@@ -156,12 +182,33 @@ function trailingShellSegment(command) {
   return '';
 }
 const SEARCH_CLI_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*(?:(?:env|command)\s+)*(?:(?:["']?(?:[^"'\\/\s]*[\\/])?)?(?:rg|grep|egrep|fgrep|ag|ack|findstr|select-string|sls)(?:\.exe)?\b|git(?:\.exe)?\s+grep\b)/i;
+const EXISTENCE_PROBE_CLI_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*(?:(?:env|command)\s+)*(?:(?:["']?(?:[^"'\\/\s]*[\\/])?)?(?:ls|which|where|stat|test|type)(?:\.exe)?\b|command\s+-v\b)/i;
+const SILENCED_STDERR_RE = /2>\s*(?:\/dev\/null|\$null|nul\b)/i;
 const REAL_SEARCH_ERR_RE = /(?:No such file or directory|cannot find the path|not recognized|command not found|Permission denied|Access is denied|os error|regex parse error|unrecognized|unknown flag|invalid option|Exit code (?!1(?:\D|$))\d+|exited with code (?!1(?:\D|$))\d+|exit status (?!1(?:\D|$))\d+|SyntaxError|fatal:|Segmentation fault)/i;
+const REAL_PROBE_ERR_RE = /(?:not recognized|command not found|Permission denied|Access is denied|unrecognized|unknown flag|invalid option|SyntaxError|fatal:|Segmentation fault)/i;
 const EXIT_CODE_ONE_RE = /^(?:(?:Command\s+)?exited with code 1|Exit code 1(?:\s*\(no output\))?)\.?$/i;
+const EXIT_CODE_PROBE_RE = /^(?:(?:Command\s+)?exited with code [12]|Exit code [12])(?:\s*\(no output\))?\.?$/i;
+
+function isBenignExistenceProbe(command, text) {
+  const cmd = String(command || '').trim();
+  if (!cmd || !SILENCED_STDERR_RE.test(cmd)) return false;
+  const tail = trailingShellSegment(cmd);
+  if (!tail || !EXISTENCE_PROBE_CLI_RE.test(tail)) return false;
+  if (REAL_PROBE_ERR_RE.test(text)) return false;
+  if (!text) return true;
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return true;
+  // First line may be "Exit code 2" (or exit line at end) followed by paths found by earlier probe segments.
+  const hasProbeExit = lines.some(l => EXIT_CODE_PROBE_RE.test(l));
+  const nonExitLines = lines.filter(l => !EXIT_CODE_PROBE_RE.test(l));
+  if (!hasProbeExit) return false;
+  return nonExitLines.every(l => !/(?:error:|exception|cannot access|no such file)/i.test(l));
+}
 
 /**
  * Detect expected non-match exit code 1 from search tools (`rg`, `grep`, etc.)
- * with no OS/CLI error output so normal codebase probing does not look broken.
+ * or quiet multi-path existence probes (`ls ... 2>/dev/null`) with no OS/CLI error output
+ * so normal environment/codebase probing does not look broken.
  */
 export function isBenignSearchMiss(op) {
   if (!operationFailed(op)) return false;
@@ -169,20 +216,31 @@ export function isBenignSearchMiss(op) {
   if (spec.category !== 'command' && spec.category !== 'content_search' && spec.category !== 'file_search') {
     return false;
   }
+  const text = operationResultText(op);
   if (spec.category === 'command') {
     const input = operationInput(op);
-    const tail = trailingShellSegment(input?.command || input?.cmd || '');
+    const cmd = input?.command || input?.cmd || '';
+    if (isBenignExistenceProbe(cmd, text)) return true;
+    const tail = trailingShellSegment(cmd);
     if (!tail || !SEARCH_CLI_RE.test(tail)) return false;
   }
-  const text = operationResultText(op);
   if (REAL_SEARCH_ERR_RE.test(text)) return false;
   return !text || EXIT_CODE_ONE_RE.test(text);
 }
 
+const EDIT_MISMATCH_RE = /(?:String to replace not found in file|old_string not found|old_string matched \d+ times|Patch hunk #\d+ failed)/i;
+function normalizedEditTarget(op) {
+  const spec = findSpec(operationName(op));
+  if (spec.category !== 'file_edit') return '';
+  const input = operationInput(op);
+  const raw = input?.file_path || input?.filePath || input?.path || input?.target_file || '';
+  return typeof raw === 'string' ? raw.trim().replace(/\\/g, '/').toLowerCase() : '';
+}
+
 /**
  * Classify a tool operation outcome as `ok`, `benign_miss` (e.g. `rg` exit 1
- * with zero matches), `recovered` (failed step retried cleanly later in the
- * same batch), or `failed` (genuine unresolved failure).
+ * with zero matches or quiet `ls ... 2>/dev/null` probe), `recovered` (failed step
+ * retried cleanly later in the same batch), or `failed` (genuine unresolved failure).
  */
 export function classifyOperationOutcome(op, index = -1, operations = null) {
   if (!operationFailed(op)) return 'ok';
@@ -190,13 +248,15 @@ export function classifyOperationOutcome(op, index = -1, operations = null) {
   if (Array.isArray(operations) && index >= 0) {
     // Matching the category alone hides unrelated failures (e.g. Read A, then Read B).
     const tool = operationName(op);
-    const input = operationInput(op);
-    if (!tool || !Object.keys(input).length) return 'failed';
-    const key = JSON.stringify(input);
+    const key = operationInputKey(op);
+    const editTarget = normalizedEditTarget(op);
+    const isEditMismatch = Boolean(editTarget && EDIT_MISMATCH_RE.test(operationResultText(op)));
+    if (!tool || (!key && !isEditMismatch)) return 'failed';
     for (let j = index + 1; j < operations.length; j++) {
       const later = operations[j];
       if (!later || !operationHasResult(later) || operationFailed(later) || later.result?.isDelta) continue;
-      if (operationName(later) === tool && JSON.stringify(operationInput(later)) === key) return 'recovered';
+      if (key && operationName(later) === tool && operationInputKey(later) === key) return 'recovered';
+      if (isEditMismatch && normalizedEditTarget(later) === editTarget) return 'recovered';
     }
   }
   return 'failed';
@@ -336,7 +396,19 @@ const stepActions = new Map([
   ['search_skills',['查找可用技能','Find skills']], ['list_skills',['查看可用技能','List skills']],
   ['skill_search',['查找可用技能','Find skills']], ['web_search',['搜索网页','Search the web']],
   ['websearch',['搜索网页','Search the web']], ['write_stdin',['向终端发送输入','Send terminal input']],
-  ['generate_image',['生成图片','Generate image']], ['generate_video',['生成视频','Generate video']]
+  ['generate_image',['生成图片','Generate image']], ['generate_video',['生成视频','Generate video']],
+  ['get_agent_status',['查询子智能体状态','Check subagent status']],
+  ['get_agent_output',['查看子智能体输出','Read subagent output']],
+  ['cancel_agent',['取消子智能体','Cancel subagent']],
+  ['list_agents',['查看子智能体列表','List subagents']],
+  ['wait_agent',['等待子智能体完成','Wait for subagent']],
+  ['wait_agent_idle',['等待子智能体空闲','Wait for subagent idle']],
+  ['send_to_agent',['向子智能体发送指令','Message subagent']],
+  ['spawn_subagent',['启动子智能体','Start subagent']],
+  ['list_providers',['查看可用模型服务商','List providers']],
+  ['list_sessions',['查看会话列表','List sessions']],
+  ['get_session_summary',['查看会话摘要','Read session summary']],
+  ['enter_worktree',['进入隔离工作区','Enter isolated worktree']]
 ]);
 const skillTitles = new Map([['frontend-design','网页设计'], ['design','设计'], ['image-generation','图片生成']]);
 function commandAction(command, zh) {
@@ -380,6 +452,9 @@ export function stepLabel(tool, input, zh = true, {fileLink = false, fallback = 
   if (/^(?:call_mcp_tool|mcp_call_tool|mcp_call|mcptool)$/.test(name)) {
     const nested = normalize(args.tool_name || args.toolName);
     if (stepActions.has(nested)) return stepActions.get(nested)[zh ? 0 : 1];
+    if (nested && nested !== name && toolCategory(nested) !== 'unknown') {
+      return stepLabel(nested, args.arguments ?? args.args ?? {}, zh, { fileLink, fallback });
+    }
     return say('调用外部工具','Call external tool');
   }
   const category = toolCategory(name);

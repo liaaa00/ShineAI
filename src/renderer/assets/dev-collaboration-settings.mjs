@@ -1,6 +1,6 @@
 export function createCollaborationSettings({ React, jsx }) {
   const field = 'w-full min-w-0 rounded-md border border-border bg-bg-primary px-2 py-1 text-xs text-text-primary';
-  return function CollaborationSettings({ providers, zh }) {
+  return function CollaborationSettings({ providers, zh, dispatchPool = null }) {
     const api = window.development?.collaboration;
     const [draft, setDraft] = React.useState(null);
     const [saved, setSaved] = React.useState(null);
@@ -19,6 +19,16 @@ export function createCollaborationSettings({ React, jsx }) {
         .filter(model => typeof model === 'string' && model.trim())
         .map(model => ({ key: JSON.stringify({ providerId: id, model }), name: `${name} · ${model}` })));
     const selected = draft?.route ? JSON.stringify(draft.route) : '';
+    const routeExcludedByPool = Boolean(
+      draft?.route && dispatchPool && Array.isArray(dispatchPool.allowedAgentProviders) && (
+        !dispatchPool.allowedAgentProviders.includes(draft.route.providerId) || (
+          dispatchPool.allowedAgentModels &&
+          Array.isArray(dispatchPool.allowedAgentModels[draft.route.providerId]) &&
+          dispatchPool.allowedAgentModels[draft.route.providerId].length > 0 &&
+          !dispatchPool.allowedAgentModels[draft.route.providerId].includes(draft.route.model)
+        )
+      )
+    );
     const formId = React.useId();
     const limits = {maxDepth: [0, 8], maxActive: [1, 32]};
     const inRange = key => {
@@ -44,18 +54,22 @@ export function createCollaborationSettings({ React, jsx }) {
         ] }),
         label(zh ? '子智能体模型' : 'Subagent model', jsx.jsxs('select', { className: field, value: selected, disabled: saving,
           onChange: event => setDraft({ ...draft, route: event.target.value ? JSON.parse(event.target.value) : null }), children: [
-            jsx.jsx('option', { value: '', children: zh ? '使用现有模型路由' : 'Use existing routing' }),
+            jsx.jsx('option', { value: '', children: zh ? '按下方调度池自动路由（推荐）' : 'Follow dispatch pool below (recommended)' }),
             selected && !routes.some(route => route.key === selected) && jsx.jsx('option', { value: selected, children: `${draft.route.model} (${zh ? '不可用' : 'Unavailable'})` }),
             ...routes.map(route => jsx.jsx('option', { value: route.key, children: route.name }, route.key))
           ] })),
-        jsx.jsx('button', { type: 'button', className: 'justify-self-end rounded-md bg-accent-blue px-3 py-1 text-xs text-white disabled:opacity-50',
+        routeExcludedByPool && jsx.jsx('p', { role: 'status', className: 'text-xs text-accent-yellow', children: zh
+          ? '提示：当前固定的「子智能体模型」未包含在下方调度池勾选中，实际派发会被调度池拦截。建议选「按下方调度池自动路由」或在下方勾选该服务商/模型。'
+          : 'Note: The fixed subagent model is not checked in the dispatch pool below and will be rejected. Switch to "Follow dispatch pool" or check that provider/model below.' }),
+        jsx.jsx('div', { className: 'flex items-center justify-end', children: jsx.jsx('button', { type: 'button',
+          className: 'rounded-md bg-accent-blue px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50',
           disabled: saving || !valid || JSON.stringify(draft) === JSON.stringify(saved),
           onClick: async () => {
             setSaving(true); setError('');
             try { const next = await api.save(draft); setDraft(next); setSaved(next); }
             catch { setError(zh ? '保存失败，请重试' : 'Could not save settings'); }
             finally { setSaving(false); }
-          }, children: zh ? '保存' : 'Save' })
+          }, children: zh ? '保存默认设置' : 'Save defaults' }) })
       ] }),
       error && jsx.jsx('p', { role: 'alert', className: 'px-3 pb-2 text-xs text-accent-red', children: error })
     ] });

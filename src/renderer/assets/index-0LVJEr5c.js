@@ -1,8 +1,18 @@
+import { stripAgentPrefix, sortSidebarAgents, sliceVisibleSidebarAgents, getSidebarAgentVisual, buildSidebarAgentTooltip, DEFAULT_VISIBLE_SUBAGENTS } from "./dev-sidebar-subagents.mjs";
+import { filterTabsForSession, pickActiveTabForSession, collectSessionFamilyIds, shouldPinExternalActivation, countOtherSessionTabs } from "./dev-browser-session-scope.mjs";
+import { matchesDirPath, collectDirSessions, resolveDirMenuWorkDir } from "./dev-dir-menu-matching.mjs";
+import { createSendModeControl, getSendShortcutCopy } from "./dev-composer-send-mode.mjs";
 import { agentTurns, createAgentUI, turnInitiallyOpen } from "./dev-agent-presentation.mjs";
 import { shouldAcceptSessionEvent, resolveAdaptiveDeltaFlushDelay } from "./dev-stream-isolation.mjs";
 import { createRichComposerEditor } from "./dev-rich-composer.mjs";
 import { canProviderFetchModels, isCliFetchModelsAdapter as isCliFetchModelsAdapterDev, resolveFetchMode, isLocalEndpointUrl, partitionFetchedModels, addModelsToSelection } from "./dev-provider-fetch.mjs";
 import { createLiveStatusUI } from "./dev-live-status-card.mjs";
+/* shine-p0-checkpoints-import */import { createShadowCheckpointsUI } from "./dev-checkpoints.mjs";
+let __shineCheckpointsComp = null;
+function getShineCheckpointsControl() {
+  if (!__shineCheckpointsComp) __shineCheckpointsComp = createShadowCheckpointsUI({ reactExports, jsxRuntimeExports, useSessionStore }).ShadowCheckpointsControl;
+  return __shineCheckpointsComp;
+}
 import { deriveTaskProgress, displayRuntimeActivity, turnEndedWithError } from "./dev-task-progress.mjs";
 import { renderInstallerUpdateCard } from "./dev-installer-update.mjs";
 import { createStreamRecoveryUI, formatTransientRecoveryLabel, formatTransientRecoveryHint, isTransientExhaustedMessage } from "./dev-stream-recovery.mjs";
@@ -26,6 +36,7 @@ import { createPetPersonaUI } from "./dev-pet-persona.mjs";
 import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } from "./dev-butler-overview.mjs";
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
+import { compareConversationMessages, pairCrossGroupToolResults } from "./dev-tool-pairing.mjs";
 import { classifyOperationOutcome, parseStepInput, stepLabel, stepFailureLabel, formatCompactFileChangePath, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
@@ -22600,6 +22611,7 @@ const dirMenu$1 = {
   batchExport: "Batch export to Obsidian",
   confirmTitle: "Confirm action",
   cleanConfirmMessage: "Clean up {{count}} completed sessions?",
+  /* shine-dir-menu-no-done-en */noDoneSessions: "No completed sessions in this directory",
   cleanDoneSessions: "Clean up completed sessions"
 };
 const globalToast$1 = {
@@ -31243,7 +31255,7 @@ const builtinSkills$3 = {
 };
 const dispatchPool$1 = {
   title: "Sub-agent dispatch pool",
-  description: "Restrict which Model Services and models Xiaoguang with Experts / Team Up can dispatch. Global: applies to all sessions (including existing active ones) and new sessions after saving. Leaving all models unchecked = all models of that Model Service are available.",
+  /* shine-dispatch-pool-desc-en */description: "Restrict which Model Services and models subagents can dispatch. Global: applies immediately to all sessions (including ordinary sessions that enable subagents). Only checked services/models are used (no specific model checked = all models of that service); if every checked service is unavailable, it automatically falls back to the main session model.",
   saving: "Saving...",
   saveAndApply: "Save and apply to all sessions",
   saved: "Saved; applies to all sessions",
@@ -46428,6 +46440,7 @@ const dirMenu = {
   batchExport: "批量导出到 Obsidian",
   confirmTitle: "确认操作",
   cleanConfirmMessage: "确定清理 {{count}} 个已完成的会话吗？",
+  /* shine-dir-menu-no-done-zh */noDoneSessions: "该目录下没有已结束的会话",
   cleanDoneSessions: "清理已完成会话"
 };
 const globalToast = {
@@ -54977,7 +54990,7 @@ const builtinSkills$1 = {
 };
 const dispatchPool = {
   title: "子 Agent 调度池",
-  description: "限定小光带专家团 / 组团队做可派遣的模型服务与模型。全局生效：保存后对所有会话（含已存在的活跃会话）与之后新建的会话统一生效。 不勾选具体模型 = 该模型服务全部模型可用。",
+  /* shine-dispatch-pool-desc-zh */description: "限定子智能体可派遣的模型服务与模型。全局生效：保存后对所有会话（含普通会话开启子智能体）与新建会话立即生效。只使用勾选的服务商与模型（不勾选具体模型 = 该服务商全部模型可用）；当勾选的均不可用时，自动回退到当前主会话模型。",
   saving: "保存中...",
   saveAndApply: "保存并应用到所有会话",
   saved: "已保存，对所有会话生效",
@@ -64575,16 +64588,37 @@ function createListeners(set2, get2) {
   };
   const queueConversationDelta = (sessionId, msg) => {
     if (!shouldAcceptSessionEvent(sessionId)) return;
-    markStreamingSessionActive(sessionId, set2);
+    if (!isShineManuallyStopped(sessionId)) {
+      if (get2().streamingSessions.has(sessionId)) {
+        _streamingLastActiveTimestamps.set(sessionId, Date.now());
+      } else {
+        markStreamingSessionActive(sessionId, set2);
+      }
+    }
     if (_pendingConversationDeltas.size >= MAX_MAP_SIZE) {
       const firstKey = _pendingConversationDeltas.keys().next().value;
       if (firstKey) _pendingConversationDeltas.delete(firstKey);
     }
     const queuedMessages = _pendingConversationDeltas.get(sessionId);
     if (queuedMessages) {
-      queuedMessages.push(msg);
+      const prev = queuedMessages[queuedMessages.length - 1];
+      if (prev && prev.role === msg.role && Boolean(prev.isThinking) === Boolean(msg.isThinking) && (prev.toolUseId ?? null) === (msg.toolUseId ?? null)) {
+        if (msg.isThinking || msg.role === "assistant") {
+          prev.content = (prev.content || "") + (msg.content || "");
+          prev.timestamp = msg.timestamp ?? prev.timestamp;
+        } else if (msg.role === "tool_result") {
+          prev.toolResult = (prev.toolResult || "") + (msg.toolResult || "");
+          prev.content = msg.content || prev.content || "";
+          prev.timestamp = msg.timestamp ?? prev.timestamp;
+          if (msg.isError !== void 0) prev.isError = msg.isError;
+        } else {
+          queuedMessages.push(msg);
+        }
+      } else {
+        queuedMessages.push(msg);
+      }
     } else {
-      _pendingConversationDeltas.set(sessionId, [msg]);
+      _pendingConversationDeltas.set(sessionId, [{ ...msg }]);
     }
     if (!_deltaFlushTimer) {
       const delayMs = resolveAdaptiveDeltaFlushDelay({
@@ -64857,24 +64891,7 @@ function createListeners(set2, get2) {
             });
             return;
           }
-          if (shouldHideAgentLifecycleSystemReportMessage(msg)) {
-            return;
-          }
-          if (shouldHideContextRebuildMessage(msg)) {
-            return;
-          }
-          if (shouldHideGrokSystemAckMessage(msg)) {
-            return;
-          }
-          if (shouldHideSessionMemoryJsonMessage(msg)) {
-            return;
-          }
-          if (hasHiddenPromptFence(msg.content)) {
-            msg = {
-              ...msg,
-              content: stripHiddenPromptFences(msg.content || "", { hideUnclosed: !msg.isDelta })
-            };
-          }
+          /* shine-perf: deduplicated hide/fence filters handled inside addConversationMessage */
           get2().addConversationMessage(sessionId, msg);
         }
       );
@@ -64950,15 +64967,7 @@ function createListeners(set2, get2) {
             };
             delete draftMsg.isDraftSnapshot;
             updated = [...existing, draftMsg];
-            updated.sort((a2, b2) => {
-              const aIsDraft = isStreamingDraftMessage$1(a2);
-              const bIsDraft = isStreamingDraftMessage$1(b2);
-              if (aIsDraft !== bIsDraft) return aIsDraft ? 1 : -1;
-              const ta2 = new Date(a2.timestamp).getTime();
-              const tb2 = new Date(b2.timestamp).getTime();
-              if (ta2 === tb2) return a2.id.localeCompare(b2.id);
-              return ta2 - tb2;
-            });
+            updated.sort((a2, b2) => compareConversationMessages(a2, b2, isStreamingDraftMessage$1));
           }
           return { conversations: { ...state2.conversations, [sessionId]: updated } };
         });
@@ -65043,13 +65052,7 @@ function createListeners(set2, get2) {
           };
         }
         const compareMessages = (a2, b2) => {
-          const aIsDraft = isStreamingDraftMessage$1(a2);
-          const bIsDraft = isStreamingDraftMessage$1(b2);
-          if (aIsDraft !== bIsDraft) return aIsDraft ? 1 : -1;
-          const ta2 = new Date(a2.timestamp).getTime();
-          const tb2 = new Date(b2.timestamp).getTime();
-          if (ta2 === tb2) return a2.id.localeCompare(b2.id);
-          return ta2 - tb2;
+          return compareConversationMessages(a2, b2, isStreamingDraftMessage$1);
         };
         let insertAt2 = withoutDraft.length;
         while (insertAt2 > 0 && isStreamingDraftMessage$1(withoutDraft[insertAt2 - 1])) insertAt2--;
@@ -147903,6 +147906,7 @@ const MermaidBlock = ({ source: source2, className }) => {
   const [zoom2, setZoom] = reactExports.useState(1);
   const [pan, setPan] = reactExports.useState({ x: 0, y: 0 });
   const dragRef = reactExports.useRef(null);
+  const mermaidRenderedOnceRef = reactExports.useRef(false);
   reactExports.useEffect(() => {
     if (view !== "graph") return;
     if (!cleanSource.trim()) {
@@ -147912,26 +147916,34 @@ const MermaidBlock = ({ source: source2, className }) => {
       return;
     }
     let alive = true;
-    setLoading(true);
-    setError(null);
-    setSvg("");
-    void (async () => {
+    const delayMs = mermaidRenderedOnceRef.current ? 260 : 0;
+    const runRender = async () => {
+      if (!alive) return;
+      setLoading(true);
+      setError(null);
       try {
         const mermaid2 = await loadMermaid();
         const id2 = `${renderBaseId}-${++attemptRef.current}`;
         const result2 = await mermaid2.render(id2, cleanSource);
-        if (alive) setSvg(result2?.svg ?? "");
+        if (alive) {
+          mermaidRenderedOnceRef.current = true;
+          setSvg(result2?.svg ?? "");
+        }
       } catch (err) {
         if (alive) {
+          mermaidRenderedOnceRef.current = true;
           setError(err instanceof Error ? err.message : String(err));
           setSvg("");
         }
       } finally {
         if (alive) setLoading(false);
       }
-    })();
+    };
+    const timerId = delayMs > 0 ? setTimeout(() => { void runRender(); }, delayMs) : null;
+    if (delayMs === 0) void runRender();
     return () => {
       alive = false;
+      if (timerId !== null) clearTimeout(timerId);
     };
   }, [cleanSource, renderBaseId, t2, view]);
   const resetView = reactExports.useCallback(() => {
@@ -147952,22 +147964,8 @@ const MermaidBlock = ({ source: source2, className }) => {
       return next2;
     });
   }, []);
-  reactExports.useEffect(() => {
-    const onMove = (event2) => {
-      const drag2 = dragRef.current;
-      if (!drag2) return;
-      setPan({ x: drag2.panX + event2.clientX - drag2.x, y: drag2.panY + event2.clientY - drag2.y });
-    };
-    const onUp = () => {
-      dragRef.current = null;
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, []);
+  const dragCleanupRef = reactExports.useRef(null);
+  reactExports.useEffect(() => () => { dragCleanupRef.current?.(); }, []);
   const handleCopy = reactExports.useCallback(() => {
     const text2 = cleanSource;
     const done2 = () => {
@@ -148000,7 +147998,24 @@ const MermaidBlock = ({ source: source2, className }) => {
   }, [zoomAt]);
   const handlePointerDown = reactExports.useCallback((event2) => {
     if (event2.button !== 0) return;
+    dragCleanupRef.current?.();
     dragRef.current = { x: event2.clientX, y: event2.clientY, panX: pan.x, panY: pan.y };
+    const onMove = (moveEvent) => {
+      const drag2 = dragRef.current;
+      if (!drag2) return;
+      setPan({ x: drag2.panX + moveEvent.clientX - drag2.x, y: drag2.panY + moveEvent.clientY - drag2.y });
+    };
+    const cleanup = () => {
+      dragRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   }, [pan.x, pan.y]);
   const graphActive = view === "graph";
   const canInspect = graphActive && Boolean(svg2) && !error2;
@@ -149366,13 +149381,7 @@ function isBridgeableProcessAssistantMessage(message2) {
 }
 function groupMessages$1(messages2) {
   const sorted = messages2.slice().sort((a2, b2) => {
-    const aIsDraft = isStreamingDraftMessage(a2);
-    const bIsDraft = isStreamingDraftMessage(b2);
-    if (aIsDraft !== bIsDraft) return aIsDraft ? 1 : -1;
-    const ta2 = new Date(a2.timestamp).getTime();
-    const tb2 = new Date(b2.timestamp).getTime();
-    if (ta2 === tb2) return a2.id.localeCompare(b2.id);
-    return ta2 - tb2;
+    return compareConversationMessages(a2, b2, isStreamingDraftMessage);
   });
   const groups2 = [];
   let currentToolGroup = [];
@@ -149398,7 +149407,25 @@ function groupMessages$1(messages2) {
   if (currentToolGroup.length > 0) {
     groups2.push({ type: "tool_group", messages: currentToolGroup, isActive: false });
   }
-  return mergeAdjacentToolGroups(groups2).map((group2) => group2.type === "tool_group" ? { ...group2, isActive: toolGroupHasPending(group2.messages) } : group2);
+  /* shine-resilience-v4-filter-ellipsis */
+  const __keptGroups = [];
+  for (let idx2 = 0; idx2 < groups2.length; idx2++) {
+    const g2 = groups2[idx2];
+    if (g2.type !== "message" || !g2.message) { __keptGroups.push(g2); continue; }
+    const m2 = g2.message;
+    if (m2.role !== "assistant" || m2.isDelta || m2.isThinking || m2.fileChange) { __keptGroups.push(g2); continue; }
+    if (!/^(?:\.{2,6}|…+|。{2,6}|···)$/.test(String(m2.content || "").trim())) { __keptGroups.push(g2); continue; }
+    const prev2 = groups2[idx2 - 1];
+    const next2 = groups2[idx2 + 1];
+    const adjacentToProcess = (prev2 && (prev2.type === "tool_group" || prev2.type === "file_change" || prev2.message?.role === "assistant"))
+      || (next2 && (next2.type === "tool_group" || next2.type === "file_change" || next2.message?.role === "assistant"));
+    if (!adjacentToProcess) { __keptGroups.push(g2); continue; }
+    const hasExtra = Boolean(String(m2.thinkingText || "").trim() || (m2.attachments && m2.attachments.length > 0) || (m2.images && m2.images.length > 0));
+    if (hasExtra) { __keptGroups.push({ ...g2, message: { ...m2, content: "" } }); }
+  }
+  groups2.length = 0;
+  groups2.push(...__keptGroups);
+  return /* shine-tool-pairing-order */ pairCrossGroupToolResults(mergeAdjacentToolGroups(groups2)).map((group2) => group2.type === "tool_group" ? { ...group2, isActive: toolGroupHasPending(group2.messages) } : group2);
 }
 function mergeAdjacentToolGroups(groups2) {
   const result2 = [];
@@ -154012,6 +154039,8 @@ function formatSpawnAgentLabel(options2) {
 }
 function truncateToolOutput(result2, maxLength) {
   if (!result2) return "";
+  /* shine-resilience-v6-strip-tool-err-tag */
+  result2 = String(result2).replace(/^\s*<tool_use_error>\s*/i, "").replace(/\s*<\/tool_use_error>\s*$/i, "");
   if (result2.length <= maxLength) return result2;
   const head2 = Math.floor(maxLength / 2);
   const tail = maxLength - head2;
@@ -154275,7 +154304,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
           ),
           backgroundJob && jsxRuntimeExports.jsx(BackgroundToolUI.Badge, {job:backgroundJob}),
           awaitingResult && jsxRuntimeExports.jsx("span", { className: "shine-step-state text-tiny", "data-running": stepLive, children: stepLive ? (stepZh ? "执行中" : "Running") : (stepZh ? "未返回结果" : "No result") }),
-          isResult && isHardError && jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: stepFailureLabel(resultText,stepZh) }),
+          /* shine-resilience-v5-bg-no-dup-fail */ !backgroundJob && isResult && isHardError && jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: stepFailureLabel(resultText,stepZh) }),
           isResult && isError && effectiveOutcome === "benign_miss" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-miss text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "无匹配" : "No matches" }),
           isResult && isError && effectiveOutcome === "recovered" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-retried text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "已重试" : "Retried" }),
           compact && /* @__PURE__ */ jsxRuntimeExports.jsx(expanded ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
@@ -201756,6 +201785,7 @@ const TRANSLATE_LANGUAGE_OPTIONS = Object.keys(TRANSLATE_LANGUAGES).map((code2) 
 }));
 const EMPTY_AGENTS$1 = [];
 const RichComposerEditor = createRichComposerEditor(reactExports);
+const ComposerSendModeButton = /* shine-composer-send-mode-control */createSendModeControl(reactExports);
 const SessionMessageInput = ({
   sessionId,
   draft,
@@ -204891,6 +204921,15 @@ ${blocks}` : blocks;
               ),
               draft?.sendAddon,
               stopAction,
+              /* shine-composer-send-mode-btn *//* @__PURE__ */ jsxRuntimeExports.jsx(
+                ComposerSendModeButton,
+                {
+                  useCtrlEnter,
+                  onChange: (nextVal) => { void updateSetting("useCtrlEnter", nextVal); },
+                  language: instance.language,
+                  disabled: isDisabled
+                }
+              ),
               /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "button",
                 {
@@ -204901,7 +204940,7 @@ ${blocks}` : blocks;
                     void handleSend();
                   },
                   disabled: isDisabled || (goalComposeMode ? !text2.trim() : !text2.trim() && !hasAttachments),
-                  title: goalComposeMode ? t2("input.startGoal") : t2("common:actions.send"),
+                  title: getSendShortcutCopy(useCtrlEnter, instance.language).sendTitle(goalComposeMode ? t2("input.startGoal") : t2("common:actions.send")),
                   className: `${COMPOSER_SEND_BTN_CLASS}
                 ${composerSendBtnClass({
                     disabled: isDisabled || (goalComposeMode ? !text2.trim() : !text2.trim() && !hasAttachments),
@@ -251017,12 +251056,13 @@ const SessionItem = React$1.memo(function SessionItem2({
       failed: agentSummary.failed
     });
     const badgeClass = `flex-shrink-0 rounded px-1 py-0.5 text-micro font-medium leading-none flex items-center gap-0.5 ${badgeBg} ${badgeText} ${badgeBorder} ${dimmed} ${pulsing}`;
-    if (onToggleAgentList) {
+    if (onToggleAgentList) { /* shine-sidebar-agent-badge-compact */
       return /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
         {
           type: "button",
-          className: `${badgeClass} cursor-pointer transition-colors hover:brightness-125`,
+          "data-shine-agent-badge": "true",
+          className: `${badgeClass} cursor-pointer transition-colors hover:brightness-110`,
           title: t2("sessionItem.agentListToggleTooltip", {
             tooltip: tooltip2,
             action: agentListExpanded ? t2("sessionItem.agentListCollapse") : t2("sessionItem.agentListExpand")
@@ -251034,9 +251074,9 @@ const SessionItem = React$1.memo(function SessionItem2({
             onToggleAgentList();
           },
           children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(Cpu, { className: "w-2.5 h-2.5" }),
+            !allDone && /* @__PURE__ */ jsxRuntimeExports.jsx(Cpu, { className: "w-2.5 h-2.5" }),
             agentSummary.total,
-            /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { className: `w-2 h-2 transition-transform duration-150 ${agentListExpanded ? "rotate-0" : "-rotate-90"}` })
+            /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronDown, { className: `w-2.5 h-2.5 transition-transform duration-150 ${agentListExpanded ? "rotate-0" : "-rotate-90"}` })
           ]
         }
       );
@@ -251476,9 +251516,12 @@ function getExpertPresenceMeta(status2) {
       };
   }
 }
-const AgentSubList = React$1.memo(function AgentSubList2({ sessionId, agents, selectSession, hideToggle = false, expanded }) {
+const AgentSubList = React$1.memo(function AgentSubList2({ sessionId, agents, selectSession, hideToggle = false, expanded }) { /* shine-sidebar-subagent-state */
   const { t: t2 } = useTranslation("layoutDesignLibrarySidebarView");
   const fetchAgents = useSessionStore((s2) => s2.fetchAgents);
+  const selectedSessionId = useSessionStore((s2) => s2.selectedSessionId);
+  const [showAllAgents, setShowAllAgents] = reactExports.useState(false);
+  reactExports.useEffect(() => { setShowAllAgents(false); }, [sessionId, expanded]);
   const childMetaSig = useSessionStore(
     (s2) => selectChildSessionMetaSignature(s2.agents[sessionId], s2.sessions)
   );
@@ -251555,11 +251598,13 @@ const AgentSubList = React$1.memo(function AgentSubList2({ sessionId, agents, se
     }
     return { expertAgents: collapseExpertSidebarSeats(expertItems), normalAgents: normalItems };
   }, [agents, sessionId, sessionsById, invitedSeatsSig]);
+  /* shine-sidebar-subagent-sort-v2 */const sortedNormalAgents = reactExports.useMemo(() => sortSidebarAgents(normalAgents, sessionsById), [normalAgents, sessionsById]);
+  const { visible: visibleNormalAgents, hiddenCount: hiddenNormalCount } = reactExports.useMemo(() => sliceVisibleSidebarAgents(sortedNormalAgents, showAllAgents, DEFAULT_VISIBLE_SUBAGENTS), [sortedNormalAgents, showAllAgents]);
   if (expertAgents.length === 0 && normalAgents.length === 0) return null;
   const hasRunningSubAgents = normalAgents.some((agent2) => agent2.status === "running" || agent2.status === "pending");
   const hasRunningExperts = expertAgents.some(({ agent: agent2 }) => agent2.status === "running" || agent2.status === "pending");
   const isExpanded = expanded !== void 0 ? expanded : expandOverride !== null ? expandOverride : hasRunningSubAgents;
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ml-4", children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-subagent-tree", children: [
     expertAgents.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-0.5 mb-0.5", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
@@ -251632,37 +251677,70 @@ const AgentSubList = React$1.memo(function AgentSubList2({ sessionId, agents, se
           ]
         }
       ),
-      isExpanded && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pl-2 border-l border-border space-y-1 mt-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "space-y-0.5", children: normalAgents.map((agent2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        "div",
-        {
-          className: "group flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-bg-hover btn-transition cursor-pointer",
-          onClick: () => selectSession(agent2.childSessionId),
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption text-text-secondary truncate flex-1", children: agent2.name }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "span",
-              {
-                className: "text-tiny font-medium flex-shrink-0",
-                style: { color: AGENT_STATUS_COLORS[agent2.status] || "#8B949E" },
-                children: getAgentStatusLabel(agent2.status)
-              }
-            ),
-            (agent2.status === "running" || agent2.status === "pending") && /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "button",
-              {
-                onClick: (e3) => {
-                  e3.stopPropagation();
-                  window.shineAI.agent.cancel(agent2.agentId);
-                },
-                title: t2("sessionItem.forceCloseAgent"),
-                className: "w-4 h-4 flex items-center justify-center rounded text-text-muted hover:text-accent-red hover:bg-accent-red/10 btn-transition flex-shrink-0 opacity-0 group-hover:opacity-100",
-                children: /* @__PURE__ */ jsxRuntimeExports.jsx(X$1, { className: "w-3 h-3" })
-              }
-            )
-          ]
-        },
-        agent2.agentId
-      )) }) })
+      isExpanded && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-subagent-branch", "data-shine-subagent-list": "true", children: [ /* shine-sidebar-subagent-list */
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: showAllAgents || visibleNormalAgents.length > DEFAULT_VISIBLE_SUBAGENTS ? "shine-subagent-scroll space-y-0.5" : "space-y-0.5", children: visibleNormalAgents.map((agent2) => {
+          const visual = getSidebarAgentVisual(agent2.status);
+          const statusLabel = getAgentStatusLabel(agent2.status);
+          const childSession = sessionsById.get(agent2.childSessionId);
+          const displayName = stripAgentPrefix(agent2.name);
+          const isSelectedChild = Boolean(agent2.childSessionId && selectedSessionId === agent2.childSessionId);
+          return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+            "div",
+            {
+              className: "group shine-subagent-row",
+              "data-selected": isSelectedChild ? "true" : void 0,
+              "data-agent-status": agent2.status,
+              title: buildSidebarAgentTooltip(agent2, statusLabel, childSession),
+              onClick: () => selectSession(agent2.childSessionId),
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", {
+                  className: `shine-subagent-dot ${visual.pulse ? "animate-pulse" : ""}`,
+                  style: { backgroundColor: visual.dotColor },
+                  "aria-hidden": true
+                }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-caption truncate flex-1 min-w-0", children: displayName }),
+                visual.showLabel && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "span",
+                  {
+                    className: "text-[11px] font-medium flex-shrink-0",
+                    style: { color: visual.labelColor },
+                    children: statusLabel
+                  }
+                ),
+                (agent2.status === "running" || agent2.status === "pending") && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: (e3) => {
+                      e3.stopPropagation();
+                      window.shineAI.agent.cancel(agent2.agentId);
+                    },
+                    title: t2("sessionItem.forceCloseAgent"),
+                    className: "w-4 h-4 flex items-center justify-center rounded text-text-muted hover:text-accent-red hover:bg-accent-red/10 btn-transition flex-shrink-0 opacity-0 group-hover:opacity-100",
+                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(X$1, { className: "w-3 h-3" })
+                  }
+                )
+              ]
+            },
+            agent2.agentId
+          );
+        }) }),
+        (hiddenNormalCount > 0 || (showAllAgents && sortedNormalAgents.length > DEFAULT_VISIBLE_SUBAGENTS)) && /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "button",
+          {
+            type: "button",
+            "data-shine-subagent-toggle": showAllAgents ? "collapse" : "expand",
+            onClick: (e3) => {
+              e3.stopPropagation();
+              setShowAllAgents((prev) => !prev);
+            },
+            className: "shine-subagent-more",
+            children: showAllAgents
+              ? (instance.language.startsWith("zh") ? `收起（共 ${sortedNormalAgents.length} 个）` : `Collapse (${sortedNormalAgents.length})`)
+              : (instance.language.startsWith("zh") ? `展开其余 ${hiddenNormalCount} 个` : `Show ${hiddenNormalCount} more`)
+          }
+        )
+      ] })
     ] })
   ] });
 });
@@ -254830,7 +254908,24 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     }
     hasScrolledInitially.current = true;
   }, []);
-  const turnDurationMetaByMessageId = reactExports.useMemo(() => buildTurnDurationMetaMap(messages2), [messages2]);
+  const prevTurnDurationMetaRef = reactExports.useRef(new Map());
+  const turnDurationMetaByMessageId = reactExports.useMemo(() => {
+    const nextMap = buildTurnDurationMetaMap(messages2);
+    const prevMap = prevTurnDurationMetaRef.current;
+    for (const [id2, meta2] of nextMap) {
+      const prevMeta = prevMap.get(id2);
+      if (
+        prevMeta &&
+        prevMeta.turnStartTimestamp === meta2.turnStartTimestamp &&
+        prevMeta.isLastAssistantTextInTurn === meta2.isLastAssistantTextInTurn &&
+        prevMeta.hasFollowingActivity === meta2.hasFollowingActivity
+      ) {
+        nextMap.set(id2, prevMeta);
+      }
+    }
+    prevTurnDurationMetaRef.current = nextMap;
+    return nextMap;
+  }, [messages2]);
   const messageGroups = reactExports.useMemo(() => {
     if (messages2.length === 0) {
       lastGroupedMessageCountRef.current = 0;
@@ -254913,6 +255008,13 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       Date.now(), pagingMeta.summaries
     );
   }, [displayMessageGroups, settings3.collapseProcessMessages, isStreaming, sessionLive, sessionSettled, statusLive, turnOpenOverrides, turnDurationMetaByMessageId, pagingMeta]);
+  const collapseHeaderTurnIds = reactExports.useMemo(() => {
+    const ids = new Set();
+    if (turnCollapseData?.collapseHeaders) {
+      for (const header of turnCollapseData.collapseHeaders.values()) ids.add(header.turnId);
+    }
+    return ids;
+  }, [turnCollapseData]);
   const LiveStatusUI = reactExports.useMemo(() => createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }), []);
   const liveFooterState = (() => {
     const recoveringActive = Boolean(streamRecovery?.active);
@@ -256904,7 +257006,7 @@ if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
                           msg.id
                         )
                       );
-                                             if(msg.role === "user" && ![...(turnCollapseData?.collapseHeaders.values() || [])].some(header=>header.turnId===msg.id)) elements.push(jsxRuntimeExports.jsx(TurnToolsControl,{sessionId,turnId:msg.id},"tools-fallback-"+msg.id));
+                                             if(msg.role === "user" && !collapseHeaderTurnIds.has(msg.id)) elements.push(jsxRuntimeExports.jsx(TurnToolsControl,{sessionId,turnId:msg.id},"tools-fallback-"+msg.id));
 return elements;
                     })
                   ] }),
@@ -265458,8 +265560,22 @@ function useHtmlPreviewUrl(filePath, enabled = true) {
   return url;
 }
 function HtmlPreviewPane({ content: content2, filePath }) {
+  /* shine-html-preview-smooth */
   const { t: t2 } = useTranslation("fileManager");
   const previewUrl = useHtmlPreviewUrl(filePath);
+  const [reloadTick, setReloadTick] = reactExports.useState(0);
+  const lastContentRef = reactExports.useRef(content2);
+  reactExports.useEffect(() => {
+    if (!previewUrl) {
+      lastContentRef.current = content2;
+      return;
+    }
+    if (lastContentRef.current === content2) return;
+    lastContentRef.current = content2;
+    const timer = window.setTimeout(() => setReloadTick((n) => n + 1), 350);
+    return () => window.clearTimeout(timer);
+  }, [content2, previewUrl]);
+  const awaitingLocalUrl = Boolean(filePath && isLocalHtmlPath(filePath) && !previewUrl);
   const srcDoc = reactExports.useMemo(() => {
     const html2 = content2.trim();
     if (!html2) {
@@ -265470,21 +265586,23 @@ function HtmlPreviewPane({ content: content2, filePath }) {
     }
     return `<!doctype html><html><head><meta charset="utf-8" /></head><body>${html2}</body></html>`;
   }, [content2, t2]);
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden bg-white", children: previewUrl ? (
+  /* shine-html-preview-noflash */
+  const resolvedSrc = previewUrl ? (reloadTick > 0 ? `${previewUrl}${previewUrl.includes("?") ? "&" : "?"}_r=${reloadTick}` : previewUrl) : null;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0 overflow-hidden bg-white", children: resolvedSrc ? (
     // 跨源（shineai-html://<目录令牌>）才敢给 allow-same-origin：页面有自己的存储，却碰不到主界面。
     // key 强制换新元素：sandbox 在导航时快照，复用 srcDoc 那个 iframe 会沿用旧的无 same-origin 标志
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       "iframe",
       {
         title: t2("htmlPreview.title"),
-        src: previewUrl,
+        src: resolvedSrc,
         sandbox: "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads",
         allow: "clipboard-write",
         className: "w-full h-full border-0"
       },
       previewUrl
     )
-  ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+  ) : awaitingLocalUrl ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full w-full bg-white" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
     "iframe",
     {
       title: t2("htmlPreview.title"),
@@ -265949,8 +266067,8 @@ function CodeViewer({ tabId }) {
     );
   };
   if (isMarkdown || isHtml) {
-    const preview2 = isHtml ? /* @__PURE__ */ jsxRuntimeExports.jsx(HtmlPreviewPane, { content: tab2.content }) : /* @__PURE__ */ jsxRuntimeExports.jsx(MarkdownPreviewPane, { content: tab2.content });
-    const splitPreview = isHtml ? /* @__PURE__ */ jsxRuntimeExports.jsx(HtmlPreviewPane, { content: tab2.content }) : /* @__PURE__ */ jsxRuntimeExports.jsx(MarkdownPreviewPane, { content: tab2.content, scrollRef: previewScrollRef });
+    /* shine-html-preview-filepath */ const preview2 = isHtml ? /* @__PURE__ */ jsxRuntimeExports.jsx(HtmlPreviewPane, { content: tab2.content, filePath: tab2.path }) : /* @__PURE__ */ jsxRuntimeExports.jsx(MarkdownPreviewPane, { content: tab2.content });
+    const splitPreview = isHtml ? /* @__PURE__ */ jsxRuntimeExports.jsx(HtmlPreviewPane, { content: tab2.content, filePath: tab2.path }) : /* @__PURE__ */ jsxRuntimeExports.jsx(MarkdownPreviewPane, { content: tab2.content, scrollRef: previewScrollRef });
     return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "h-full flex flex-col", onKeyDown: handleKeyDown, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         MarkdownViewToolbar,
@@ -361991,7 +362109,8 @@ const EMPTY_STATE = { tabs: [], activeTabId: null };
 const AI_HIGHLIGHT_MS = 6e3;
 const MAX_AI_EVENTS = 60;
 const isBookmarkable = (url) => Boolean(url && /^https?:/i.test(url));
-function useBrowserChrome() {
+function useBrowserChrome(scopeOptions = {}) { /* shine-browser-chrome-scope */
+  const { sessionId: scopeSessionId = null, childSessionIds = null, isWebLlmSession = false, scopeMode = "session" } = scopeOptions || {};
   const copy2 = useBrowserCopy();
   const [bridge, setBridge] = reactExports.useState(null);
   const [state2, setState2] = reactExports.useState(EMPTY_STATE);
@@ -362003,8 +362122,62 @@ function useBrowserChrome() {
   const [nowTs, setNowTs] = reactExports.useState(() => Date.now());
   const lastClosedUrls = reactExports.useRef([]);
   const [canReopenClosed, setCanReopenClosed] = reactExports.useState(false);
-  const { tabs: tabs2, activeTabId, cdpPort } = state2;
-  const activeTab = reactExports.useMemo(() => tabs2.find((tab2) => tab2.tabId === activeTabId) ?? null, [tabs2, activeTabId]);
+  const [pinnedTabId, setPinnedTabId] = reactExports.useState(null);
+  const lastTabBySessionRef = reactExports.useRef(/* @__PURE__ */ new Map());
+  const prevScopeSessionRef = reactExports.useRef(scopeSessionId);
+  const prevRawActiveRef = reactExports.useRef(null);
+  const { tabs: allTabs, activeTabId: rawActiveTabId, cdpPort } = state2;
+  const tabs2 = reactExports.useMemo(() => filterTabsForSession(allTabs, scopeSessionId, { childSessionIds, isWebLlmSession, scopeMode, pinnedTabId }), [allTabs, scopeSessionId, childSessionIds, isWebLlmSession, scopeMode, pinnedTabId]);
+  const allTabsCount = allTabs.length;
+  const otherSessionTabCount = reactExports.useMemo(() => countOtherSessionTabs(allTabs, tabs2), [allTabs, tabs2]);
+  const activeTab = reactExports.useMemo(() => tabs2.find((tab2) => tab2.tabId === rawActiveTabId) ?? null, [tabs2, rawActiveTabId]);
+  const activeTabId = activeTab?.tabId ?? null;
+  reactExports.useEffect(() => {
+    const sessionChanged = prevScopeSessionRef.current !== scopeSessionId;
+    const rawChanged = prevRawActiveRef.current !== rawActiveTabId;
+    prevScopeSessionRef.current = scopeSessionId;
+    prevRawActiveRef.current = rawActiveTabId;
+    if (!scopeSessionId || scopeMode === "all") {
+      if (pinnedTabId !== null) setPinnedTabId(null);
+      return;
+    }
+    if (sessionChanged) {
+      if (pinnedTabId !== null) setPinnedTabId(null);
+      const nextVisible = filterTabsForSession(allTabs, scopeSessionId, { childSessionIds, isWebLlmSession, scopeMode: "session", pinnedTabId: null });
+      const preferred = lastTabBySessionRef.current.get(scopeSessionId) ?? null;
+      const targetTabId = pickActiveTabForSession(nextVisible, preferred);
+      if (targetTabId && targetTabId !== rawActiveTabId && bridge?.activateTab) {
+        void bridge.activateTab(targetTabId).catch((err) => console.error("[useBrowserChrome] session switch activateTab failed:", err));
+      }
+      return;
+    }
+    const rawActiveTab = allTabs.find((tab2) => tab2.tabId === rawActiveTabId) ?? null;
+    if (!rawActiveTab) return;
+    const visibleWithoutPin = filterTabsForSession(allTabs, scopeSessionId, { childSessionIds, isWebLlmSession, scopeMode: "session", pinnedTabId: null });
+    if (visibleWithoutPin.some((tab2) => tab2.tabId === rawActiveTabId)) {
+      lastTabBySessionRef.current.set(scopeSessionId, rawActiveTabId);
+      if (pinnedTabId !== null) setPinnedTabId(null);
+      return;
+    }
+    if ((rawChanged || pinnedTabId === rawActiveTabId) && shouldPinExternalActivation(rawActiveTab, scopeSessionId, state2.policy?.tabId ?? null)) {
+      if (pinnedTabId !== rawActiveTabId) setPinnedTabId(rawActiveTabId);
+      return;
+    }
+    if (pinnedTabId !== null) setPinnedTabId(null);
+    const targetTabId = pickActiveTabForSession(visibleWithoutPin, lastTabBySessionRef.current.get(scopeSessionId) ?? null);
+    if (targetTabId && targetTabId !== rawActiveTabId && bridge?.activateTab) {
+      void bridge.activateTab(targetTabId).catch((err) => console.error("[useBrowserChrome] scope sync activateTab failed:", err));
+    }
+  }, [allTabs, bridge, childSessionIds, isWebLlmSession, pinnedTabId, rawActiveTabId, scopeMode, scopeSessionId, state2.policy?.tabId]);
+  reactExports.useEffect(() => {
+    if (!bridge?.onEnsurePane || !scopeSessionId || scopeMode === "all") return;
+    return bridge.onEnsurePane(() => {
+      const latest = state2.tabs.find((tab2) => tab2.tabId === state2.activeTabId) ?? null;
+      if (latest && shouldPinExternalActivation(latest, scopeSessionId, state2.policy?.tabId ?? null)) {
+        setPinnedTabId(latest.tabId);
+      }
+    });
+  }, [bridge, scopeMode, scopeSessionId, state2.activeTabId, state2.policy?.tabId, state2.tabs]);
   const tabTitles = reactExports.useMemo(() => {
     const map2 = {};
     for (const tab2 of tabs2) map2[tab2.tabId] = tab2.title?.trim() || hostFromUrl(tab2.url);
@@ -362054,16 +362227,24 @@ function useBrowserChrome() {
     () => bookmarks.some((entry) => entry.url === activeTab?.url),
     [bookmarks, activeTab?.url]
   );
+  /* shine-browser-highlight-oneshot */
   reactExports.useEffect(() => {
     if (aiEvents.length === 0) return;
-    const timer2 = window.setInterval(() => setNowTs(Date.now()), 1e3);
-    return () => window.clearInterval(timer2);
-  }, [aiEvents.length]);
+    const now = Date.now();
+    let maxRemaining = 0;
+    for (const event2 of aiEvents) {
+      const rem = AI_HIGHLIGHT_MS - (now - event2.at);
+      if (rem > maxRemaining) maxRemaining = rem;
+    }
+    if (maxRemaining <= 0) return;
+    const timer2 = window.setTimeout(() => setNowTs(Date.now()), maxRemaining + 50);
+    return () => window.clearTimeout(timer2);
+  }, [aiEvents]);
   const createTab = reactExports.useCallback(
-    (url) => {
-      void bridge?.createTab(url).catch((err) => console.error("[useBrowserChrome] createTab failed:", err));
+    (url) => { /* shine-browser-chrome-create-scope */
+      void bridge?.createTab(url, scopeSessionId ? { sessionId: scopeSessionId } : void 0).catch((err) => console.error("[useBrowserChrome] createTab failed:", err));
     },
-    [bridge]
+    [bridge, scopeSessionId]
   );
   const closeTab = reactExports.useCallback(
     (tabId) => {
@@ -362100,18 +362281,18 @@ function useBrowserChrome() {
   const openUrl = reactExports.useCallback(
     async (url) => {
       if (!bridge || !url) return;
-      try {
+      try { /* shine-browser-chrome-openurl-scope */
         if (activeTabId) {
           const result2 = await bridge.navigate(activeTabId, url);
           if (!result2?.ok && result2?.error) setAddressError(result2.error);
         } else {
-          await bridge.createTab(url);
+          await bridge.createTab(url, scopeSessionId ? { sessionId: scopeSessionId } : void 0);
         }
       } catch (err) {
         console.error("[useBrowserChrome] navigate failed:", err);
       }
     },
-    [bridge, activeTabId]
+    [bridge, activeTabId, scopeSessionId]
   );
   const submitAddress = reactExports.useCallback(
     async (raw) => {
@@ -362216,7 +362397,9 @@ function useBrowserChrome() {
     bridge,
     state: state2,
     tabs: tabs2,
-    activeTabId,
+    allTabsCount,
+    otherSessionTabCount,
+    /* shine-browser-chrome-return-scope */activeTabId,
     activeTab,
     cdpPort,
     tabTitles,
@@ -362259,14 +362442,25 @@ function useBrowserChrome() {
 }
 const TOOL_BTN = "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent";
 const PANEL_WIDTH = 320;
-function BrowserPaneHost({ onClose, extraActions } = {}) {
+function BrowserPaneHost({ onClose, extraActions } = {}) { /* shine-browser-host-scope */
   const { t: t2 } = useTranslation("app");
-  const chrome2 = useBrowserChrome();
+  const selectedSessionId = useSessionStore((s) => s.selectedSessionId);
+  const allSessions = useSessionStore((s) => s.sessions);
+  const allAgents = useSessionStore((s) => s.agents);
+  const currentSessionProvider = reactExports.useMemo(() => {
+    if (!selectedSessionId || !Array.isArray(allSessions)) return null;
+    return allSessions.find((item) => item.id === selectedSessionId)?.config?.providerId ?? null;
+  }, [allSessions, selectedSessionId]);
+  const childSessionIds = reactExports.useMemo(() => collectSessionFamilyIds(selectedSessionId, allSessions, allAgents), [selectedSessionId, allSessions, allAgents]);
+  const [tabScopeMode, setTabScopeMode] = reactExports.useState("session");
+  const chrome2 = useBrowserChrome({ sessionId: selectedSessionId, childSessionIds, isWebLlmSession: currentSessionProvider === "web-llm", scopeMode: tabScopeMode });
   const isMac2 = reactExports.useMemo(() => isMacPlatform(), []);
   const {
     copy: copy2,
     bridge,
     tabs: tabs2,
+    allTabsCount,
+    otherSessionTabCount,
     activeTabId,
     activeTab,
     cdpPort,
@@ -362307,9 +362501,13 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
     isBookmarkable: isBookmarkable2
   } = chrome2;
   const [addressDraft, setAddressDraft] = reactExports.useState(null);
+  reactExports.useEffect(() => { setAddressDraft(null); }, [activeTabId, selectedSessionId]);
   const currentUrl = activeTab && activeTab.url !== "about:blank" ? activeTab.url : "";
   const address = addressDraft ?? currentUrl;
   const activeError = typeof activeTab?.errorText === "string" && activeTab.errorText.trim() ? activeTab.errorText.trim() : null;
+  /* shine-browser-error-ref */
+  const activeErrorRef = reactExports.useRef(activeError);
+  activeErrorRef.current = activeError;
   const hostRef = reactExports.useRef(null);
   const [menuOpen, setMenuOpen] = reactExports.useState(false);
   useEmbeddedBrowserSuppression(menuOpen);
@@ -362355,20 +362553,28 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
     },
     [bridge]
   );
+  /* shine-browser-occlude-bbox */
   const isHostOccluded = reactExports.useCallback(() => {
-    if (typeof document === "undefined" || typeof document.elementFromPoint !== "function") return false;
-    if (!document.querySelector('[role="dialog"], [role="menu"], [data-shine-floating="true"], [data-shine-composer-popover]')) return false;
+    if (typeof document === "undefined") return false;
+    const overlays = document.querySelectorAll('[role="dialog"], [role="menu"], [role="alert"], [data-shine-floating="true"], [data-shine-composer-popover]');
+    if (!overlays.length) return false;
     const el2 = hostRef.current;
     if (!el2) return false;
     const rect = el2.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return false;
-    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    if (!top) return false;
-    return !el2.contains(top) && !top.contains(el2);
+    for (const overlay of overlays) {
+      if (!(overlay instanceof HTMLElement) || el2.contains(overlay) || overlay.contains(el2)) continue;
+      const oRect = overlay.getBoundingClientRect();
+      if (oRect.width < 2 || oRect.height < 2) continue;
+      if (oRect.left < rect.right && oRect.right > rect.left && oRect.top < rect.bottom && oRect.bottom > rect.top) {
+        return true;
+      }
+    }
+    return false;
   }, []);
   const report2 = reactExports.useCallback(() => {
     if (!bridge?.setEmbedRect) return;
-    if (activeError) {
+    if (activeErrorRef.current) {
       sendRect(null);
       return;
     }
@@ -362396,10 +362602,10 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
       return;
     }
     sendRect({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-  }, [activeError, bridge, isHostOccluded, sendRect]);
+  }, [bridge, isHostOccluded, sendRect]);
   reactExports.useEffect(() => {
     report2();
-  }, [isBlankPage, report2]);
+  }, [isBlankPage, activeError, report2]);
   reactExports.useEffect(() => {
     const startDrag = (event2) => {
       const target2 = event2.target;
@@ -362557,10 +362763,29 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
         copy: copy2,
         isMac: isMac2,
         embedded: true,
-        trailing: zoomControls || extraActions ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+        trailing: /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [ /* shine-browser-scope-toggle */
+          selectedSessionId && (allTabsCount > 0 || tabScopeMode === "all") && /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "data-shine-browser-scope-toggle": tabScopeMode,
+            onClick: () => setTabScopeMode((prev) => prev === "session" ? "all" : "session"),
+            title: tabScopeMode === "session"
+              ? (instance.language.startsWith("zh") ? `当前仅显示本会话标签（${tabs2.length}/${allTabsCount}），点击查看全部会话标签` : `Showing current session tabs (${tabs2.length}/${allTabsCount}). Click to show all.`)
+              : (instance.language.startsWith("zh") ? `正在显示全部会话标签（共 ${allTabsCount} 个），点击仅看本会话` : `Showing all ${allTabsCount} tabs. Click to filter to current session.`),
+            className: cn(
+              "mr-1 flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium tabular-nums transition-colors",
+              tabScopeMode === "all"
+                ? "border-border bg-bg-hover text-text-primary"
+                : "border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+            ),
+            children: tabScopeMode === "all"
+              ? (instance.language.startsWith("zh") ? `全部 · ${allTabsCount}` : `All · ${allTabsCount}`)
+              : (otherSessionTabCount > 0
+                ? (instance.language.startsWith("zh") ? `本会话 ${tabs2.length}/${allTabsCount}` : `Session ${tabs2.length}/${allTabsCount}`)
+                : (instance.language.startsWith("zh") ? "本会话" : "Session"))
+          }),
           zoomControls,
           extraActions
-        ] }) : void 0,
+        ] }),
         policy: policy2,
         onActivate: activateTab,
         onTakeover: takeoverTab,
@@ -362770,7 +362995,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
                   }),
                   activeTab?.url && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                     type: "button",
-                    onClick: () => void openInSystem(activeTab.url),
+                    onClick: () => void bridge?.openInSystem?.(activeTab.url),
                     className: "flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-hover",
                     children: [
                       /* @__PURE__ */ jsxRuntimeExports.jsx(ExternalLink, { className: "h-3.5 w-3.5" }),
@@ -362788,6 +363013,13 @@ function BrowserPaneHost({ onClose, extraActions } = {}) {
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-empty-emblem", "aria-hidden": "true", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { className: "h-6 w-6" }) }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-base font-medium text-text-primary", children: instance.language.startsWith("zh") ? "内置浏览器" : "Built-in Browser" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-text-muted max-w-[300px] text-center leading-relaxed", children: instance.language.startsWith("zh") ? "支持实时预览本地服务、浏览网页或直接把页面内容发给 AI 分析" : "Preview localhost apps, browse docs, or send page content straight to AI." }),
+        /* shine-browser-start-scope-hint */selectedSessionId && tabScopeMode === "session" && otherSessionTabCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+          type: "button",
+          "data-shine-browser-show-all-hint": "true",
+          onClick: () => setTabScopeMode("all"),
+          className: "mt-1 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-[11.5px] text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary",
+          children: instance.language.startsWith("zh") ? `本会话暂无标签 · 查看其他会话的 ${otherSessionTabCount} 个页面` : `No tabs in this session · View ${otherSessionTabCount} tab(s) from other sessions`
+        }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-ag-browser-quick-section", children: [
           { label: "localhost:3000", url: "http://localhost:3000" },
           { label: "localhost:5173", url: "http://localhost:5173" },
@@ -380944,19 +381176,22 @@ function MainPanel() {
     }
   };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "canvas", "data-shine-ag2-canvas": "true", className: "shine-ag2-canvas flex h-full flex-col", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-ag2-canvas-tabs", role: "tablist", "aria-label": "视图切换", children: [
-      { id: "sessions", label: "对话" },
-      { id: "timeline", label: "时间线" },
-      { id: "explorer", label: "文件" },
-      { id: "git", label: "改动" }
-    ].map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
-      type: "button",
-      role: "tab",
-      "aria-selected": activeCanvasTab === tab2.id,
-      onClick: () => setCanvasTab(tab2.id),
-      className: `shine-ag2-canvas-tab ${activeCanvasTab === tab2.id ? "is-active" : ""}`,
-      children: tab2.label
-    }, tab2.id)) }),
+    /* shine-p0-checkpoints-ui *//* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-canvas-tabs", role: "tablist", "aria-label": "视图切换", children: [
+      [
+        { id: "sessions", label: "对话" },
+        { id: "timeline", label: "时间线" },
+        { id: "explorer", label: "文件" },
+        { id: "git", label: "改动" }
+      ].map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+        type: "button",
+        role: "tab",
+        "aria-selected": activeCanvasTab === tab2.id,
+        onClick: () => setCanvasTab(tab2.id),
+        className: `shine-ag2-canvas-tab ${activeCanvasTab === tab2.id ? "is-active" : ""}`,
+        children: tab2.label
+      }, tab2.id)),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(getShineCheckpointsControl(), {})
+    ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(MainPanelHeader, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 flex-1", children: needsSplit ? /* @__PURE__ */ jsxRuntimeExports.jsxs(Ve$1, { vertical: true, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(Ve$1.Pane, { minSize: 120, children: mainContent }),
@@ -383953,7 +384188,7 @@ const DirGroupCard = React$1.memo(function DirGroupCard2({
           "div",
           {
             onContextMenu: (event2) => onDirContextMenu(event2, {
-              workDir: group2.type === "directory" || group2.type === "scratch" ? group2.key : void 0,
+              workDir: /* shine-dir-menu-workdir-card */resolveDirMenuWorkDir(group2),
               workspaceId: group2.type === "workspace" ? group2.key : void 0
             }),
             className: "shine-space-header w-full flex items-center gap-1.5 px-1.5 py-1.5 hover:bg-bg-hover btn-transition text-left select-none",
@@ -384108,7 +384343,7 @@ const DormantProjectGroupsCard = React$1.memo(function DormantProjectGroupsCard2
       {
         className: "rounded-md border border-transparent flex items-center gap-2 px-2 py-1.5 bg-transparent hover:bg-bg-hover/60",
         onContextMenu: (e3) => onDirContextMenu(e3, {
-          workDir: group2.type === "directory" || group2.type === "scratch" ? group2.key : void 0,
+          workDir: /* shine-dir-menu-workdir-dormant */resolveDirMenuWorkDir(group2),
           workspaceId: group2.type === "workspace" ? group2.key : void 0
         }),
         children: [
@@ -386522,12 +386757,7 @@ function DirContextMenu({
   const { t: t2 } = useTranslation("layoutDesignLibrarySidebarView");
   const dirMenuRef = reactExports.useRef(null);
   const [dirPos, setDirPos] = reactExports.useState({ left: dirContextMenu.x, top: dirContextMenu.y });
-  const matchesDir = (sessionWorkDir) => {
-    const dir = dirContextMenu.workDir;
-    if (!dir || !sessionWorkDir) return false;
-    if (sessionWorkDir === dir) return true;
-    return isScratchWorkingDirectory(dir) && isScratchWorkingDirectory(sessionWorkDir);
-  };
+  const matchesDir = /* shine-dir-menu-match */(sessionWorkDir) => matchesDirPath(dirContextMenu.workDir, sessionWorkDir, isScratchWorkingDirectory);
   reactExports.useEffect(() => {
     const handleClick = (e3) => {
       if (dirMenuRef.current && !dirMenuRef.current.contains(e3.target)) onClose();
@@ -386635,7 +386865,11 @@ function DirContextMenu({
                       await settingsState.updateSetting("obsidianVaultPath", selectResult.vaultPath);
                     }
                   }
-                  const dirSessions = sessions2.filter((s2) => matchesDir(s2.config?.workingDirectory));
+                  const dirSessions = /* shine-dir-menu-export */collectDirSessions(sessions2, dirContextMenu.workDir, {
+                    isScratch: isScratchWorkingDirectory,
+                    getProjectRoot: getSessionProjectRoot,
+                    isTopLevel: isTopLevelListSession
+                  });
                   if (dirSessions.length === 0) {
                     await alertAsync({ message: t2("dirMenu.noSessions") });
                     return;
@@ -386662,10 +386896,17 @@ function DirContextMenu({
             {
               onClick: async () => {
                 onClose();
-                const doneSessions = sessions2.filter(
-                  (s2) => matchesDir(s2.config?.workingDirectory) && (s2.status === "completed" || s2.status === "terminated")
-                );
-                if (doneSessions.length === 0) return;
+                const doneSessions = /* shine-dir-menu-clean */collectDirSessions(sessions2, dirContextMenu.workDir, {
+                  doneOnly: true,
+                  doneStatuses: DONE_STATUSES,
+                  isScratch: isScratchWorkingDirectory,
+                  getProjectRoot: getSessionProjectRoot,
+                  isTopLevel: isTopLevelListSession
+                });
+                if (doneSessions.length === 0) {
+                  await alertAsync({ message: t2("dirMenu.noDoneSessions") });
+                  return;
+                }
                 if (!await confirmAsync({
                   title: t2("dirMenu.confirmTitle"),
                   message: t2("dirMenu.cleanConfirmMessage", { count: doneSessions.length }),
@@ -387180,7 +387421,13 @@ function SessionsContent() {
     setNewSessionDialogInitialDir,
     setNewSessionDialogInitialWorkspaceId,
     setActiveWorkspace
-  } = useUIStore();
+  } = useUIStore(
+    useShallow((state2) => ({
+      setNewSessionDialogInitialDir: state2.setNewSessionDialogInitialDir,
+      setNewSessionDialogInitialWorkspaceId: state2.setNewSessionDialogInitialWorkspaceId,
+      setActiveWorkspace: state2.setActiveWorkspace
+    }))
+  );
   const providers = useProviders();
   const sessionFullscreenActive = useUIStore((state2) => state2.sessionFullscreenActive);
   const sessionDisplayMode = useUIStore((state2) => state2.sessionDisplayMode);
@@ -410000,9 +410247,13 @@ function AgentDispatchPoolSettingsSection() {
         saved = null;
       }
       if (cancelled) return;
+      /* shine-dispatch-pool-init */const __defaultProviders = saved?.allowedAgentProviders ?? (() => {
+        const nonWeb = enabledProviders.filter((p3) => p3.adapterType !== "web-llm").map((p3) => p3.id);
+        return nonWeb.length > 0 ? nonWeb : enabledProviders.map((p3) => p3.id);
+      })();
       setDraft(toConfigPayload(fromConfig(
         enabledProviders,
-        saved?.allowedAgentProviders,
+        __defaultProviders,
         saved?.allowedAgentModels
       )));
     })();
@@ -410051,7 +410302,7 @@ function AgentDispatchPoolSettingsSection() {
       /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { className: "text-sm font-semibold text-text-primary", children: t2("dispatchPool.title") })
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-text-muted leading-relaxed", children: t2("dispatchPool.description") }),
-    jsxRuntimeExports.jsx(CollaborationSettingsPanel, { providers: enabledProviders, zh: instance.language.startsWith("zh"), formPage: true }),
+    /* shine-dispatch-pool-panel */jsxRuntimeExports.jsx(CollaborationSettingsPanel, { providers: enabledProviders, zh: instance.language.startsWith("zh"), dispatchPool: draft, formPage: true }),
     draft === null ? /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-text-muted", children: t2("common:status.loading") }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         AgentDispatchPoolEditor,
@@ -412616,7 +412867,7 @@ function GeneralContent({ isNoviceMode = false } = {}) {
           )
         }
       ),
-      !isNoviceMode && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      /* shine-general-use-ctrl-enter *//* @__PURE__ */ jsxRuntimeExports.jsx(
         SettingRow,
         {
           title: t2("general.settings.useCtrlEnter.title"),
@@ -418416,8 +418667,9 @@ const HtmlPreviewModal$1 = React$1.memo(HtmlPreviewModal);
 function openWithSystemApp(path2) {
   void (window.shineAI?.folderOpener?.openPath?.(path2) ?? window.shineAI?.shell?.openPath?.(path2));
 }
-function openInBuiltinBrowser(url) {
-  void window.shineAI?.browser?.openWindow?.(url, { newTab: true });
+function openInBuiltinBrowser(url) { /* shine-browser-open-session */
+  const sid = typeof useSessionStore !== "undefined" ? useSessionStore.getState?.()?.selectedSessionId : void 0;
+  void window.shineAI?.browser?.openWindow?.(url, { newTab: true, sessionId: sid || void 0 });
 }
 function HtmlFilePreview({
   open,

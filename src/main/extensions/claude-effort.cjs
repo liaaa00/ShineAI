@@ -27,8 +27,17 @@ function stopOwnedQueryProcesses(adapter, id) {
   for (const child of children) {
     if (child.exitCode !== null || child.signalCode != null) continue;
     // User stop only: bypass the SDK's Windows 2s + 5s graceful-close delay.
+    // On Windows, also terminate the full process tree so orphaned shells/renders exit cleanly.
+    if (process.platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+      try {
+        require('node:child_process').spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+        });
+      } catch {}
+    }
     // Use the actual owned ChildProcess object, never a process-name lookup.
-    child.kill('SIGKILL');
+    try { child.kill('SIGKILL'); } catch {}
   }
 }
 const levels = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -86,13 +95,76 @@ function attachAdaptiveShim(options) {
     options.executableArgs = args;
   }
 }
+function sanitizeWindowsClaudeEnv(env, options = {}) {
+  if (!env || typeof env !== 'object') return false;
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'win32') return false;
+
+  const pathKeys = Object.keys(env).filter(k => k.toLowerCase() === 'path');
+  if (pathKeys.length === 0) return false;
+
+  const {
+    findWindowsGitBashDir,
+    prepareCodexShellEnv,
+  } = require('./codex-shell-env.cjs');
+
+  let changed = false;
+
+  // Merge duplicate Windows Path/PATH casing keys (e.g. Explorer's `Path` + Node's `PATH`)
+  // before sanitizing so ChildProcess never receives conflicting PATH entries.
+  if (pathKeys.length > 1 || pathKeys[0] !== 'PATH') {
+    const merged = [];
+    const seen = new Set();
+    for (const key of pathKeys) {
+      for (const rawSeg of String(env[key] || '').split(';')) {
+        const seg = rawSeg.trim();
+        if (!seg) continue;
+        const norm = seg.replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '').toLowerCase();
+        if (!norm || seen.has(norm)) continue;
+        seen.add(norm);
+        merged.push(seg);
+      }
+      delete env[key];
+    }
+    env.PATH = merged.join(';');
+    changed = true;
+  }
+
+  const beforePath = env.PATH;
+  const beforeBash = env.CLAUDE_CODE_GIT_BASH_PATH;
+
+  let gitBashDir = options.gitBashDir;
+  if (gitBashDir === undefined) {
+    const configured = typeof env.CLAUDE_CODE_GIT_BASH_PATH === 'string'
+      ? env.CLAUDE_CODE_GIT_BASH_PATH.trim().replace(/^["']|["']$/g, '')
+      : '';
+    const existsSync = options.existsSync ?? fs.existsSync;
+    if (configured && !/[\\/]windows[\\/]system32[\\/]bash\.exe$/i.test(configured) && existsSync(configured)) {
+      gitBashDir = path.win32.dirname(configured);
+    } else {
+      gitBashDir = findWindowsGitBashDir({ ...options, env });
+    }
+  }
+
+  if (gitBashDir && (!env.CLAUDE_CODE_GIT_BASH_PATH || /[\\/]windows[\\/]system32[\\/]bash\.exe$/i.test(env.CLAUDE_CODE_GIT_BASH_PATH))) {
+    env.CLAUDE_CODE_GIT_BASH_PATH = path.win32.join(gitBashDir, 'bash.exe');
+  }
+
+  prepareCodexShellEnv(env, { ...options, gitBashDir });
+
+  if (env.PATH !== beforePath || env.CLAUDE_CODE_GIT_BASH_PATH !== beforeBash) {
+    changed = true;
+  }
+  return changed;
+}
+
 function configureQueryOptions(adapter, id, config, options) {
   require('./claude-auth.cjs').configureAuthentication(config, options);
   trackQueryProcess(adapter, id, options);
   const env = { ...options.env };
   const settings = options.settings || {};
   const settingsEnv = { ...settings.env };
-  let envChanged = false;
+  let envChanged = sanitizeWindowsClaudeEnv(env);
   let settingsChanged = false;
 
   const model = options.model || config.model || env.ANTHROPIC_MODEL || settingsEnv.ANTHROPIC_MODEL;
@@ -130,6 +202,22 @@ function configureQueryOptions(adapter, id, config, options) {
 
   if (envChanged) options.env = env;
   if (settingsChanged) options.settings = { ...settings, env: settingsEnv };
+
+  // Attach tolerant Edit normalizer after permissionHook so Claude CLI's built-in
+  // Edit automatically heals CRLF/indent/whitespace mismatches without touching the
+  // bundled PreToolUse anchor or bypassing execution-policy approvals.
+  try {
+    const existingPre = Array.isArray(options.hooks?.PreToolUse) ? options.hooks.PreToolUse : [];
+    if (!existingPre.some((entry) => entry && entry.__shineTolerantEditHook)) {
+      const editHook = require('./tolerant-edit.cjs').createClaudeTolerantEditHook();
+      editHook.__shineTolerantEditHook = true;
+      options.hooks = {
+        ...(options.hooks || {}),
+        PreToolUse: [...existingPre, editHook],
+      };
+    }
+  } catch {}
+
   return options;
 }
 function setSessionEffort(adapter, id, value) {
@@ -152,4 +240,4 @@ async function synchronizeBeforeInput(adapter, id) {
   }
   delete config[dirtyEffort];
 }
-module.exports = { trackQueryProcess, stopOwnedQueryProcesses, normalizeEffort, selectedEffort, requiresAdaptiveThinkingOverride, configureQueryOptions, setSessionEffort, synchronizeBeforeInput };
+module.exports = { trackQueryProcess, stopOwnedQueryProcesses, normalizeEffort, selectedEffort, requiresAdaptiveThinkingOverride, sanitizeWindowsClaudeEnv, configureQueryOptions, setSessionEffort, synchronizeBeforeInput };

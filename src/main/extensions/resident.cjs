@@ -319,9 +319,8 @@ function register(context) {
     return { message: result.message };
   });
 
-  // Sends the user's latest group message to every member's own session and records
-  // each real answer back into the group thread. Members are asked one at a time so
-  // a slow expert cannot block the others, and a member that fails is noted as such.
+  // Sends the user's latest group message to every member's own session in parallel
+  // and records each real answer back into the group thread.
   handle('group-ask-all', async (_event, groupId, userEventId) => {
     const group = store.groupById(String(groupId || ''));
     if (!group) return { error: 'not-found' };
@@ -329,34 +328,35 @@ function register(context) {
     if (threads.error) return { error: threads.error };
     const question = (threads.messages || []).find(row => row.id === userEventId);
     if (!question) return { error: 'message-not-found' };
-    const answers = [];
-    for (const instanceId of group.agent_instance_ids) {
+    const settled = await Promise.allSettled(group.agent_instance_ids.map(async (instanceId) => {
       const agent = store.agentByInstance(instanceId);
-      if (!agent || !agent.enabled) { answers.push({ instanceId, error: 'disabled' }); continue; }
+      if (!agent || !agent.enabled) return { instanceId, error: 'disabled' };
       const sessionId = agent.session_id || await runner.ensureSession({
         agentInstanceId: instanceId,
         displayName: agent.display_name,
         providerId: context?.defaultProviderId,
         workingDirectory: context?.defaultWorkingDirectory,
       });
-      if (!sessionId) { answers.push({ instanceId, error: 'no-session' }); continue; }
+      if (!sessionId) return { instanceId, error: 'no-session' };
       const outcome = await runner.ask({
         agentInstanceId: instanceId,
         sessionId,
         question: question.text,
         kind: 'group_msg',
       });
-      if (outcome.error) {
-        answers.push({ instanceId, error: outcome.error });
-        continue;
-      }
+      if (outcome.error) return { instanceId, error: outcome.error };
       store.addGroupMessage({
         groupId: group.id,
         senderInstanceId: instanceId,
         text: outcome.event.text,
       });
-      answers.push({ instanceId, ok: true });
-    }
+      return { instanceId, ok: true };
+    }));
+    const answers = settled.map((item, idx) =>
+      item.status === 'fulfilled'
+        ? item.value
+        : { instanceId: group.agent_instance_ids[idx], error: item.reason?.message || 'ask-failed' }
+    );
     broadcast({ action: 'group-message', groupId: group.id });
     return { answers };
   });

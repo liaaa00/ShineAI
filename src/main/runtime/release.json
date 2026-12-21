@@ -1,5 +1,5 @@
 {
-  "release": "1.0.13",
-  "date": "2026-12-16",
-  "description": "生成中的深度思考支持点击标题折叠和展开；包含 1.0.12 的单色工作台界面改版、记忆手动新建与编辑、外部客户端连接等改动"
+  "release": "1.0.14",
+  "date": "2026-12-20",
+  "description": "全面升级 Agent 执行稳定性与任务进度体验：支持大尺寸截图自动压缩（view_image）、多 hunk 补丁顺序消歧与行号上下文诊断（apply_patch / Claude PreToolUse 宽容 Edit）、中途预告停摆自动续跑、未配置生图/生视频时自动隐藏对应 MCP、三端实时任务进度同步与 Claude TaskCreate/TaskUpdate 接入，以及工具熔断与内置浏览器 CDP 超时修复"
 }

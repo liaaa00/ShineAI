@@ -15,6 +15,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const {
+  repairMalformedJsonString: repairToolJson,
+  unescapeDoubleEscapedJson,
+  parseToolArgumentsJson,
+} = require('./tool-json-repair.cjs');
+const { assertSafeBashCommand } = require('./bash-command-guard.cjs');
 
 const MAX_CALLS_PER_TURN = 3;
 const MAX_RESULT_CHARS = 20000;
@@ -80,113 +86,28 @@ function normalizeInput(name, input) {
 }
 
 // ---------------------------------------------------------------------------
-// Parsing
+// Parsing (delegated to shared ./tool-json-repair.cjs)
 // ---------------------------------------------------------------------------
-
-const VALID_JSON_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't']);
-
-/**
- * Repair common LLM mistakes inside JSON tool calls without weakening schema rules:
- * 1) unescaped control characters (\n, \r, \t, <0x20) inside string literals;
- * 2) unescaped Windows backslashes (e.g. C:\Users\...) inside string literals;
- * 3) trailing commas before `}` or `]` outside string literals.
- */
-function repairToolJson(raw) {
-  const source = String(raw || '');
-  let out = '';
-  let inString = false;
-  for (let i = 0; i < source.length; i += 1) {
-    const ch = source[i];
-    if (!inString) {
-      if (ch === '"') {
-        inString = true;
-        out += ch;
-        continue;
-      }
-      if (ch === ',') {
-        let k = i + 1;
-        while (k < source.length && /\s/.test(source[k])) k += 1;
-        if (source[k] === '}' || source[k] === ']') continue;
-      }
-      out += ch;
-      continue;
-    }
-    if (ch === '"') {
-      inString = false;
-      out += ch;
-      continue;
-    }
-    if (ch === '\\') {
-      const next = source[i + 1];
-      if (next === undefined) {
-        out += '\\\\';
-        continue;
-      }
-      if (VALID_JSON_ESCAPES.has(next)) {
-        out += '\\' + next;
-        i += 1;
-        continue;
-      }
-      if (next === 'u' && /^[0-9a-fA-F]{4}/.test(source.slice(i + 2, i + 6))) {
-        out += source.slice(i, i + 6);
-        i += 5;
-        continue;
-      }
-      out += '\\\\';
-      continue;
-    }
-    const code = ch.charCodeAt(0);
-    if (code < 0x20) {
-      if (ch === '\n') out += '\\n';
-      else if (ch === '\r') out += '\\r';
-      else if (ch === '\t') out += '\\t';
-      else if (ch === '\b') out += '\\b';
-      else if (ch === '\f') out += '\\f';
-      else out += '\\u' + code.toString(16).padStart(4, '0');
-      continue;
-    }
-    out += ch;
-  }
-  return out;
-}
-
-function unescapeDoubleEscapedJson(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed.startsWith('{\\"') && !trimmed.startsWith('{\\n')) return null;
-  try {
-    return JSON.parse('"' + trimmed.replace(/(^|[^\\])"/g, '$1\\"') + '"');
-  } catch {
-    return null;
-  }
-}
 
 function toCall(raw) {
   const text = String(raw || '').trim();
   let parsed;
   try {
-    parsed = JSON.parse(text);
+    parsed = parseToolArgumentsJson(text);
   } catch (error) {
-    try {
-      parsed = JSON.parse(repairToolJson(text));
-    } catch {
-      const unescaped = unescapeDoubleEscapedJson(text);
-      if (unescaped) {
-        try {
-          parsed = JSON.parse(unescaped);
-        } catch {
-          try {
-            parsed = JSON.parse(repairToolJson(unescaped));
-          } catch {}
-        }
-      }
-      if (!parsed) {
-        const msg = String(error?.message || error);
-        const likelyTruncated = text.length > 2000 || /unterminated string|unexpected end/i.test(msg);
-        const hint = likelyTruncated
-          ? '（长内容 JSON 可能被截断或包含未转义引号，请拆分为：先用 Write 写入简短骨架，再用多次小块 Edit 分段补充，或改用 Bash 写入文件）'
-          : '';
-        return { error: '工具块不是合法 JSON：' + msg + hint, raw: text };
-      }
+    const unescaped = unescapeDoubleEscapedJson(text);
+    if (unescaped) {
+      try {
+        parsed = parseToolArgumentsJson(unescaped);
+      } catch {}
+    }
+    if (!parsed) {
+      const msg = String(error?.message || error || 'invalid JSON');
+      const likelyTruncated = text.length > 2000 || /unterminated string|unexpected end/i.test(msg);
+      const hint = likelyTruncated
+        ? '（长内容 JSON 可能被截断或包含未转义引号，请拆分为：先用 Write 写入简短骨架，再用多次小块 Edit 分段补充，或改用 Bash 写入文件）'
+        : '';
+      return { error: '工具块不是合法 JSON：' + msg + hint, raw: text };
     }
   }
   if (!parsed || typeof parsed !== 'object') return { error: '工具块必须是 JSON 对象', raw: text };
@@ -297,22 +218,26 @@ function isInside(root, target) {
   return rel !== '..' && !rel.startsWith('..' + path.sep);
 }
 
+function resolveNearestReal(target) {
+  let current = target;
+  for (;;) {
+    try {
+      const real = fs.realpathSync.native(current);
+      return path.resolve(real, path.relative(current, target));
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return target;
+      current = parent;
+    }
+  }
+}
+
 // Follows symlinks through the nearest existing ancestor so a link inside the
 // workspace cannot point the tool outside it.
 function realInside(root, target) {
   let realRoot;
   try { realRoot = fs.realpathSync.native(root); } catch { return false; }
-  let current = target;
-  for (;;) {
-    try {
-      const real = fs.realpathSync.native(current);
-      return isInside(realRoot, path.resolve(real, path.relative(current, target)));
-    } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return false;
-      current = parent;
-    }
-  }
+  return isInside(realRoot, resolveNearestReal(target));
 }
 
 function isSensitivePath(abs) {
@@ -410,8 +335,19 @@ function createToolRuntime(options = {}) {
       const [file] = options.loadFiles([abs], options.allowlist || []);
       return file.body;
     }
-    if (isSensitivePath(abs)) throw new Error('疑似敏感文件，已拒绝读取：' + rel(abs));
+    const realAbs = resolveNearestReal(abs);
+    if (isSensitivePath(abs) || isSensitivePath(realAbs)) throw new Error('疑似敏感文件，已拒绝读取：' + rel(abs));
     return fs.readFileSync(abs, 'utf8');
+  }
+
+  async function readGuardedAsync(abs) {
+    if (typeof options.loadFiles === 'function') {
+      const [file] = options.loadFiles([abs], options.allowlist || []);
+      return file.body;
+    }
+    const realAbs = resolveNearestReal(abs);
+    if (isSensitivePath(abs) || isSensitivePath(realAbs)) throw new Error('疑似敏感文件，已拒绝读取：' + rel(abs));
+    return fs.promises.readFile(abs, 'utf8');
   }
 
   function policyInput(name, input) {
@@ -434,6 +370,11 @@ function createToolRuntime(options = {}) {
     if (name === 'Bash') {
       if (typeof input.command !== 'string' || !input.command.trim()) return { decision: 'deny', reason: 'Bash 需要 command 字符串' };
       if (input.command.length > MAX_COMMAND_CHARS) return { decision: 'deny', reason: '命令过长（上限 ' + MAX_COMMAND_CHARS + ' 字符）' };
+      try {
+        assertSafeBashCommand(input.command);
+      } catch (error) {
+        return { decision: 'deny', reason: error?.message || '命令被安全护栏拦截' };
+      }
     }
     let boundary = null;
     if (name === 'Read' || name === 'Write' || name === 'Edit') {
@@ -444,9 +385,10 @@ function createToolRuntime(options = {}) {
       : name === 'Grep' || name === 'LS' ? (input.path || '.') : null;
     if (pathValue !== null) {
       const abs = resolveTarget(pathValue);
+      const realAbs = resolveNearestReal(abs);
       if (!TOOLS[name].readOnly) {
-        if (isSensitivePath(abs)) return { decision: 'deny', reason: '不允许写入疑似敏感文件：' + rel(abs) };
-        if (isGitInternal(abs)) return { decision: 'deny', reason: '不允许直接修改 .git 目录' };
+        if (isSensitivePath(abs) || isSensitivePath(realAbs)) return { decision: 'deny', reason: '不允许写入疑似敏感文件：' + rel(abs) };
+        if (isGitInternal(abs) || isGitInternal(realAbs)) return { decision: 'deny', reason: '不允许直接修改 .git 目录' };
       }
       if (!isInside(workspaceRoot, abs) || !realInside(workspaceRoot, abs)) {
         boundary = { decision: 'ask', message: '需要你确认：访问工作目录之外的 ' + abs };
@@ -474,7 +416,9 @@ function createToolRuntime(options = {}) {
     if (verdict.decision === 'deny') return { allow: false, reason: verdict.reason };
     if (!approvals) return { allow: false, reason: verdict.reason + '（没有可用的确认通道）' };
     try {
-      if (typeof approvals.granted === 'function' && approvals.granted(sessionKey, call.name)) return { allow: true };
+      const highRisk = typeof policy.isHighRiskAsk === 'function'
+        && policy.isHighRiskAsk(call.name, policyInput(call.name, call.input), workspaceRoot);
+      if (!highRisk && typeof approvals.granted === 'function' && approvals.granted(sessionKey, call.name)) return { allow: true };
       const answer = await approvals.emit(null, {
         sessionKey,
         toolName: call.name,
@@ -521,7 +465,7 @@ function createToolRuntime(options = {}) {
     return rel(abs) + ':\n' + (shown.join('\n') || '（空目录）') + extra;
   }
 
-  function toolGrep(input) {
+  async function toolGrep(input, signal) {
     let regex;
     try {
       regex = new RegExp(input.pattern, input.ignore_case || input['-i'] ? 'i' : '');
@@ -531,15 +475,16 @@ function createToolRuntime(options = {}) {
     const start = resolveTarget(input.path || '.');
     const globRe = input.glob ? globToRegExp(input.glob) : null;
     const globHasSlash = typeof input.glob === 'string' && input.glob.includes('/');
-    const stat = fs.statSync(start);
+    const stat = await fs.promises.stat(start);
     const files = [];
     if (stat.isFile()) files.push(start);
     else {
       const stack = [start];
       while (stack.length && files.length < MAX_GREP_FILES) {
+        if (signal?.aborted) break;
         const dir = stack.pop();
         let entries;
-        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+        try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
         for (const entry of entries) {
           const full = path.join(dir, entry.name);
           if (entry.isSymbolicLink()) continue;
@@ -550,23 +495,38 @@ function createToolRuntime(options = {}) {
       }
     }
     files.sort();
+    const matchedFiles = globRe
+      ? files.filter((file) => globRe.test(globHasSlash ? rel(file) : path.basename(file)))
+      : files;
     const out = [];
     let skipped = 0;
     let scanned = 0;
-    for (const file of files) {
-      if (out.length >= MAX_GREP_MATCHES) break;
-      const relative = rel(file);
-      if (globRe && !globRe.test(globHasSlash ? relative : path.basename(file))) continue;
-      let size = 0;
-      try { size = fs.statSync(file).size; } catch { continue; }
-      if (size > MAX_GREP_FILE_BYTES) continue;
-      let body;
-      try { body = readGuarded(file); } catch { skipped += 1; continue; }
-      if (looksBinary(body)) continue;
-      scanned += 1;
-      const lines = body.split(/\r?\n/);
-      for (let i = 0; i < lines.length && out.length < MAX_GREP_MATCHES; i += 1) {
-        if (regex.test(lines[i])) out.push(relative + ':' + (i + 1) + ':' + (lines[i].length > 300 ? lines[i].slice(0, 300) + '…' : lines[i]));
+    const BATCH = 16;
+    for (let idx = 0; idx < matchedFiles.length && out.length < MAX_GREP_MATCHES; idx += BATCH) {
+      if (signal?.aborted) break;
+      const slice = matchedFiles.slice(idx, idx + BATCH);
+      const loaded = await Promise.all(slice.map(async (file) => {
+        let size = 0;
+        try { size = (await fs.promises.stat(file)).size; } catch { return { status: 'ignore' }; }
+        if (size > MAX_GREP_FILE_BYTES) return { status: 'ignore' };
+        try {
+          const body = await readGuardedAsync(file);
+          if (looksBinary(body)) return { status: 'ignore' };
+          return { status: 'ok', file, body };
+        } catch {
+          return { status: 'skipped' };
+        }
+      }));
+      for (const item of loaded) {
+        if (out.length >= MAX_GREP_MATCHES) break;
+        if (item.status === 'skipped') { skipped += 1; continue; }
+        if (item.status !== 'ok') continue;
+        scanned += 1;
+        const relative = rel(item.file);
+        const lines = item.body.split(/\r?\n/);
+        for (let i = 0; i < lines.length && out.length < MAX_GREP_MATCHES; i += 1) {
+          if (regex.test(lines[i])) out.push(relative + ':' + (i + 1) + ':' + (lines[i].length > 300 ? lines[i].slice(0, 300) + '…' : lines[i]));
+        }
       }
     }
     const notes = [];
@@ -618,6 +578,11 @@ function createToolRuntime(options = {}) {
   }
 
   function toolBash(input, signal) {
+    try {
+      assertSafeBashCommand(input.command);
+    } catch (error) {
+      return Promise.resolve({ content: error?.message || '命令被安全护栏拦截', isError: true });
+    }
     const timeoutMs = Math.max(1000, Math.min(MAX_COMMAND_TIMEOUT_MS, Math.floor(Number(input.timeout_ms) || DEFAULT_COMMAND_TIMEOUT_MS)));
     return new Promise((resolve) => {
       let child;
@@ -692,7 +657,7 @@ function createToolRuntime(options = {}) {
       let result;
       if (call.name === 'Read') result = { content: toolRead(call.input), isError: false };
       else if (call.name === 'LS') result = { content: toolLs(call.input), isError: false };
-      else if (call.name === 'Grep') result = { content: toolGrep(call.input), isError: false };
+      else if (call.name === 'Grep') result = { content: await toolGrep(call.input, runOptions.signal), isError: false };
       else if (call.name === 'Write') result = { content: toolWrite(call.input), isError: false };
       else if (call.name === 'Edit') result = { content: toolEdit(call.input), isError: false };
       else result = await toolBash(call.input, runOptions.signal);

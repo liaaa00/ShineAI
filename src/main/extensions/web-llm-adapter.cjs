@@ -6,6 +6,7 @@ const { EventEmitter } = require('node:events');
 const { validateConversationUrl } = require('./web-llm-target.cjs');
 const webTools = require('./web-llm-tools.cjs');
 const { createDialogApprovals } = require('./web-llm-approval.cjs');
+const { sanitizeWebLlmSystemPrompt } = require('./system-prompt-hygiene.cjs');
 
 const MAX_TOOL_ROUNDS = 25;
 
@@ -82,6 +83,7 @@ class WebLlmAdapter extends EventEmitter {
   }
 
   pushMessage(session, message) {
+    session.lastActivityAt = Date.now();
     session.messages.push(message);
     this.emit('conversation-message', session.id, message);
     return message;
@@ -135,6 +137,8 @@ class WebLlmAdapter extends EventEmitter {
       systemPromptSent: false,
       turnGeneration: 0,
       abort: null,
+      lastActivityAt: Date.now(),
+      activeToolCalls: new Set(),
     };
     this.sessions.set(sessionId, session);
 
@@ -143,8 +147,15 @@ class WebLlmAdapter extends EventEmitter {
       delete session.config.initialPrompt;
       await this.sendMessage(sessionId, prompt);
     } else {
+      session.lastActivityAt = Date.now();
       session.status = 'waiting_input';
       this.emit('status-change', sessionId, 'waiting_input');
+      this.emit('event', {
+        sessionId,
+        type: 'turn_complete',
+        timestamp: new Date().toISOString(),
+        data: { exitCode: 0, final: true },
+      });
     }
   }
 
@@ -198,7 +209,8 @@ class WebLlmAdapter extends EventEmitter {
       validateConversationUrl(site.url, session.conversationUrl);
 
       const tools = this.buildTools(session, runtime, store);
-      const sysPrompt = typeof session.config.systemPrompt === 'string' ? session.config.systemPrompt.trim() : '';
+      const rawSysPrompt = typeof session.config.systemPrompt === 'string' ? session.config.systemPrompt.trim() : '';
+      const sysPrompt = sanitizeWebLlmSystemPrompt(rawSysPrompt, session.config);
       const firstSections = [];
       if (!session.systemPromptSent) {
         if (sysPrompt) firstSections.push(`[系统指令]\n${sysPrompt}`);
@@ -222,6 +234,7 @@ class WebLlmAdapter extends EventEmitter {
         if (round > 0 && !session.conversationUrl) {
           throw new Error('网页大模型没有返回会话链接，无法在同一对话里继续工具调用。');
         }
+        session.lastActivityAt = Date.now();
         const result = await presets.askSite(site, {
           port,
           storePath,
@@ -229,9 +242,11 @@ class WebLlmAdapter extends EventEmitter {
           conversationUrl: session.conversationUrl,
           newChat: !session.conversationUrl,
           timeoutMs: 540_000,
+          signal: controller.signal,
         });
 
         if (!isCurrent()) return;
+        session.lastActivityAt = Date.now();
 
         session.systemPromptSent = true;
         if (result?.conversationUrl) {
@@ -276,7 +291,14 @@ class WebLlmAdapter extends EventEmitter {
           const toolUseId = crypto.randomUUID();
           const shown = call.error ? { name: 'invalid', input: { raw: call.raw } } : call;
           this.emitToolUse(session, shown, toolUseId);
-          const outcome = await tools.run(call, { signal: controller.signal });
+          session.activeToolCalls.add(toolUseId);
+          let outcome;
+          try {
+            outcome = await tools.run(call, { signal: controller.signal });
+          } finally {
+            session.activeToolCalls.delete(toolUseId);
+            session.lastActivityAt = Date.now();
+          }
           if (!isCurrent()) return;
           this.emitToolResult(session, shown, toolUseId, outcome);
           items.push({
@@ -297,31 +319,48 @@ class WebLlmAdapter extends EventEmitter {
         prompt = webTools.formatResults(items, resultBudget);
       }
 
+      session.lastActivityAt = Date.now();
       session.status = 'waiting_input';
       this.emit('status-change', sessionId, 'waiting_input');
+      this.emit('event', {
+        sessionId,
+        type: 'turn_complete',
+        timestamp: new Date().toISOString(),
+        data: { exitCode: 0, final: true },
+      });
     } catch (error) {
       if (!this.sessions.has(sessionId) || session.turnGeneration !== gen) {
         return;
       }
       const errMsg = error instanceof Error ? error.message : String(error);
+      const timestamp = new Date().toISOString();
       const systemMessage = {
         id: crypto.randomUUID(),
         sessionId,
         role: 'system',
         content: `❌ ${errMsg}`,
-        timestamp: new Date().toISOString(),
+        timestamp,
         isDelta: false,
       };
       session.messages.push(systemMessage);
-      this.emit('conversation-message', sessionId, systemMessage);
+      // SessionManager listens to adapter `error` events and persists/forwards a
+      // system conversation message via emitConversationMessageGuarded. Emitting
+      // `conversation-message` here as well causes every Web LLM error to appear twice.
       this.emit('event', {
         sessionId,
         type: 'error',
-        timestamp: new Date().toISOString(),
-        data: { text: errMsg },
+        timestamp,
+        data: { text: systemMessage.content },
       });
+      session.lastActivityAt = Date.now();
       session.status = 'waiting_input';
       this.emit('status-change', sessionId, 'waiting_input');
+      this.emit('event', {
+        sessionId,
+        type: 'turn_complete',
+        timestamp: new Date().toISOString(),
+        data: { exitCode: 0, final: true },
+      });
     }
   }
 

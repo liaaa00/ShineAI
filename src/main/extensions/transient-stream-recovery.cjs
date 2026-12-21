@@ -10,7 +10,7 @@ const EXHAUSTED_PREFIX_ZH = '⚠️ 上游服务连接连续中断';
 const EXHAUSTED_PREFIX_EN = '⚠️ Upstream connection interrupted repeatedly';
 
 const NON_RETRYABLE_RE = [
-  /\b(?:400|401|402|403|404|405|409|410|413|415|422)\b/i,
+  /(?:^|(?:HTTP|API\s+Error|status(?:\s+code)?|error|code)\s*[:=]?\s*)(?:400|401|402|403|404|405|409|410|413|415|422)\b/i,
   /\binvalid_request_error\b/i,
   /\bauthentication_error\b/i,
   /\bpermission_error\b/i,
@@ -176,6 +176,21 @@ function createRecoveryController(options = {}) {
   const managerSet = new Set();
   const scheduleTimer = options.setTimeout || setTimeout;
   const cancelTimer = options.clearTimeout || clearTimeout;
+  const scheduleWatchdog = options.setResponseTimeout || (options.claudeResponseTimeoutMs !== undefined ? scheduleTimer : setTimeout);
+  const cancelWatchdog = options.clearResponseTimeout || (options.claudeResponseTimeoutMs !== undefined ? cancelTimer : clearTimeout);
+  const MAX_RECOVERY_SESSIONS = 256;
+
+  function pruneIdleSessions(exceptId) {
+    if (sessions.size <= MAX_RECOVERY_SESSIONS) return;
+    for (const [sid, entry] of sessions) {
+      if (sid === exceptId) continue;
+      if (!entry.active && !entry.timer && !entry.responseTimer && !entry.pendingDispatch) {
+        sessions.delete(sid);
+        cancelledSessions.delete(sid);
+        if (sessions.size <= MAX_RECOVERY_SESSIONS) break;
+      }
+    }
+  }
 
   function config() {
     const env = parseRuntimeOverrides();
@@ -207,6 +222,7 @@ function createRecoveryController(options = {}) {
         lastUpdatedAt: null,
       };
       sessions.set(sessionId, entry);
+      pruneIdleSessions(sessionId);
     }
     return entry;
   }
@@ -267,7 +283,8 @@ function createRecoveryController(options = {}) {
       entry.timer = null;
     }
     if (entry.responseTimer) {
-      cancelTimer(entry.responseTimer);
+      try { cancelWatchdog(entry.responseTimer); } catch {}
+      try { cancelTimer(entry.responseTimer); } catch {}
       entry.responseTimer = null;
     }
     entry.retryAt = null;
@@ -429,7 +446,9 @@ function createRecoveryController(options = {}) {
     broadcast(sessionId);
 
     const attemptNumber = entry.attempt;
+    const generation = entry.version;
     entry.timer = scheduleTimer(async () => {
+      if (entry.version !== generation) return;
       entry.timer = null;
       entry.retryAt = null;
       if (!entry.pendingDispatch) return;
@@ -468,7 +487,7 @@ function createRecoveryController(options = {}) {
         }
       }
 
-      if (cancelledSessions.has(sessionId)) return;
+      if (cancelledSessions.has(sessionId) || entry.version !== generation) return;
       entry.pendingDispatch = false;
 
       if (!dispatched) {
@@ -481,8 +500,34 @@ function createRecoveryController(options = {}) {
         liveSession.status = 'waiting_input';
         ctx.emit?.('status-change', sessionId, 'waiting_input');
         if (typeof helpers.emitTurnComplete === 'function') helpers.emitTurnComplete();
+        return;
+      }
+
+      const claudeTimeoutMs = options.claudeResponseTimeoutMs ?? 120000;
+      if (claudeTimeoutMs > 0 && entry.active) {
+        if (entry.responseTimer) {
+          try { cancelWatchdog(entry.responseTimer); } catch {}
+          entry.responseTimer = null;
+        }
+        entry.responseTimer = scheduleWatchdog(() => {
+          if (entry.version !== generation || !entry.active || cancelledSessions.has(sessionId)) return;
+          entry.responseTimer = null;
+          clearScheduledTimer(entry);
+          entry.active = false;
+          entry.exhausted = true;
+          entry.attempt = attemptNumber;
+          entry.version += 1;
+          entry.lastUpdatedAt = new Date().toISOString();
+          broadcast(sessionId);
+          emitExhaustedSystemMessage(ctx, sessionId, liveSession, info, attemptNumber, helpers);
+          liveSession.status = 'waiting_input';
+          ctx.emit?.('status-change', sessionId, 'waiting_input');
+          if (typeof helpers.emitTurnComplete === 'function') helpers.emitTurnComplete();
+        }, claudeTimeoutMs);
+        entry.responseTimer?.unref?.();
       }
     }, delayMs);
+    entry.timer?.unref?.();
 
     return 'scheduled';
   }
@@ -551,7 +596,8 @@ function createRecoveryController(options = {}) {
 
     if (entry.exhausted || entry.timer || entry.pendingDispatch) return true;
     if (entry.responseTimer) {
-      cancelTimer(entry.responseTimer);
+      try { cancelWatchdog(entry.responseTimer); } catch {}
+      try { cancelTimer(entry.responseTimer); } catch {}
       entry.responseTimer = null;
     }
 
@@ -676,6 +722,7 @@ function createRecoveryController(options = {}) {
         adapter.emit?.('status-change', sessionId, 'waiting_input');
       }
     }, delayMs);
+    entry.timer?.unref?.();
 
     return true;
   }

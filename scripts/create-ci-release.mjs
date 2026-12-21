@@ -10,7 +10,7 @@ if (!/^[a-f0-9]{40}$/.test(commit)) throw Error('Missing source commit');
 fs.mkdirSync('artifacts', { recursive: true });
 const notes = `ShineAI ${date} 桌面体验版。内部兼容版本 ${version}，源码提交：${commit}。
 
-本次更新（${version}）：生成中的「深度思考」内容可以点击标题折叠和展开，折叠后在思考结束前保持收起。本版本包含 1.0.12 的全部改动：界面改版为统一的单色工作台风格（新侧栏、标题栏、悬浮式输入框、会话工具栏、设置页和记忆面板）；记忆面板支持手动新建和编辑记忆；外部 IDE / CLI 客户端可通过独立启动器连接正在运行的 ShineAI 内部能力（需自行在客户端中配置）；第三方 Anthropic 兼容接口把多个工具调用拼成一个 JSON 时可自动拆分，连续 4 次解析失败时自动停止该轮并提示；网页大模型工具对被截断的长内容给出分段写入提示；命令行步骤显示时缩短可执行文件的完整路径；更新功能可复用已校验的本地安装包、跟随系统代理，并给出更清楚的失败提示；未登录时默认启用内置的 Claude Code 与 Codex 服务。
+本次更新（${version}）：全面升级 Agent 执行稳定性与任务进度体验——工具熔断按命令分桶且支持编辑/开新标签自动解冻；内置浏览器 CDP 截图与视口默认超时提升至 20s（最高 60s）；view_image 自动将超过 1.5MB 的截图压缩为高质量 JPEG；apply_patch 新增多 hunk 顺序消歧、空格容错与带行号上下文报错，并为 Claude Code 接入 PreToolUse 宽容 Edit 纠偏；中途只预告下一步却提前结束的会话可自动续跑（上限 2 次）；未配置生图/生视频时自动隐藏 relay-image / relay-video MCP 避免无效调用与假 405；打通 OpenAI / Codex / Claude Code（含 TaskCreate/TaskUpdate）实时任务进度更新；并清理后台失败双红标、原始 <tool_use_error> 标签及孤立省略号占位消息。
 
 安装文件：Windows x64 安装程序；Mac M 系列 DMG / ZIP；Mac Intel ZIP。Mac 解压或打开 DMG 后，将 ShineAI.app 移至“应用程序”。
 

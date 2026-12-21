@@ -243,3 +243,9 @@ test('an earlier html artifact is not shown when the final reply delivers someth
   const named=agentTurns([row('user','first'),artifact,reply('a2','已生成 whale-breach/index.html')]).last;
   assert.equal(named.product,'whale-breach/index.html');
 });
+
+test('image deliverable cards preserve natural aspect ratio without aggressive cropping', () => {
+  assert.match(css, /\.sa-product:not\(\.sa-web-file\)\s*\{[^}]*max-width:\s*520px/);
+  assert.match(css, /\.sa-cover img\s*\{[^}]*object-fit:\s*contain/);
+  assert.doesNotMatch(css, /\.sa-cover\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*1/);
+});

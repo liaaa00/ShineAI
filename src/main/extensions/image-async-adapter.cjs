@@ -18,6 +18,7 @@
 //
 // 只监听 127.0.0.1，随机端口，无外部可达面。
 const http = require('node:http');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -25,6 +26,22 @@ const path = require('node:path');
 const POLL_INTERVAL_MS = 2500;
 const TASK_TIMEOUT_MS = 540000;
 const DOWNLOAD_TIMEOUT_MS = 180000;
+const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB DoS cap
+
+let cachedAdapterToken = null;
+function getAdapterToken() {
+  if (!cachedAdapterToken) cachedAdapterToken = crypto.randomBytes(24).toString('hex');
+  return cachedAdapterToken;
+}
+
+function tokenMatches(provided, expected) {
+  if (!expected) return true;
+  if (typeof provided !== 'string' || !provided) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 const trim = value => (typeof value === 'string' ? value.trim() : '');
 
@@ -85,11 +102,15 @@ function collectImageRefs(body) {
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
+    const onAbort = () => {
       clearTimeout(timer);
       reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
-    }, { once: true });
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
   });
 }
 
@@ -157,6 +178,9 @@ async function submitAndWait({ upstreamBase, apiKey, model, prompt, size, count,
 async function toBase64(ref, signal) {
   if (ref.b64) return ref.b64;
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+  signal?.addEventListener?.('abort', onParentAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
   try {
     const res = await fetch(ref.url, { signal: controller.signal });
@@ -164,17 +188,31 @@ async function toBase64(ref, signal) {
     return Buffer.from(await res.arrayBuffer()).toString('base64');
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onParentAbort);
   }
 }
 
 // 供 MCP 调用：兼容它的几种入口写法（POST JSON、GET 轮询、/images/edits 透传失败）。
-function createAdapter({ upstreamBase, apiKey, model }) {
+function createAdapter({ upstreamBase, apiKey, model, authToken = '' }) {
   return http.createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(body));
     };
     try {
+      // Reject cross-origin browser requests (DNS rebinding / CSRF protection).
+      const origin = req.headers?.origin;
+      if (typeof origin === 'string' && origin.trim().length > 0) {
+        return send(403, { error: { message: 'forbidden origin' } });
+      }
+      if (authToken) {
+        const auth = String(req.headers?.authorization || '');
+        const bearer = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+        const xKey = String(req.headers?.['x-api-key'] || '').trim();
+        if (!tokenMatches(bearer || xKey, authToken)) {
+          return send(401, { error: { message: 'unauthorized' } });
+        }
+      }
       // 模型清单：MCP/设置页都可能来问，直接回单一模型即可。
       if (req.method === 'GET' && /\/models$/i.test(req.url || '')) {
         return send(200, { object: 'list', data: [{ id: model, object: 'model' }] });
@@ -182,7 +220,14 @@ function createAdapter({ upstreamBase, apiKey, model }) {
       if (req.method !== 'POST') return send(405, { error: { message: 'only POST is supported' } });
 
       let raw = '';
-      for await (const chunk of req) raw += chunk;
+      let byteLen = 0;
+      for await (const chunk of req) {
+        byteLen += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+        if (byteLen > MAX_REQUEST_BODY_BYTES) {
+          return send(413, { error: { message: '请求体过大' } });
+        }
+        raw += chunk;
+      }
       let body = {};
       try { body = raw ? JSON.parse(raw) : {}; } catch {
         return send(400, { error: { message: '请求体不是 JSON' } });
@@ -229,24 +274,31 @@ function start(options = {}) {
   if (!upstreamBase || !apiKey) {
     return Promise.reject(new Error('适配层缺少上游地址或密钥'));
   }
-  const createServer = () => createAdapter({ upstreamBase, apiKey, model });
+  const authToken = options.authToken !== undefined ? String(options.authToken || '') : (options.fixedPort ? getAdapterToken() : '');
+  const createServer = () => createAdapter({ upstreamBase, apiKey, model, authToken });
   if (!options.fixedPort) {
     const server = createServer();
     return new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(options.port || 0, '127.0.0.1', () => {
+        if (typeof server.unref === 'function') server.unref();
         const address = server.address();
         resolve({
           origin: 'http://127.0.0.1:' + address.port,
+          authToken,
           close: () => new Promise(done => server.close(done)),
         });
       });
     });
   }
-  return startOnFreePort(createServer).then(({ server, port }) => ({
-    origin: 'http://127.0.0.1:' + port,
-    close: () => new Promise(done => server.close(done)),
-  }));
+  return startOnFreePort(createServer).then(({ server, port }) => {
+    if (typeof server.unref === 'function') server.unref();
+    return {
+      origin: 'http://127.0.0.1:' + port,
+      authToken,
+      close: () => new Promise(done => server.close(done)),
+    };
+  });
 }
 
 // 主进程只关心「设置里的这个地址该不该走适配层」。判断依据是上游是否像异步网关：
@@ -279,8 +331,14 @@ let starting = null;
 const ADAPTER_PORT_BASE = 45873;
 const ADAPTER_PORT_TRIES = 20;
 
+function stateDirPath() {
+  const override = trim(process.env.SHINEAI_DEV_IMAGE_STATE_DIR);
+  if (override && path.isAbsolute(override)) return override;
+  return path.join(os.homedir(), '.claudeops', 'relay-image-mcp', '_state');
+}
+
 function portFilePath() {
-  return path.join(os.homedir(), '.claudeops', 'relay-image-mcp', '_state', 'adapter-port.txt');
+  return path.join(stateDirPath(), 'adapter-port.txt');
 }
 
 function readRecordedPort() {
@@ -310,7 +368,7 @@ function configKey(section) {
 // 于是异步接口又被当成同步解析而失败。所以适配模式下要把这个环境变量指向
 // 我们自己写的一份文件，内容指向本机适配层。
 function credentialsPath() {
-  return path.join(os.homedir(), '.claudeops', 'relay-image-mcp', '_state', 'adapter-credentials.json');
+  return path.join(stateDirPath(), 'adapter-credentials.json');
 }
 
 function writeCredentialsFile(origin, section) {
@@ -319,13 +377,13 @@ function writeCredentialsFile(origin, section) {
     version: 1,
     updatedAt: new Date().toISOString(),
     apiBaseUrl: origin.replace(/\/+$/, '') + '/v1',
-    // 本机回环，鉴权无意义；填一个非空值即可让 MCP 认为"已配置"。
-    apiKey: 'local-adapter',
+    // Per-launch loopback bearer token validated by the local adapter server.
+    apiKey: getAdapterToken(),
     model: trim(section.model) || 'seedream-5.0',
   };
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(payload), 'utf8');
+    fs.writeFileSync(file, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
     return file;
   } catch {
     return '';

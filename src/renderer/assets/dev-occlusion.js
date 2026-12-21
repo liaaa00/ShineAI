@@ -4,6 +4,8 @@
 const candidates = '[data-shine-floating],[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.shine-split-switcher-menu,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"],.fixed[class*="z-"],.absolute[class*="z-"],body > :not(#root):not(#dev-background):not(#dev-edition-banner):not(#shine-startup)';
 const semantic = '[data-shine-floating],[data-workbench-goals],[data-canvas-drawer],[data-drawer-more-menu],[data-shine-composer-popover],.shine-agent-list,.shine-split-switcher-menu,.cn-peek,[role="dialog"],[role="menu"],[role="listbox"],[role="tooltip"]';
 let registered = false, pending = false;
+let bodyObserver = null, htmlObserver = null;
+let onResize = null, onTransition = null, onScroll = null, onPointerMove = null;
 const clipped = new Set();
 const raised = new Set();
 const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -124,14 +126,19 @@ function refresh() {
       if (!isPanel(panel) || rawPanels.includes(panel)) continue;
       rawPanels.push(panel);
     }
+    const radiiCache = new WeakMap();
+    const getRadii = panel => {
+      if (!radiiCache.has(panel)) radiiCache.set(panel, cutoutRadii(panel));
+      return radiiCache.get(panel);
+    };
     const activePanels = rawPanels.filter((panel, index) => {
       // Skip wrapper elements whose single surface child is also matched (prevents false overlap).
       if (panel.children.length === 1 && rawPanels.includes(panel.firstElementChild)) return false;
       return !rawPanels.some((other, otherIndex) => otherIndex !== index && panel.contains(other) &&
-        !cutoutRadii(panel).some(r => r > 0) && cutoutRadii(other).some(r => r > 0));
+        !getRadii(panel).some(r => r > 0) && getRadii(other).some(r => r > 0));
     });
     for (const panel of activePanels) {
-      const radii = cutoutRadii(panel);
+      const radii = getRadii(panel);
       const hole = panel.getBoundingClientRect();
       let level = 0;
       for (let branch = panel; branch.parentElement && branch !== document.body; branch = branch.parentElement) {
@@ -169,6 +176,13 @@ function refresh() {
       radii: cutout.radii.map(r => r * scale)}));
     paths.set(element, occlusionClipPath(width, height, local));
   }
+  // Pre-read zIndex before any DOM writes to avoid forced synchronous reflow.
+  const autoZFronts = new Set();
+  for (const [element] of fronts) {
+    if (!element.hasAttribute('data-dev-occlusion-front') && getComputedStyle(element).zIndex === 'auto') {
+      autoZFronts.add(element);
+    }
+  }
   for (const element of clipped) {
     if (!paths.has(element)) {
       element.removeAttribute('data-dev-occluded');
@@ -186,7 +200,7 @@ function refresh() {
   }
   for (const [element, level] of fronts) {
     if (raised.has(element) && element.style.getPropertyValue('--dev-occlusion-z') !== String(level)) element.style.setProperty('--dev-occlusion-z', level);
-    if (!element.hasAttribute('data-dev-occlusion-front') && getComputedStyle(element).zIndex === 'auto') {
+    if (autoZFronts.has(element)) {
       element.style.setProperty('--dev-occlusion-z', level);
       element.setAttribute('data-dev-occlusion-front', ''); raised.add(element);
     }
@@ -239,36 +253,70 @@ function scheduleThrottled(delayMs = 80) {
 export function registerOcclusion() {
   if (registered) return;
   registered = true;
-  new MutationObserver(records => {
+  bodyObserver = new MutationObserver(records => {
     const materialOn = document.documentElement.dataset.devMaterial === 'on';
     const hasActive = clipped.size > 0 || raised.size > 0;
     if (shouldScheduleOcclusion(records, { materialOn, hasActive })) schedule();
-  }).observe(document.body, {childList: true, subtree: true, attributes: true, attributeOldValue: true,
+  });
+  bodyObserver.observe(document.body, {childList: true, subtree: true, attributes: true, attributeOldValue: true,
     attributeFilter: ['class', 'style', 'hidden', 'open', 'role']});
-  new MutationObserver(schedule).observe(document.documentElement, {attributes: true, attributeFilter: ['data-dev-material']});
-  window.addEventListener('resize', () => {
+  htmlObserver = new MutationObserver(schedule);
+  htmlObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-dev-material']});
+  onResize = () => {
     if (document.documentElement.dataset.devMaterial === 'on' || clipped.size > 0 || raised.size > 0) schedule();
-  }, {passive: true, capture: true});
+  };
+  window.addEventListener('resize', onResize, {passive: true, capture: true});
+  onTransition = ev => {
+    const materialOn = document.documentElement.dataset.devMaterial === 'on';
+    const hasActive = clipped.size > 0 || raised.size > 0;
+    if (!materialOn && !hasActive) return;
+    if (hasActive || nodeTouchesCandidate(ev.target)) schedule();
+  };
   for (const event of ['transitionend', 'animationend']) {
-    window.addEventListener(event, ev => {
-      const materialOn = document.documentElement.dataset.devMaterial === 'on';
-      const hasActive = clipped.size > 0 || raised.size > 0;
-      if (!materialOn && !hasActive) return;
-      if (hasActive || nodeTouchesCandidate(ev.target)) schedule();
-    }, {passive: true, capture: true});
+    window.addEventListener(event, onTransition, {passive: true, capture: true});
   }
-  window.addEventListener('scroll', ev => {
+  onScroll = ev => {
     if (clipped.size === 0 && raised.size === 0) return;
     if (document.documentElement.dataset.devMaterial !== 'on') return;
     if (isElement(ev.target) && ev.target.closest?.(streamingBodySelector)) return;
     scheduleThrottled(64);
-  }, {passive: true, capture: true});
-  window.addEventListener('pointermove', () => {
+  };
+  window.addEventListener('scroll', onScroll, {passive: true, capture: true});
+  onPointerMove = () => {
     if (document.documentElement.dataset.devMaterial !== 'on') return;
     const now = performance.now();
     if (now - lastPointerCheckAt < 120) return;
     lastPointerCheckAt = now;
     if (clipped.size > 0 || raised.size > 0 || document.querySelector(hoverCandidateSelector)) schedule();
-  }, {passive: true, capture: true});
+  };
+  window.addEventListener('pointermove', onPointerMove, {passive: true, capture: true});
   schedule();
+}
+export function unregisterOcclusion() {
+  if (!registered) return;
+  registered = false;
+  pending = false;
+  if (scrollThrottleTimer !== null) {
+    clearTimeout(scrollThrottleTimer);
+    scrollThrottleTimer = null;
+  }
+  bodyObserver?.disconnect(); bodyObserver = null;
+  htmlObserver?.disconnect(); htmlObserver = null;
+  if (onResize) { window.removeEventListener('resize', onResize, {capture: true}); onResize = null; }
+  if (onTransition) {
+    for (const event of ['transitionend', 'animationend']) window.removeEventListener(event, onTransition, {capture: true});
+    onTransition = null;
+  }
+  if (onScroll) { window.removeEventListener('scroll', onScroll, {capture: true}); onScroll = null; }
+  if (onPointerMove) { window.removeEventListener('pointermove', onPointerMove, {capture: true}); onPointerMove = null; }
+  for (const element of clipped) {
+    element.removeAttribute('data-dev-occluded');
+    element.style.removeProperty('--dev-occlusion-clip');
+  }
+  clipped.clear();
+  for (const element of raised) {
+    element.removeAttribute('data-dev-occlusion-front');
+    element.style.removeProperty('--dev-occlusion-z');
+  }
+  raised.clear();
 }

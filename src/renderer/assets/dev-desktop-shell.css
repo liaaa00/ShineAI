@@ -285,9 +285,9 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 [data-shine-desktop] [data-shine-space-heading] h2,
 [data-shine-desktop] [data-shine-session-title] {
   color: var(--color-text-primary);
-  font-size: 15.5px;
-  font-weight: 640;
-  letter-spacing: -0.015em;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 [data-shine-desktop] [data-shine-space-heading] > span,
@@ -324,7 +324,7 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
 
 [data-shine-desktop] [data-tour="session-list"] [data-shine-session-current] .text-ui {
   color: var(--color-text-primary) !important;
-  font-weight: 580 !important;
+  font-weight: 500 !important;
 }
 
 /* Quiet bottom status bar: ultra-restrained at rest so it never crowds the workspace. */

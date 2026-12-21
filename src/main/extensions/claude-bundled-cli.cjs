@@ -144,15 +144,34 @@ function resolveSdkModuleEntry(options = {}) {
   return null;
 }
 
+async function wrapSdkWithSseRepairProxy(mod, options = {}) {
+  if (!mod || typeof mod.query !== 'function' || options.disableSseProxy) return mod;
+  try {
+    const sseProxy = require('./claude-sse-proxy.cjs');
+    await sseProxy.ensureStarted();
+    return {
+      ...mod,
+      query(params) {
+        return mod.query(sseProxy.wrapQueryParams(params));
+      },
+    };
+  } catch {
+    return mod;
+  }
+}
+
 async function loadBundledClaudeSdk(fallbackLoader, options = {}) {
   const entry = resolveSdkModuleEntry(options);
   if (entry) {
     try {
       const mod = await import(pathToFileURL(entry).href);
-      if (mod && typeof mod.query === 'function') return mod;
+      if (mod && typeof mod.query === 'function') return wrapSdkWithSseRepairProxy(mod, options);
     } catch {}
   }
-  if (typeof fallbackLoader === 'function') return fallbackLoader();
+  if (typeof fallbackLoader === 'function') {
+    const fallback = await fallbackLoader();
+    return wrapSdkWithSseRepairProxy(fallback, options);
+  }
   throw new Error('Failed to load @anthropic-ai/claude-agent-sdk');
 }
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { patchBashTimeoutLimit } from '../scripts/patch-bash-timeout-limit.mjs';
+import { patchBashBgScript } from '../scripts/patch-bash-bg-script.mjs';
 
 const main = fs.readFileSync(new URL('../src/main/index.js', import.meta.url), 'utf8');
 
@@ -16,4 +17,9 @@ test('foreground bash timeout default and cap are 300 seconds everywhere', () =>
 
 test('bash timeout limit patch is idempotent', () => {
   assert.equal(patchBashTimeoutLimit(), false);
+});
+
+test('background bash promotion preserves temp script until child exit', () => {
+  assert.ok(main.includes('a0N?.stillRunning||J1e(a0p),!a0l){/* shine-bash-bg-script */'));
+  assert.equal(patchBashBgScript(), false);
 });

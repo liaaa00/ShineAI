@@ -71,7 +71,7 @@ function resolveJudgeConfig(settings, providers) {
 async function askModel(config, prompt, { fetchImpl = fetch } = {}) {
   const base = config.apiBaseUrl.replace(/\/+$/, '');
   if (!base) return { usable: false, reason: 'no-endpoint' };
-  const isAnthropic = /anthropic/i.test(config.adapterType) || /anthropic\.com/i.test(base);
+  const isAnthropic = /anthropic|claude/i.test(config.adapterType) || /anthropic\.com/i.test(base);
   const url = isAnthropic
     ? (/\/v1$/i.test(base) ? base + '/messages' : base + '/v1/messages')
     : (/\/v1$/i.test(base) ? base + '/chat/completions' : base + '/v1/chat/completions');

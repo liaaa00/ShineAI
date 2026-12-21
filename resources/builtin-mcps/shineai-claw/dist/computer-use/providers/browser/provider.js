@@ -1,3 +1,4 @@
+import { collectBrowserDiagnostics, setBrowserViewport } from "./shine-browser-diagnostics.mjs";
 import { executeTransfer } from "./shine-file-transfers.mjs";
 import { CdpError, CdpHttpClient, CdpSession } from './cdp-client.js';
 import { buildActionExpression, buildDomSnapshotExpression, buildElementStateExpression, buildFindElementExpression } from './dom-scripts.js';
@@ -104,10 +105,15 @@ export class BrowserDomCdpProvider {
         }
         if (options.fullPage)
             params.captureBeyondViewport = true;
-        const session = new CdpSession(resolvedTarget.webSocketDebuggerUrl, this.defaultTimeoutMs);
+        /* shine-resilience-v4-cdp-screenshot-timeout */
+        const requestedTimeout = Number(options.timeoutMs ?? options.timeout ?? 0);
+        const screenshotTimeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+            ? Math.max(5_000, Math.min(60_000, Math.round(requestedTimeout)))
+            : Math.max(this.defaultTimeoutMs || 15_000, 20_000);
+        const session = new CdpSession(resolvedTarget.webSocketDebuggerUrl, screenshotTimeoutMs);
         try {
-            await session.send('Page.enable', {}, this.defaultTimeoutMs);
-            const captured = await session.send('Page.captureScreenshot', params, this.defaultTimeoutMs);
+            await session.send('Page.enable', {}, screenshotTimeoutMs);
+            const captured = await session.send('Page.captureScreenshot', params, screenshotTimeoutMs);
             const data = typeof captured?.data === 'string' ? captured.data : '';
             if (!data) {
                 throw new CdpError('cdp_command_failed', 'Page.captureScreenshot returned no image data');
@@ -130,6 +136,15 @@ export class BrowserDomCdpProvider {
         finally {
             session.close();
         }
+    }
+    /* shine-browser-diagnostics-methods */
+    async getDiagnostics(options = {}, target) {
+        await this.ensureReady();
+        return await collectBrowserDiagnostics(this, options, target, CdpSession);
+    }
+    async setViewport(options = {}, target) {
+        await this.ensureReady();
+        return await setBrowserViewport(this, options, target, CdpSession);
     }
     async getCapabilityReport() {
         let targets = [];

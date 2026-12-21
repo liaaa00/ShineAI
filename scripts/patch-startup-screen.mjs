@@ -27,7 +27,7 @@ export function patchStartupMain(source){
 export function patchStartupFiles(){
  for(const [name,patch]of [['src/renderer/assets/index-0LVJEr5c.js',patchStartupRenderer],['src/preload/index.js',patchStartupPreload],['src/main/index.js',patchStartupMain]]){const file=path.join(root,name);fs.writeFileSync(file,patch(fs.readFileSync(file,'utf8')));}
  const file=path.join(root,'src/renderer/index.html');let html=fs.readFileSync(file,'utf8');
- if(!html.includes('dev-startup.css'))html=html.replace('</head>','<link rel="stylesheet" href="./assets/dev-startup.css">\n  </head>');
+ html=html.replace(/^\s*<link rel="stylesheet" href="\.\/assets\/dev-startup\.css">\r?\n/m,'');
  if(!html.includes('src="./assets/dev-startup.js"'))html=html.replace('    <script type="module" crossorigin src="./assets/index-0LVJEr5c.js"></script>','    <script type="module" src="./assets/dev-startup.js"></script>\n    <script type="module" crossorigin src="./assets/index-0LVJEr5c.js"></script>');
  fs.writeFileSync(file,html);
 }
