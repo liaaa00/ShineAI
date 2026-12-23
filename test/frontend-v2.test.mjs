@@ -293,12 +293,12 @@ test('dev-checkpoints helpers humanize legacy auto labels, format dates, and col
   assert.equal(workspaceDisplayName('C:\\Users\\Asus\\ShineAI\\scratch\\whale-breach\\'), 'whale-breach');
   assert.equal(workspaceDisplayName('/tmp/demo-app'), 'demo-app');
 
-  const now = new Date('2026-12-23T14:00:00+08:00').getTime();
-  assert.equal(formatCheckpointTime('2026-12-23T13:59:40+08:00', now), '刚刚');
-  assert.equal(formatCheckpointTime('2026-12-23T13:52:00+08:00', now), '8 分钟前');
-  assert.equal(formatCheckpointTime('2026-12-23T09:15:00+08:00', now), '今天 09:15');
-  assert.equal(formatCheckpointTime('2026-12-22T19:43:21+08:00', now), '昨天 19:43');
-  assert.equal(formatCheckpointTime('2026-12-20T13:37:00+08:00', now), '12-20 13:37');
+  const now = new Date(2026, 11, 23, 14, 0, 0).getTime();
+  assert.equal(formatCheckpointTime(new Date(2026, 11, 23, 13, 59, 40).toISOString(), now), '刚刚');
+  assert.equal(formatCheckpointTime(new Date(2026, 11, 23, 13, 52, 0).toISOString(), now), '8 分钟前');
+  assert.equal(formatCheckpointTime(new Date(2026, 11, 23, 9, 15, 0).toISOString(), now), '今天 09:15');
+  assert.equal(formatCheckpointTime(new Date(2026, 11, 22, 19, 43, 21).toISOString(), now), '昨天 19:43');
+  assert.equal(formatCheckpointTime(new Date(2026, 11, 20, 13, 37, 0).toISOString(), now), '12-20 13:37');
 
   // Legacy auto label enriched with file names
   assert.equal(
