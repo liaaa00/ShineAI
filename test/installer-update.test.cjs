@@ -253,3 +253,51 @@ test('background checkAndAutoDownload silently fetches, verifies, prunes old cac
   assert.equal(shouldShowTitlebarUpdatePill({ status: 'error', canInstall: true, installReady: true }), true);
   assert.equal(shouldShowTitlebarUpdatePill({ status: 'installing', canInstall: true, installReady: true }), true);
 });
+test('download automatically resumes via HTTP Range after mid-stream disconnect and preserves verified SHA-256', async t => {
+  const splitAt = 14;
+  const rangeHeaders = [];
+  let downloadCalls = 0;
+  const f = await fixture(t, { resumeRetryDelayMs: 0, maxDownloadAttempts: 4 }, {
+    fetch: async (url, options) => {
+      if (url.includes('api.github.com')) return new Response(JSON.stringify([release()]));
+      if (url.endsWith('.sha256')) return new Response(`${digest}  ${release().assets[0].name}\n`);
+      downloadCalls++;
+      const range = options?.headers?.Range || null;
+      rangeHeaders.push(range);
+      if (downloadCalls === 1) {
+        // First connection delivers only the first 14 bytes then drops abruptly mid-stream!
+        let sent = false;
+        const partialStream = new ReadableStream({
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(bytes.subarray(0, splitAt));
+            } else {
+              controller.error(new Error('network reset mid-download'));
+            }
+          }
+        });
+        return new Response(partialStream, { status: 200, headers: { 'content-length': String(bytes.length) } });
+      }
+      assert.equal(range, `bytes=${splitAt}-`, 'second attempt must send HTTP Range header from exact written offset');
+      const tail = bytes.subarray(splitAt);
+      return new Response(tail, {
+        status: 206,
+        headers: {
+          'content-length': String(tail.length),
+          'content-range': `bytes ${splitAt}-${bytes.length - 1}/${bytes.length}`,
+        },
+      });
+    },
+  });
+
+  const res = await f.updater.checkAndAutoDownload({ silent: true });
+  assert.equal(res.success, true);
+  assert.equal(downloadCalls, 2);
+  assert.deepEqual(rangeHeaders, [null, `bytes=${splitAt}-`]);
+  assert.equal(f.updater.getState().status, 'downloaded');
+  assert.equal(f.updater.getState().installReady, true);
+  assert.deepEqual(await fs.readFile(f.updater.downloaded.file), bytes);
+  const logContent = await fs.readFile(path.join(f.directory, 'auto-update.log'), 'utf8');
+  assert.match(logContent, /verified download ready: 1\.0\.8/);
+});
