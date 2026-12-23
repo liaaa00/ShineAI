@@ -234,4 +234,7 @@ await import('./patch-resilience-v4.mjs').then(module => module.patchResilienceV
 await import('./patch-resilience-v5.mjs').then(module => module.patchResilienceV5Files());
 await import('./patch-resilience-v6.mjs').then(module => module.patchResilienceV6Files());
 await import('./patch-resilience-v7.mjs').then(module => module.patchResilienceV7Files());
+await import('./patch-frontend-v2.mjs').then(module => module.patchFrontendV2Files());
+await import('./patch-backend-v2.mjs').then(module => module.patchBackendV2Files());
+await import('./patch-resilience-v8.mjs').then(module => module.patchResilienceV8Files());
 

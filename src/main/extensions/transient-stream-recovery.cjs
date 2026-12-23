@@ -147,12 +147,18 @@ function buildManualContinuePrompt() {
   ].join('\n');
 }
 
-function buildExhaustedNotice(info, attempts, zh = true) {
+function buildExhaustedNotice(info, attempts, zh = true, timeoutSec = null) {
   const codeText = info?.httpStatus ? `HTTP ${info.httpStatus}` : (info?.zhReason || '网络异常');
   if (zh) {
+    if (timeoutSec) {
+      return `${EXHAUSTED_PREFIX_ZH}（${codeText}，已自动重试 ${attempts} 次，最后一次在 ${timeoutSec} 秒内未收到有效响应），已停止自动等待，请稍后点击下方「继续执行」恢复。`;
+    }
     return `${EXHAUSTED_PREFIX_ZH}（${codeText}，已自动重试 ${attempts} 次），请稍后点击下方「继续执行」恢复。`;
   }
   const enCode = info?.httpStatus ? `HTTP ${info.httpStatus}` : (info?.enReason || 'network error');
+  if (timeoutSec) {
+    return `${EXHAUSTED_PREFIX_EN} (${enCode}, retried ${attempts} times, no valid response within ${timeoutSec}s). Click "Continue" below to resume.`;
+  }
   return `${EXHAUSTED_PREFIX_EN} (${enCode}, retried ${attempts} times). Click "Continue" below to resume.`;
 }
 
@@ -343,7 +349,7 @@ function createRecoveryController(options = {}) {
   }
 
   function emitExhaustedSystemMessage(adapter, sessionId, sessionObj, info, attempts, helpers = {}) {
-    const content = buildExhaustedNotice(info, attempts, true);
+    const content = buildExhaustedNotice(info, attempts, true, helpers.timeoutSec ?? null);
     const id = typeof helpers.createId === 'function' ? helpers.createId() : `transient-exhausted-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const message = {
       id,
@@ -378,6 +384,7 @@ function createRecoveryController(options = {}) {
 
     const { maxAttempts } = config();
     const entry = ensure(sessionId);
+    if (entry.exhausted) return true;
     entry.maxAttempts = maxAttempts;
     entry.suppressedError = info;
     entry.code = info.code;
@@ -407,8 +414,18 @@ function createRecoveryController(options = {}) {
     entry.maxAttempts = maxAttempts;
     entry.suppressedError = null;
 
+    if (entry.exhausted) {
+      return 'exhausted';
+    }
+
     if (entry.timer || entry.pendingDispatch) {
       return 'already_scheduled';
+    }
+
+    if (entry.responseTimer) {
+      try { cancelWatchdog(entry.responseTimer); } catch {}
+      try { cancelTimer(entry.responseTimer); } catch {}
+      entry.responseTimer = null;
     }
 
     if (entry.attempt >= maxAttempts) {
@@ -503,7 +520,7 @@ function createRecoveryController(options = {}) {
         return;
       }
 
-      const claudeTimeoutMs = options.claudeResponseTimeoutMs ?? 120000;
+      const claudeTimeoutMs = options.claudeResponseTimeoutMs ?? 300000;
       if (claudeTimeoutMs > 0 && entry.active) {
         if (entry.responseTimer) {
           try { cancelWatchdog(entry.responseTimer); } catch {}
@@ -513,13 +530,25 @@ function createRecoveryController(options = {}) {
           if (entry.version !== generation || !entry.active || cancelledSessions.has(sessionId)) return;
           entry.responseTimer = null;
           clearScheduledTimer(entry);
+          const canCleanAbort = typeof ctx?.abortHungRecovery === 'function';
+          if (canCleanAbort) {
+            try { ctx.abortHungRecovery(sessionId); } catch {}
+          }
+          if (canCleanAbort && attemptNumber < maxAttempts) {
+            entry.attempt = attemptNumber;
+            scheduleClaudeRecovery(ctx, sessionId, liveSession, info, helpers);
+            return;
+          }
           entry.active = false;
           entry.exhausted = true;
           entry.attempt = attemptNumber;
           entry.version += 1;
           entry.lastUpdatedAt = new Date().toISOString();
           broadcast(sessionId);
-          emitExhaustedSystemMessage(ctx, sessionId, liveSession, info, attemptNumber, helpers);
+          emitExhaustedSystemMessage(ctx, sessionId, liveSession, info, attemptNumber, {
+            ...helpers,
+            timeoutSec: Math.max(1, Math.round(claudeTimeoutMs / 1000)),
+          });
           liveSession.status = 'waiting_input';
           ctx.emit?.('status-change', sessionId, 'waiting_input');
           if (typeof helpers.emitTurnComplete === 'function') helpers.emitTurnComplete();

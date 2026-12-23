@@ -118,7 +118,8 @@ function inspectChildRuntimeProgress(agentManager, agentId, agent, options = {})
       : null;
     const native = adapter?.sessions?.get?.(childSessionId);
     if (native && typeof native === 'object') {
-      for (const field of ['lastSubstantiveEventAt', 'lastServerEventAt', 'lastActivityAt', 'lastOutputAt', 'lastEventAt']) {
+      // Omit `lastServerEventAt` so silent Codex keepalive frames cannot mask a stalled child.
+      for (const field of ['lastSubstantiveEventAt', 'lastActivityAt', 'lastOutputAt', 'lastEventAt']) {
         const ms = toFiniteMs(native[field]);
         if (ms > latestActivityMs) latestActivityMs = ms;
       }

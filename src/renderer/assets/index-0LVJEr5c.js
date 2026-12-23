@@ -8,13 +8,55 @@ import { createRichComposerEditor } from "./dev-rich-composer.mjs";
 import { canProviderFetchModels, isCliFetchModelsAdapter as isCliFetchModelsAdapterDev, resolveFetchMode, isLocalEndpointUrl, partitionFetchedModels, addModelsToSelection } from "./dev-provider-fetch.mjs";
 import { createLiveStatusUI } from "./dev-live-status-card.mjs";
 /* shine-p0-checkpoints-import */import { createShadowCheckpointsUI } from "./dev-checkpoints.mjs";
+/* shine-fe-v2-cache-import */import { createLiveCacheIndicatorUI } from "./dev-cache-indicator.mjs";
 let __shineCheckpointsComp = null;
 function getShineCheckpointsControl() {
-  if (!__shineCheckpointsComp) __shineCheckpointsComp = createShadowCheckpointsUI({ reactExports, jsxRuntimeExports, useSessionStore }).ShadowCheckpointsControl;
+  /* shine-fe-v2-cp-ui-store */if (!__shineCheckpointsComp) __shineCheckpointsComp = createShadowCheckpointsUI({ reactExports, jsxRuntimeExports, useSessionStore, useUIStore, createPortal: reactDomExports.createPortal }).ShadowCheckpointsControl;
   return __shineCheckpointsComp;
 }
+/* shine-fe-v2-webllm-ctrl-import */import { createWebLlmControlsUI } from "./dev-web-llm-controls.mjs";
+let __shineLiveCacheComp = null;
+function getShineLiveCacheIndicator() {
+  if (!__shineLiveCacheComp) __shineLiveCacheComp = createLiveCacheIndicatorUI({ reactExports, jsxRuntimeExports, useSessionStore, createPortal: reactDomExports.createPortal }).LiveCacheIndicator;
+  return __shineLiveCacheComp;
+}
+/* shine-fe-v2-p1-tool-detail-import */import { createToolDetailUI, formatUnifiedElapsed } from "./dev-tool-detail-format.mjs";
+/* shine-fe-v2-side-ask-import *//* shine-fe-v2-side-ask-scoped-import */import { createSideAskSelectionUI, buildSideAskMessage, buildCurrentSessionSideAskContext, requestSideAskFocus, isSideAskSession, listSideAskSessionsForParent, setSideAskSessionForParent, resolveSecondarySessionForPrimary, getPendingSideAskState, clearPendingSideAskQuote } from "./dev-side-ask.mjs";
+let __shineSelectionAskComp = null;
+function activateShineSessionsMainPane() {
+  ensureSessionsSurfaceVisible();
+  const uiMid = useUIStore.getState();
+  const mainPane = uiMid.layoutSpec?.root ? listPanes(uiMid.layoutSpec.root).find((p2) => p2.id === MAIN_PANE_ID) : null;
+  if (mainPane) {
+    if (isPaneCollapsed(mainPane)) uiMid.setPaneCollapsed?.(MAIN_PANE_ID, false);
+    if (mainPane.active !== "sessions" && mainPane.tabs.some((tb) => tb.kind === "sessions")) {
+      uiMid.setActiveSurfaceInPane?.(MAIN_PANE_ID, "sessions");
+    }
+    uiMid.setFocusedPane?.(MAIN_PANE_ID);
+    if (mainPane.sessionId && !useSessionStore.getState().selectedSessionId) {
+      useSessionStore.getState().selectSession(mainPane.sessionId);
+    }
+  }
+  if (uiMid.projectSidebarTab !== "sessions") {
+    uiMid.setProjectSidebarTab?.("sessions");
+  }
+}
+function getShineSelectionAskPopover() {
+  if (!__shineSelectionAskComp) __shineSelectionAskComp = createSideAskSelectionUI({ React: reactExports, jsxRuntime: jsxRuntimeExports, createPortal: reactDomExports.createPortal, useUIStore, useSessionStore, activateSessionsMainPane: activateShineSessionsMainPane, language: () => instance.language }).SelectionAskPopover;
+  return __shineSelectionAskComp;
+}
+let __shineWebLlmCtrlUI = null;
+function getShineWebLlmControlsUI() {
+  if (!__shineWebLlmCtrlUI) __shineWebLlmCtrlUI = createWebLlmControlsUI({ React: reactExports, jsx: jsxRuntimeExports.jsx, jsxs: jsxRuntimeExports.jsxs, language: () => instance.language });
+  return __shineWebLlmCtrlUI;
+}
+let __shineToolDetailUI = null;
+function getShineToolDetailUI() {
+  if (!__shineToolDetailUI) __shineToolDetailUI = createToolDetailUI({ jsxRuntimeExports });
+  return __shineToolDetailUI;
+}
 import { deriveTaskProgress, displayRuntimeActivity, turnEndedWithError } from "./dev-task-progress.mjs";
-import { renderInstallerUpdateCard } from "./dev-installer-update.mjs";
+import { renderInstallerUpdateCard, renderInstallerUpdateTitlebarPill } from "./dev-installer-update.mjs";
 import { createStreamRecoveryUI, formatTransientRecoveryLabel, formatTransientRecoveryHint, isTransientExhaustedMessage } from "./dev-stream-recovery.mjs";
 import { createSplitPaneUI, pickSecondaryCandidates, extractLatestAssistantSummary, formatSideChatHandoffText, toggleSplitPaneState, invokeContextSideChat } from "./dev-split-pane.mjs";
 import { createBrandIcons } from "./dev-brand-icons.mjs";
@@ -37,7 +79,7 @@ import { describeButlerSession, describeButlerTeam, isPlaceholderSessionName } f
 import { buildBackgroundResults, createBackgroundResultsUI } from "./dev-background-results.mjs";
 import { backgroundVisibleGroups } from "./dev-background-collapse.mjs";
 import { compareConversationMessages, pairCrossGroupToolResults } from "./dev-tool-pairing.mjs";
-import { classifyOperationOutcome, parseStepInput, stepLabel, stepFailureLabel, formatCompactFileChangePath, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";
+import { classifyOperationOutcome, parseStepInput, stepLabel, stepFailureLabel, formatCompactFileChangePath, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN, groupConsecutiveSearchRuns } from "./dev-tool-summary.mjs";
 import { createBackgroundToolUI, backgroundState } from "./dev-background-tools.mjs";
 import { createSendPreviewUI, isRecoverableSendError } from "./dev-send-preview.mjs";
 import { createDiagramViewer } from "./dev-diagram-viewer.mjs";
@@ -67434,6 +67476,7 @@ function applyTheme(themeId) {
   });
   html2.classList.add(`theme-${themeId}`);
   const scheme = THEMES[themeId]?.type === "light" ? "light" : "dark";
+  /* shine-fe-v2-dark-class */html2.classList.toggle("dark", scheme === "dark");
   if (html2.style) html2.style.colorScheme = scheme;
   try {
     localStorage.setItem("claudeops-theme", themeId);
@@ -68562,6 +68605,7 @@ function isFinishedSessionStatus(status2) {
 function getActiveDisplayableSessions(sessions2, options2 = {}) {
   const { focusedProjectKey, includePrototypeSessions = false } = options2;
   return sessions2.filter((session2) => {
+    /* shine-fe-v2-side-ask-hide-tabs */if (isSideAskSession(session2)) return false;
     if (session2.status === "completed" || session2.status === "terminated") return false;
     if (isTeamRelatedSession(session2)) return false;
     if (!includePrototypeSessions && isPrototypeSession$1(session2) && !isRetiredSessionHistory(session2)) return false;
@@ -68583,7 +68627,7 @@ function getDisplayableSessionTabs(sessions2, temporaryTabId, options2 = {}) {
     return activeSessions;
   }
   const temporarySession = sessions2.find((session2) => session2.id === temporaryTabId) ?? null;
-  if (!temporarySession || isTeamRelatedSession(temporarySession) || !includePrototypeSessions && isPrototypeSession$1(temporarySession) && !isRetiredSessionHistory(temporarySession)) {
+  /* shine-fe-v2-side-ask-hide-temptab */if (!temporarySession || isSideAskSession(temporarySession) || isTeamRelatedSession(temporarySession) || !includePrototypeSessions && isPrototypeSession$1(temporarySession) && !isRetiredSessionHistory(temporarySession)) {
     return activeSessions;
   }
   return activeSessions.some((session2) => session2.id === temporarySession.id) ? activeSessions : [...activeSessions, temporarySession];
@@ -68614,15 +68658,8 @@ function placeSessionInFocusedPane(sessionId) {
     ui2.setFocusedSplitPane("primary");
     return;
   }
-  if (ui2.secondarySessionId === sessionId) {
-    ui2.setFocusedSplitPane("secondary");
-    return;
-  }
-  if (ui2.focusedSplitPane === "secondary") {
-    ui2.setSecondarySessionId(sessionId);
-    return;
-  }
-  session2.selectSession(sessionId);
+  /* shine-fe-v2-side-ask-primary-nav */session2.selectSession(sessionId);
+  ui2.setFocusedSplitPane("primary");
   if (ui2.secondarySessionId === sessionId) {
     ui2.setSecondarySessionId(null);
   }
@@ -68632,6 +68669,7 @@ function bindSessionToLandingPane(sessionId) {
     return false;
   }
   const ui2 = useUIStore.getState();
+  /* shine-fe-v2-split-no-bind */if (ui2.sessionDisplayMode === "split-2") return false;
   const spec = ui2.layoutSpec;
   if (!spec?.root) return false;
   const panes = listPanes(spec.root);
@@ -68964,9 +69002,14 @@ const sessionStoreApi = createStore$1((set2, get2) => ({
         );
         let confirmedDeletedFavoriteIds = /* @__PURE__ */ new Set();
         {
-          const currentFavoriteIds = get2().favoriteSessionIds;
+          /* shine-fe-v2-retain-active-selection */const currentFavoriteIds = get2().favoriteSessionIds;
+          const uiStateKeep = useUIStore.getState();
+          const pinnedVisibleIds = new Set(currentFavoriteIds);
+          for (const keepId of [get2().selectedSessionId, uiStateKeep.secondarySessionId, uiStateKeep.temporaryTabId]) {
+            if (typeof keepId === "string" && keepId) pinnedVisibleIds.add(keepId);
+          }
           const loadedIds = new Set(allSessions.map((s2) => s2.id));
-          const missingFavoriteIds = Array.from(currentFavoriteIds).filter((id2) => !loadedIds.has(id2));
+          const missingFavoriteIds = Array.from(pinnedVisibleIds).filter((id2) => !loadedIds.has(id2));
           if (missingFavoriteIds.length > 0) {
             try {
               const getByIds = window.shineAI.session.getByIds;
@@ -68981,7 +69024,7 @@ const sessionStoreApi = createStore$1((set2, get2) => ({
                 if (extraSessions.length > 0) {
                   allSessions = sortSessionsByLatest([...allSessions, ...extraSessions]);
                 }
-                confirmedDeletedFavoriteIds = new Set(missingFavoriteIds.filter((id2) => !fetchedIds.has(id2)));
+                confirmedDeletedFavoriteIds = new Set(Array.from(currentFavoriteIds).filter((id2) => !loadedIds.has(id2) && !fetchedIds.has(id2)));
               }
             } catch (favErr) {
               console.warn("[SessionStore] Failed to fetch missing favorite sessions:", favErr);
@@ -69369,8 +69412,8 @@ const sessionStoreApi = createStore$1((set2, get2) => ({
         );
       }
       await get2().fetchSessions();
-      if (result2?.sessionId) {
-        if (!bindSessionToLandingPane(result2.sessionId)) {
+      /* shine-fe-v2-side-ask-no-hijack */if (result2?.sessionId) {
+        if (!config2?.metadata?.sideAsk && !bindSessionToLandingPane(result2.sessionId)) {
           placeSessionInFocusedPane(result2.sessionId);
         }
         const createdSession = get2().sessions.find((s2) => s2.id === result2.sessionId);
@@ -69498,13 +69541,27 @@ const sessionStoreApi = createStore$1((set2, get2) => ({
     get2().selectSession(next2);
   },
   // 终止会话
-  terminateSession: async (id2) => {
+  /* shine-fe-v2-terminate-keep */terminateSession: async (id2, options2) => {
+    const keepVisible = options2?.keepVisible === true && get2().selectedSessionId === id2;
+    if (keepVisible) {
+      try {
+        useUIStore.getState().setTemporaryTab(id2);
+      } catch {
+      }
+    }
     try {
-      await window.shineAI.session.terminate(id2);
-      await get2().fetchSessions();
+      const result2 = await window.shineAI.session.terminate(id2);
+      if (result2 && result2.success === false) {
+        throw new Error(result2.error || "Failed to terminate session");
+      }
     } catch (error2) {
       console.error("Failed to terminate session:", error2);
       throw error2;
+    } finally {
+      try {
+        await get2().fetchSessions();
+      } catch {
+      }
     }
   },
   // 删除会话（从数据库永久删除）
@@ -83946,8 +84003,9 @@ function TitleBar() {
   const sidebarCollapsed = useUIStore((s2) => s2.projectLeftPaneCollapsed);
   const layoutSpec = useUIStore((s2) => s2.layoutSpec);
   const splitActive = useUIStore((s2) => s2.sessionDisplayMode === "split-2");
-  const selectedSessionId = useSessionStore((s2) => s2.selectedSessionId);
+  /* shine-fe-v2-titlebar-status */const selectedSessionId = useSessionStore((s2) => s2.selectedSessionId);
   const selectedSession = useSessionStore((s2) => s2.sessions.find((item) => item.id === selectedSessionId) || null);
+  const selectedLastActivity = useSessionStore((s2) => selectedSessionId ? s2.lastActivities[selectedSessionId] || null : null);
   const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
   const secPane = secondaryPane(layoutSpec);
   const secOpen = Boolean(secPane && !isPaneCollapsed(secPane));
@@ -83965,8 +84023,9 @@ function TitleBar() {
   const workDir = selectedSession?.config?.workingDirectory || "";
   const dirBase = workDir ? workDir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : "";
   const sessionTitle = selectedSession?.name || "";
+  /* shine-fe-v2-titlebar-pill */const selectedBlocked = Boolean(selectedSession && isBlockingStatus(selectedSession.status) && getBlockedWaiting(selectedLastActivity));
   const statusPill = selectedSession
-    ? selectedSession.status === "waiting_input"
+    ? selectedBlocked
       ? { label: "待确认", cls: "is-waiting" }
       : selectedSession.status === "error"
         ? { label: "需处理", cls: "is-error" }
@@ -83983,33 +84042,32 @@ function TitleBar() {
       children: [
         isMac$1 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-[72px] flex-shrink-0" }) : null,
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-title-left flex items-center gap-1 flex-shrink-0", style: { WebkitAppRegion: "no-drag" }, children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Brand, {}),
-          activeWorkspace === "project" ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "button",
-              {
-                type: "button",
-                "data-shine-sidebar-toggle": "true",
-                "aria-label": sidebarCollapsed ? "展开侧边栏" : "收起侧边栏",
-                title: sidebarCollapsed ? "展开侧边栏" : "收起侧边栏",
-                onClick: () => useUIStore.getState().toggleSidebar(),
-                className: "shine-ag-title-icon-btn",
-                children: /* @__PURE__ */ jsxRuntimeExports.jsx(SidebarIcon, { className: "h-4 w-4" })
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "button",
-              {
-                type: "button",
-                "data-shine-command-entry": true,
-                title: `${t2("titleBar.searchPlaceholder")} (${toPlatformShortcutLabel("Ctrl+K")})`,
-                "aria-label": "搜索与命令面板",
-                onClick: () => useUIStore.getState().setCommandPaletteOpen(true),
-                className: "shine-ag-title-icon-btn",
-                children: /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "h-3.5 w-3.5" })
-              }
-            )
-          ] }) : activeWorkspace !== "settings" ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+          /* shine-fe-v2-p0-titlebar-left *//* @__PURE__ */ jsxRuntimeExports.jsx(Brand, {}),
+          activeWorkspace === "project" && /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              "data-shine-sidebar-toggle": "true",
+              "aria-label": sidebarCollapsed ? "展开侧边栏" : "收起侧边栏",
+              title: sidebarCollapsed ? "展开侧边栏" : "收起侧边栏",
+              onClick: () => useUIStore.getState().toggleSidebar(),
+              className: "shine-ag-title-icon-btn",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(SidebarIcon, { className: "h-4 w-4" })
+            }
+          ),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              "data-shine-command-entry": true,
+              title: `${t2("titleBar.searchPlaceholder")} (${toPlatformShortcutLabel("Ctrl+K")})`,
+              "aria-label": "搜索与命令面板",
+              onClick: () => useUIStore.getState().setCommandPaletteOpen(true),
+              className: "shine-ag-title-icon-btn",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { className: "h-3.5 w-3.5" })
+            }
+          ),
+          activeWorkspace !== "project" && activeWorkspace !== "settings" && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
             {
               type: "button",
@@ -84019,7 +84077,7 @@ function TitleBar() {
               className: "shine-ag-title-back-btn",
               children: "← 返回会话"
             }
-          ) : null
+          )
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 min-w-0 items-center gap-2 px-3", children: activeWorkspace === "project" ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex min-w-0 items-center gap-2", style: { WebkitAppRegion: "no-drag" }, children: [
           selectedSession ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-breadcrumb flex min-w-0 items-center gap-1.5 text-[13px]", children: [
@@ -84043,21 +84101,7 @@ function TitleBar() {
               children: /* @__PURE__ */ jsxRuntimeExports.jsx(Settings, { className: "h-4 w-4" })
             }
           )
-        ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-1 items-center justify-center", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            type: "button",
-            "data-shine-command-entry": true, title: "命令面板",
-            onClick: () => useUIStore.getState().setCommandPaletteOpen(true),
-            style: { WebkitAppRegion: "no-drag" },
-            className: "flex h-6 w-full max-w-[380px] items-center gap-2 rounded-md border border-transparent bg-bg-hover/50 px-2.5 text-xs text-text-muted btn-transition hover:border-border/30 hover:bg-bg-hover hover:text-text-secondary",
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Search$1, { size: 12, className: "flex-shrink-0" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "flex-1 truncate text-left", children: t2("titleBar.searchPlaceholder") }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("kbd", { className: "flex-shrink-0 rounded border-0 bg-bg-hover/70 px-1.5 py-0.5 text-tiny font-sans text-text-muted", children: toPlatformShortcutLabel("Ctrl+K") })
-            ]
-          }
-        ) }) }),
+        ] }) : /* shine-fe-v2-p0-titlebar-mid *//* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex min-w-0 flex-1 items-center gap-2", style: { WebkitAppRegion: "no-drag" }, children: activeWorkspace === "settings" ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[13px] font-medium text-text-primary", children: isZh ? "设置" : "Settings" }) : null }) }),
         activeWorkspace === "project" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-title-tools flex items-center gap-1 pr-1.5", style: { WebkitAppRegion: "no-drag" }, children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
             type: "button",
@@ -84105,6 +84149,7 @@ function TitleBar() {
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-ag2-title-sep", "aria-hidden": true })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsx(TitleBarGlobalEntries, {}),
+        renderInstallerUpdateTitlebarPill(reactExports, reactDomExports),
         !isMac$1 ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-36 flex-shrink-0" }) : null
       ]
     }
@@ -154106,6 +154151,7 @@ function wbRenderLiveSpinner(size = 13.5, extraClass = "") {
 // 工具行图标：按工具类型挑同族的线性图标，替代原先的 emoji。
 function wbToolIconOf(toolName, kind, legacy) {
   if (toolName === "Grep" || toolName === "grep" || toolName === "Glob" || toolName === "glob") return FolderOpen;
+  if (toolName === "repo_map") return Code;
   if (kind === "image" || kind === "imageRead" || kind === "screenshot") return Image$1;
   if (kind === "command" || kind === "test") return SquareTerminal;
   if (kind === "change") return Pencil;
@@ -154305,7 +154351,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
           backgroundJob && jsxRuntimeExports.jsx(BackgroundToolUI.Badge, {job:backgroundJob}),
           awaitingResult && jsxRuntimeExports.jsx("span", { className: "shine-step-state text-tiny", "data-running": stepLive, children: stepLive ? (stepZh ? "执行中" : "Running") : (stepZh ? "未返回结果" : "No result") }),
           /* shine-resilience-v5-bg-no-dup-fail */ !backgroundJob && isResult && isHardError && jsxRuntimeExports.jsx("span", { className: "shine-tool-error text-tiny text-accent-red", children: stepFailureLabel(resultText,stepZh) }),
-          isResult && isError && effectiveOutcome === "benign_miss" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-miss text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "无匹配" : "No matches" }),
+          /* shine-resilience-v7-benign-badge */ isResult && isError && effectiveOutcome === "benign_miss" && !String(resultText || "").split(/\r?\n/).some((l2) => l2.trim() && !/^(?:(?:Command\s+)?exited with code [12]|Exit code [12])(?:\s*\(no output\))?\.?$/i.test(l2.trim())) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-miss text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "无匹配" : "No matches" }),
           isResult && isError && effectiveOutcome === "recovered" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-retried text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "已重试" : "Retried" }),
           compact && /* @__PURE__ */ jsxRuntimeExports.jsx(expanded ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
         ]
@@ -154321,9 +154367,9 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
           shell2 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { children: `Shell: ${shell2}` })
         ] })
       ] }),
-      !hasCommandContext && Object.keys(effectiveToolInput).length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-3", children: [
+      /* shine-fe-v2-p1-tool-input */!hasCommandContext && Object.keys(effectiveToolInput).length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-3", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-text-muted mb-1", children: t2("toolUse.inputParams") }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: "text-text-secondary whitespace-pre-wrap break-all", children: inputPreview })
+        /* @__PURE__ */ jsxRuntimeExports.jsx(getShineToolDetailUI().FormattedToolInput, { input: effectiveToolInput, fallbackText: inputPreview })
       ] }),
       hasLiveOutput && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-3", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2 text-text-muted mb-1", children: [
@@ -154341,7 +154387,7 @@ const ToolUseCard = ({ message: message2, operation, compact = false, background
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("toolUse.finalResult") }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(CopyAllButton, { text: String(resultText) })
         ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: `whitespace-pre-wrap break-all ${isError ? "text-accent-red" : "text-text-secondary"}`, children: displayResult })
+        /* shine-resilience-v7-benign-output-tone *//* shine-fe-v2-p1-tool-result */ jsxRuntimeExports.jsx(getShineToolDetailUI().FormattedToolResult, { text: displayResult, isHardError, hasCommandContext, zh: instance.language?.startsWith("zh") })
       ] }),
       stepLive && isPending && !hasLiveOutput && !hasFinalResult && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-text-muted", children: t2("toolUse.pendingHint") })
     ] }),
@@ -155098,6 +155144,7 @@ const MessageBubble$1 = React$1.memo(function MessageBubble2({
     const hasSystemImages = systemImagePaths.length > 0;
     const isSwitchMessage = visibleSystemContent.includes("🔄") || visibleSystemContent.includes("模型已切换");
     if (!isTeamWorkspace && !hasSystemImages) {
+      /* shine-fe-v2-hide-codex-reconnect */if (/^(?:⚠️\s*)?(?:Codex\s*连接中断[，,]?\s*正在重连|Reconnecting\b[^\n]*\d+\/\d+)/i.test(String(visibleSystemContent || "").trim())) return null;
       if (isSwitchMessage) {
         return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex justify-center my-2", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "span",
@@ -155850,15 +155897,41 @@ function MessageNavRail({
       return "";
     }
   };
-  if (ticks2.length === 0) return null;
+  /* shine-fe-v2-navrail */reactExports.useEffect(() => {
+    const container = scrollContainerRef?.current;
+    if (!container || ticks2.length < 3) return;
+    let rafId = null;
+    const syncActive = () => {
+      rafId = null;
+      const cRect = container.getBoundingClientRect();
+      const anchorY = cRect.top + cRect.height * 0.35;
+      let bestId = null;
+      let bestDist = Infinity;
+      for (const item of ticks2) {
+        const el2 = container.querySelector(`[data-message-id="${escapeSelectorValue(item.id)}"]`);
+        if (!el2) continue;
+        const dist = Math.abs(el2.getBoundingClientRect().top - anchorY);
+        if (dist < bestDist) { bestDist = dist; bestId = item.id; }
+      }
+      if (bestId) setActiveId((prev) => (prev === bestId ? prev : bestId));
+    };
+    const onScroll = () => { if (rafId == null) rafId = requestAnimationFrame(syncActive); };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => { container.removeEventListener("scroll", onScroll); if (rafId != null) cancelAnimationFrame(rafId); };
+  }, [scrollContainerRef, ticks2]);
+  if (ticks2.length < 3) return null;
   const currentActiveId = activeId || ticks2[ticks2.length - 1]?.id;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "nav",
     {
+      "data-shine-nav-rail": "true",
       className: "pointer-events-auto absolute left-2 top-1/2 z-30 -translate-y-1/2 flex items-center",
       "aria-label": t2("navRail.quickJump"),
       onMouseEnter: openRail,
       onMouseLeave: scheduleCloseRail,
+      onFocus: openRail,
+      onBlur: (e3) => { if (!e3.currentTarget.contains(e3.relatedTarget)) scheduleCloseRail(); },
+      onKeyDown: (e3) => { if (e3.key === "Escape") setRailHovered(false); },
       children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           "div",
@@ -197003,6 +197076,7 @@ const SessionToolbar = ({
   const isClaudeSdkSession = adapterType === "claude-sdk";
   const isGrokSession = adapterType === "grok-acp";
   const isOpenAiApiSession = adapterType === "openai-api";
+  /* shine-fe-v2-webllm-session */const isWebLlmSession = adapterType === "web-llm";
   const supportsReasoningEffort2 = isCodexSession || isClaudeSdkSession || isGrokSession || isOpenAiApiSession;
   const providerSwitchCandidates = reactExports.useMemo(() => {
     if (!currentProvider) return [];
@@ -197021,10 +197095,13 @@ const SessionToolbar = ({
     if (isOpenAiApiSession) return hasOpenAiApiMaxReasoningEffortModel ? REASONING_EFFORTS_CODEX_WITH_MAX : REASONING_EFFORTS_CODEX;
     return REASONING_EFFORTS_OPENAI;
   }, [hasCodexMaxReasoningEffortModel, hasOpenAiApiMaxReasoningEffortModel, isClaudeSdkSession, isCodexSession, isGrokSession, isOpenAiApiSession]);
+  /* shine-fe-v2-webllm-label */const __webLlmCtrlUI = getShineWebLlmControlsUI();
+  const webLlmCtrl = __webLlmCtrlUI.useWebLlmSiteControl({ enabled: isWebLlmSession, siteId: currentModel || currentProvider?.defaultModel || "", sessionId: draft ? "" : sid });
   const modelButtonLabel = reactExports.useMemo(() => {
     const name2 = (currentModel || currentProvider?.defaultModel || "").trim();
-    return name2 || instance.t("conversationSessionToolbar:model.selectPlaceholder");
-  }, [currentModel, currentProvider?.defaultModel]);
+    const base = name2 || instance.t("conversationSessionToolbar:model.selectPlaceholder");
+    return isWebLlmSession ? __webLlmCtrlUI.formatWebLlmButtonLabel(base, webLlmCtrl.control, instance.language.startsWith("zh")) : base;
+  }, [currentModel, currentProvider?.defaultModel, isWebLlmSession, webLlmCtrl.control, __webLlmCtrlUI]);
   const modelOptions = reactExports.useMemo(() => {
     const seen2 = /* @__PURE__ */ new Set();
     const options2 = [];
@@ -198892,6 +198969,11 @@ const SessionToolbar = ({
                 effortHint && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-1 pt-1 text-tiny text-accent-blue", children: effortHint })
                 ] })
               ] }),
+              /* shine-fe-v2-webllm-popover */isWebLlmSession && jsxRuntimeExports.jsx(__webLlmCtrlUI.WebLlmComposerSections, {
+                siteId: currentModel || currentProvider?.defaultModel || "",
+                ModelMenuSummary,
+                ...webLlmCtrl
+              }),
               showCollaborationSwitch && jsxRuntimeExports.jsxs("div", { className: "border-t border-border/60 p-1", children: [
                 jsxRuntimeExports.jsx(CollaborationSwitch, {
                   checked: collaborationEnabled,
@@ -200908,16 +200990,7 @@ function ContextHaloButton({
             "aria-expanded": showPopover,
             className: "hidden [@container(min-width:640px)]:flex items-center gap-1.5 rounded-lg px-1.5 py-1 select-none\r\n          hover:bg-bg-hover transition-colors",
             children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "relative inline-flex items-center justify-center w-[22px] h-[22px]", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx(Halo, { pct: ringPct, tone, isCompacting: isCompactingAll, flashTone }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "span",
-                  {
-                    className: `absolute inset-0 flex items-center justify-center text-[8px] font-semibold tabular-nums leading-none ${tone.textClass}`,
-                    children: ringPct != null ? `${ringPct}` : "--"
-                  }
-                )
-              ] }),
+              /* shine-fe-v2-halo-clean *//* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "relative inline-flex items-center justify-center w-[20px] h-[20px]", children: /* @__PURE__ */ jsxRuntimeExports.jsx(Halo, { pct: ringPct, tone, isCompacting: isCompactingAll, flashTone }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `hidden [@container(min-width:1024px)]:inline text-tiny leading-none ${tone.key === "danger" ? tone.pillTextClass + "/80" : "text-text-muted/70"}`, children: label2 }),
               /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "span",
@@ -201785,7 +201858,7 @@ const TRANSLATE_LANGUAGE_OPTIONS = Object.keys(TRANSLATE_LANGUAGES).map((code2) 
 }));
 const EMPTY_AGENTS$1 = [];
 const RichComposerEditor = createRichComposerEditor(reactExports);
-const ComposerSendModeButton = /* shine-composer-send-mode-control */createSendModeControl(reactExports);
+const ComposerSendModeButton = /* shine-composer-send-mode-control *//* shine-fe-v2-send-portal */createSendModeControl(reactExports, reactDomExports.createPortal);
 const SessionMessageInput = ({
   sessionId,
   draft,
@@ -204857,28 +204930,11 @@ ${blocks}` : blocks;
                 }
               }
             ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs(
-              "button",
-              {
-                type: "button",
-                "data-testid": "composer-attach-file",
-                disabled: isDisabled,
-                onMouseDown: (e3) => {
-                  e3.preventDefault();
-                },
-                onClick: () => { void handlePickAttachments(); },
-                title: instance.language?.startsWith("zh") ? "添加文件或图片（输入正文时可插在光标处）" : "Attach files or images (inserts at cursor when typing)",
-                "aria-label": instance.language?.startsWith("zh") ? "添加文件" : "Attach file",
-                className: `${COMPOSER_CHIP_CLASS} ${COMPOSER_CHIP_IDLE_CLASS} disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0`,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(Paperclip, { size: 13 }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "添加文件" : "Attach" })
-                ]
-              }
-            ),
-            (sessionId && onSkillClick && onSkillExecute || draft) && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {
+            /* shine-fe-v2-p1-composer-wrap */((attachBtn) => (sessionId && onSkillClick && onSkillExecute || draft) ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
               "data-composer-tools": true,
-              children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+              children: [
+                attachBtn,
+                /* @__PURE__ */ jsxRuntimeExports.jsx(
                   SessionToolbar,
                   {
                     sessionId,
@@ -204900,10 +204956,29 @@ ${blocks}` : blocks;
                     onOpenPrototypePicker: void 0,
                     onOpenGoalCompose: !sessionId && draft?.onStartGoal ? enterGoalComposeMode : void 0
                   }
-              )
-            }),
+                )
+              ]
+            }) : attachBtn)(/* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "button",
+              {
+                type: "button",
+                "data-testid": "composer-attach-file",
+                disabled: isDisabled,
+                onMouseDown: (e3) => {
+                  e3.preventDefault();
+                },
+                onClick: () => { void handlePickAttachments(); },
+                title: instance.language?.startsWith("zh") ? "添加文件或图片（输入正文时可插在光标处）" : "Attach files or images (inserts at cursor when typing)",
+                "aria-label": instance.language?.startsWith("zh") ? "添加文件" : "Attach file",
+                className: `${COMPOSER_CHIP_CLASS} ${COMPOSER_CHIP_IDLE_CLASS} disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(Paperclip, { size: 13 }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "添加文件" : "Attach" })
+                ]
+              }
+            )),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-composer-actions": true, className: "flex items-center gap-0.5 flex-shrink-0 ml-auto", children: [
-              sessionId && /* @__PURE__ */ jsxRuntimeExports.jsx(
+              /* shine-fe-v2-cache-topbar-only */sessionId && /* @__PURE__ */ jsxRuntimeExports.jsx(
                 ContextHaloButton,
                 {
                   snapshot: contextSnapshot,
@@ -205323,15 +205398,18 @@ function ConversationPreparingNotice({
 }) {
   const prefersReducedMotion2 = usePrefersReducedMotion();
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `flex flex-col items-center justify-center gap-3 text-center ${className}`, children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "img",
+    /* shine-fe-v2-preparing-minimal */jsxRuntimeExports.jsxs(
+      "svg",
       {
-        src: preparingArtwork,
-        alt: "",
+        viewBox: "0 0 24 24",
+        fill: "none",
         "aria-hidden": true,
-        draggable: false,
-        className: `h-[92px] w-[92px] select-none ${prefersReducedMotion2 ? "" : "shineai-float"}`,
-        style: { filter: "drop-shadow(0 8px 22px rgba(88,166,255,0.26))" }
+        className: `h-[18px] w-[18px] text-text-muted ${prefersReducedMotion2 ? "" : "animate-spin"}`,
+        style: { animationDuration: "1.1s" },
+        children: [
+          jsxRuntimeExports.jsx("circle", { cx: "12", cy: "12", r: "9", stroke: "currentColor", strokeOpacity: "0.2", strokeWidth: "1.75" }),
+          jsxRuntimeExports.jsx("path", { d: "M12 3a9 9 0 0 1 9 9", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round" })
+        ]
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
@@ -205460,10 +205538,13 @@ function truncateInline(value, maxLength) {
   return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
 }
 const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages: messages2, isActive: isActive2, isSessionStreaming, backgroundReveal }) {
+  const [expandedSearchRuns, setExpandedSearchRuns] = reactExports.useState({});
   const operations = reactExports.useMemo(() => aggregateOperations(messages2), [messages2]);
   const annotatedOperations = reactExports.useMemo(() => operations.map((op, idx) => op.result?.isError ? { ...op, outcomeStatus: classifyOperationOutcome(op, idx, operations) } : op), [operations]);
+  const displayEntries = reactExports.useMemo(() => groupConsecutiveSearchRuns(annotatedOperations), [annotatedOperations]);
   const failed = annotatedOperations.filter(op => op.outcomeStatus === "failed").length;
   const allFailed = failed > 0 && failed === operations.length;
+  const zh = instance.language?.startsWith("zh") !== false;
   const groupImages = reactExports.useMemo(() => {
     const seen3 = new Set();
     const out2 = [];
@@ -205484,7 +205565,30 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
   if (!operations.length) return null;
   return jsxRuntimeExports.jsxs("div", { className: "wb-tool-group", "data-shine-tool-flow": true,
     "data-failed": failed > 0 ? "true" : "false", "data-all-failed": allFailed ? "true" : "false", children: [
-    jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, children: annotatedOperations.map((operation) => jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id)) }),
+    jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, children: displayEntries.map((entry) => {
+      if (entry.type !== "search_batch") {
+        const operation = entry.operation;
+        return jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id);
+      }
+      const isOpen = Boolean(expandedSearchRuns[entry.id]);
+      const baseVerb = entry.category === "content_search" ? (zh ? "搜索内容" : "Search content") : (zh ? "搜索文件" : "Find files");
+      const preview = entry.patterns.length > 0 ? (entry.patterns.slice(0, 3).join("、") + (entry.count > 3 ? (zh ? " 等" : " …") : "")) : "";
+      return jsxRuntimeExports.jsxs("div", { className: "wb-search-batch my-0.5 mx-1", "data-shine-search-batch": entry.count, children: [
+        jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "aria-expanded": isOpen,
+          onClick: () => setExpandedSearchRuns((prev) => ({ ...prev, [entry.id]: !prev[entry.id] })),
+          className: "wb-tool-row wb-search-batch-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors bg-bg-tertiary/60 text-text-secondary border border-border-faint",
+          children: [
+            jsxRuntimeExports.jsx(FolderOpen, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
+            jsxRuntimeExports.jsx("span", { className: "wb-tool-row-label truncate", children: `${baseVerb} ×${entry.count}` }),
+            preview && jsxRuntimeExports.jsx("span", { className: "wb-search-batch-preview truncate", children: preview }),
+            jsxRuntimeExports.jsx(isOpen ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
+          ]
+        }),
+        isOpen && jsxRuntimeExports.jsx("div", { className: "wb-search-batch-children", children: entry.operations.map((operation) => jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id)) })
+      ] }, entry.id);
+    }) }),
     groupImages.length > 0 && jsxRuntimeExports.jsx("div", { className: "wb-tool-group-images", children: jsxRuntimeExports.jsx(ChatToolResultImages, { paths: groupImages }) })
   ] });
 });
@@ -249882,6 +249986,7 @@ function isAgentChildSession(session2) {
   return Boolean(session2.config?.parentSessionId || session2.config?.agentId);
 }
 function isTopLevelListSession(session2) {
+  /* shine-fe-v2-side-ask-hide-sidebar */if (isSideAskSession(session2)) return false;
   if (isRetiredSessionHistory(session2)) return true;
   return !isAgentChildSession(session2) && !session2.config?.workflowExecutionId && !session2.config?.workflowBuilderMode && !session2.config?.internal && !isButlerGoalSessionConfig(session2.config) && !isPrototypeSession$1(session2);
 }
@@ -250009,8 +250114,8 @@ function groupSessionsByTime(sessions2) {
   const today2 = [];
   const week = [];
   const older = [];
-  for (const s2 of sessions2) {
-    if (ACTIVE_STATUSES$1.has(s2.status)) {
+  /* shine-fe-v2-group-exec */for (const s2 of sessions2) {
+    if (EXECUTING_STATUSES.has(s2.status)) {
       running2.push(s2);
     } else {
       const ts2 = new Date(s2.endedAt || s2.startedAt);
@@ -254363,19 +254468,14 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   const sessionLive = useSessionStore((state2) => state2.streamingSessions.has(sessionId));
   const statusRunning = status2 === "running" || status2 === "starting";
   const timerActive = Boolean(isStreaming || sessionLive || statusRunning || streamRecovery?.active);
-  reactExports.useEffect(() => {
+  /* shine-fe-v2-leaf-timer */reactExports.useEffect(() => {
     if (timerActive) {
       if (!streamingStartTimes.has(sessionId)) {
         streamingStartTimes.set(sessionId, Date.now());
       }
-      const startTime = streamingStartTimes.get(sessionId);
-      const update2 = () => setThinkingSeconds(Math.floor((Date.now() - startTime) / 1e3));
-      update2();
-      const timer2 = setInterval(update2, 1e3);
-      return () => clearInterval(timer2);
     } else {
       streamingStartTimes.delete(sessionId);
-      setThinkingSeconds(0);
+      setThinkingSeconds((prev) => (prev === 0 ? prev : 0));
     }
   }, [timerActive, sessionId]);
   const isLocallyActive = sessionId === selectedSessionId || isStandaloneSessionChatWindow();
@@ -255015,7 +255115,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     }
     return ids;
   }, [turnCollapseData]);
-  const LiveStatusUI = reactExports.useMemo(() => createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }), []);
+  /* shine-fe-v2-live-ui-react */const LiveStatusUI = reactExports.useMemo(() => createLiveStatusUI({ reactExports, jsxRuntimeExports, deriveTaskProgress }), []);
   const liveFooterState = (() => {
     const recoveringActive = Boolean(streamRecovery?.active);
     const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || (sessionLive && statusRunning) || status2 === "starting") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);
@@ -255031,6 +255131,8 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
     }
     const nowMs = liveNowTick || Date.now();
     const turnElapsedSecs = turnUserTs > 0 && nowMs >= turnUserTs && nowMs - turnUserTs < 864e5 ? Math.floor((nowMs - turnUserTs) / 1e3) : 0;
+    /* shine-fe-v2-footer-timer */const streamStartTs = streamingStartTimes.get(sessionId) || 0;
+    const timerStartMs = turnUserTs > 0 && streamStartTs > 0 ? Math.min(turnUserTs, streamStartTs) : (turnUserTs || streamStartTs || (liveFooterActive ? nowMs : 0));
     const effectiveSeconds = Math.max(thinkingSeconds, turnElapsedSecs);
     const elapsedShort = formatLiveElapsed(effectiveSeconds);
     const liveStatus = deriveLiveFooterStatus({
@@ -255040,7 +255142,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       workingDirectory,
       zh: zh2
     });
-    return { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus };
+    return { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, timerStartMs, liveStatus };
   })();
   const agentStatusPlaceholder = (() => {
     const { recoveringActive, liveFooterActive, zh2, effectiveSeconds, elapsedShort, liveStatus } = liveFooterState;
@@ -255080,7 +255182,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       const elapsedSec = lastTurnUserTs > 0 && lastTurnEndTs >= lastTurnUserTs && lastTurnEndTs - lastTurnUserTs < 864e5
         ? Math.floor((lastTurnEndTs - lastTurnUserTs) / 1e3) : null;
       const label = zh2 ? "本轮已完成" : "Turn completed";
-      const elapsedLabel = elapsedSec !== null && elapsedSec > 0 ? (zh2 ? `用时 ${formatLiveElapsed(elapsedSec)}` : formatLiveElapsed(elapsedSec)) : "";
+      /* shine-fe-v2-p1-turn-elapsed */const elapsedLabel = elapsedSec !== null && elapsedSec > 0 ? (zh2 ? `用时 ${formatUnifiedElapsed(elapsedSec, true)}` : formatUnifiedElapsed(elapsedSec, false)) : "";
       const doneIndent = settings3.showAssistantAvatar ? "ml-10" : "pl-3";
       return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
         className: `wb-turn-completed ${doneIndent}`,
@@ -255121,15 +255223,18 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
       liveProgressText,
       toolStatus: toolStatus2,
       sessionTodos: liveTodos,
-      liveStatus,
+      /* shine-fe-v2-live-block-props */liveStatus,
       elapsedShort,
+      timerStartMs: liveFooterState.timerStartMs,
       recoveringActive,
       recoveryAttempt: streamRecovery?.attempt || 0,
       recoveryLabel: recoveringActive ? formatTransientRecoveryLabel(streamRecovery, zh2) : "",
       recoveryHint: recoveringActive ? formatTransientRecoveryHint(streamRecovery, zh2) : "",
       waitingFirstReply: liveStatus.waitingFirstReply,
       waitingHint,
+      waitingHints: hints,
       liveHint: tips[tipIndex % tips.length],
+      liveTips: tips,
       zh: zh2,
     }, "live-turn-status-block");
   })();
@@ -256689,7 +256794,7 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
                     ] }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2("messages.loadEarlier") })
                   ] }),
-                  !conversationLoadingOlder && conversationHasMore === false && messages2.length > 0 && visibleMessageWindow.start === 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-conversation-origin": "true", className: "py-3 text-center text-xs text-text-muted/70 flex items-center justify-center gap-3", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-origin-badge", children: t2("emptyState.startOfConversation") }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true })] }),
+                  /* shine-fe-v2-p1-origin-threshold */!conversationLoadingOlder && conversationHasMore === false && messages2.length >= 6 && visibleMessageWindow.start === 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-shine-conversation-origin": "true", className: "py-3 text-center text-xs text-text-muted/70 flex items-center justify-center gap-3", children: [/* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-origin-badge", children: t2("emptyState.startOfConversation") }), /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "h-px w-8 bg-border/40", "aria-hidden": true })] }),
                   missionTeamInstanceId && /* @__PURE__ */ jsxRuntimeExports.jsx(MissionTeamCockpitBar, { sessionId, teamInstanceId: missionTeamInstanceId }),
                   isExpertPrivateChatSession2 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mb-3 flex items-center gap-2 rounded-lg border border-accent-blue/25 bg-accent-blue/10 px-3 py-2 text-xs", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(MessageCircle, { className: "h-3.5 w-3.5 shrink-0 text-accent-blue" }),
@@ -257212,7 +257317,7 @@ return elements;
             lastActivity, liveProgressText, toolStatus:toolStatus2,
             pendingPermission, pendingAskQuestion, pendingPlanApproval
           }),
-          liveFooterState.liveFooterActive && showJumpToBottom && jsxRuntimeExports.jsx("div", { className: "flex justify-center", children: jsxRuntimeExports.jsx(LiveStatusUI.DockedRunningPill, { zh: liveFooterState.zh2, elapsedShort: liveFooterState.elapsedShort, label: liveFooterState.liveStatus?.label, onJumpToBottom: handleJumpToBottom }) }),
+          liveFooterState.liveFooterActive && showJumpToBottom && jsxRuntimeExports.jsx("div", { className: "flex justify-center", children: /* shine-fe-v2-docked-timer */jsxRuntimeExports.jsx(LiveStatusUI.DockedRunningPill, { zh: liveFooterState.zh2, elapsedShort: liveFooterState.elapsedShort, timerStartMs: liveFooterState.timerStartMs, label: liveFooterState.liveStatus?.label, onJumpToBottom: handleJumpToBottom }) }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(InputFlowStatus, { sessionId, onRestore: (text, inputId) => { setDraftReplacement({id:inputId+":"+Date.now(),text,append:true}); void reloadConversation(); void refreshQueue(); } }),
           jsxRuntimeExports.jsx(SessionTodoPanel$1, { sessionId, inlinePlan: !!agentView.last?.steps.length }),
           retiredHistory && jsxRuntimeExports.jsx(RetiredFeatureNotice, {}),
@@ -266111,16 +266216,17 @@ function MarkdownViewToolbar({ mode: mode2, onChange, label: label2 = "Markdown"
     { id: "split", label: t2("viewMode.split"), icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Columns2, { className: "h-3.5 w-3.5" }) },
     { id: "preview", label: t2("viewMode.preview"), icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Eye, { className: "h-3.5 w-3.5" }) }
   ];
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", className: "flex items-center gap-1 px-3 py-1.5 border-b border-border bg-bg-primary select-none", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs text-text-muted mr-2", children: label2 }),
-    buttons2.map((btn2) => {
+  /* shine-fe-v2-p0-md-toolbar */return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", "data-shine-md-toolbar": "true", className: "flex items-center justify-between gap-2 px-2.5 py-1 border-b border-border bg-bg-primary select-none", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-medium text-text-muted tracking-wide", children: label2 }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-md-segmented inline-flex items-center gap-0.5 p-0.5 rounded-lg", children: buttons2.map((btn2) => {
       const active = mode2 === btn2.id;
       return /* @__PURE__ */ jsxRuntimeExports.jsxs(
         "button",
         {
           type: "button",
+          "data-active": active ? "true" : "false",
           onClick: () => onChange(btn2.id),
-          className: "flex items-center gap-1 px-2 py-1 rounded text-xs transition-colors " + (active ? "bg-accent-blue/15 text-accent-blue" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"),
+          className: "shine-md-seg-btn flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] transition-colors " + (active ? "is-active" : "text-text-secondary hover:text-text-primary"),
           title: btn2.label,
           children: [
             btn2.icon,
@@ -266129,7 +266235,7 @@ function MarkdownViewToolbar({ mode: mode2, onChange, label: label2 = "Markdown"
         },
         btn2.id
       );
-    })
+    }) })
   ] });
 }
 function UnsupportedPreviewPane({ path: path2, message: message2 }) {
@@ -275979,7 +276085,7 @@ const TerminalHeader = ({ sessionId, onClose, children: children2 }) => {
             sessionId,
             sessionName: session2.name
           });
-          if (confirmed) await terminateSession(sessionId);
+          if (confirmed) /* shine-fe-v2-header-term-keep */await terminateSession(sessionId, { keepVisible: true });
         })();
       }
     }
@@ -279617,8 +279723,8 @@ function NoviceHeroScreen({
     "novice:hero.input.placeholder",
     "例如：做一个番茄钟小程序 / 帮我翻译这段文字 / 整理一下这个文件夹…"
   );
-  const topLevelSessions = reactExports.useMemo(() => {
-    return sessions2.filter((session2) => !session2.config?.parentSessionId).slice().sort((a2, b2) => new Date(b2.startedAt).getTime() - new Date(a2.startedAt).getTime());
+  /* shine-fe-v2-side-ask-hide-hero */const topLevelSessions = reactExports.useMemo(() => {
+    return sessions2.filter((session2) => !session2.config?.parentSessionId && !isSideAskSession(session2)).slice().sort((a2, b2) => new Date(b2.startedAt).getTime() - new Date(a2.startedAt).getTime());
   }, [sessions2]);
   const pendingActionSessions = reactExports.useMemo(() => {
     return topLevelSessions.filter((session2) => session2.status === "waiting_input" || session2.status === "error" || session2.status === "interrupted");
@@ -280524,7 +280630,7 @@ const TerminalTabs = ({ showNewSessionEntry = false }) => {
       canScrollRight && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute right-8 top-0 bottom-0 w-8 pointer-events-none bg-gradient-to-l from-bg-secondary to-transparent" }),
       canScrollLeft && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "absolute left-8 top-0 bottom-0 w-8 pointer-events-none bg-gradient-to-r from-bg-secondary to-transparent" })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 relative", children: showNewSessionEntry ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col h-full", children: [
+    /* shine-fe-v2-tabs-empty-fallback *//* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 relative", children: (showNewSessionEntry || displaySessions.length === 0) ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col h-full", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(NewSessionDraftHeader, {}),
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(NoviceHeroScreen, {}) })
     ] }) : displaySessions.filter((session2) => mountedSessionIds.has(session2.id)).map((session2) => {
@@ -280582,7 +280688,7 @@ const TerminalTabs = ({ showNewSessionEntry = false }) => {
   ] });
 };
 TerminalTabs.displayName = "TerminalTabs";
-const SessionSplitView = () => {
+/* shine-fe-v2-split-primary-prop */const SessionSplitView = ({ showNewSessionEntry = false } = {}) => {
   const { t: t2 } = useTranslation("terminal");
   const zh = instance.language?.startsWith("zh") !== false;
   const sessionsAll = useSessionStore((s2) => s2.sessions);
@@ -280636,15 +280742,43 @@ const SessionSplitView = () => {
     selectSession(secondarySessionId);
     setSecondarySessionId(prevPrimary && prevPrimary !== secondarySessionId ? prevPrimary : null);
   };
-  const handleSelectSecondary = (id2) => {
+  /* shine-fe-v2-side-ask-follow */const handleSelectSecondary = (id2) => {
     if (!id2) return;
     if (selectedSessionId === id2) {
       setFocusedSplitPane("primary");
       return;
     }
+    if (selectedSessionId) setSideAskSessionForParent(selectedSessionId, id2);
     setSecondarySessionId(id2);
     setFocusedSplitPane("secondary");
   };
+  const prevPrimaryRef = reactExports.useRef(void 0);
+  reactExports.useEffect(() => {
+    /* shine-fe-v2-side-ask-follow-hydrate */if (selectedSessionId && sessionsAll.length === 0) return;
+    const prevPrimary = prevPrimaryRef.current;
+    prevPrimaryRef.current = selectedSessionId;
+    if (!selectedSessionId) {
+      if (secondarySessionId) setSecondarySessionId(null);
+      return;
+    }
+    const pendingNow = getPendingSideAskState();
+    const hasPendingQuoteForPrimary = Boolean(
+      pendingNow.quote && (!pendingNow.sourceSessionId || pendingNow.sourceSessionId === selectedSessionId)
+    );
+    if (prevPrimary !== void 0 && prevPrimary !== selectedSessionId && pendingNow.sourceSessionId && pendingNow.sourceSessionId !== selectedSessionId) {
+      clearPendingSideAskQuote();
+    }
+    if (prevPrimary === selectedSessionId) return;
+    const nextSecondary = resolveSecondarySessionForPrimary({
+      primarySessionId: selectedSessionId,
+      sessions: sessionsAll,
+      currentSecondaryId: secondarySessionId,
+      hasPendingQuoteForPrimary
+    });
+    if (nextSecondary !== secondarySessionId) {
+      setSecondarySessionId(nextSecondary);
+    }
+  }, [selectedSessionId, sessionsAll, secondarySessionId, setSecondarySessionId]);
   const handleCreateContextSideChat = async () => {
     if (invokeContextSideChat()) return;
     await handleCreateBlankSideChat();
@@ -280698,17 +280832,91 @@ const SessionSplitView = () => {
       "data-shine-split-pane": "primary",
       className: `shine-split-pane h-full min-h-0 ${paneFocusClass("primary")}`,
       onMouseDown: () => setFocusedSplitPane("primary"),
-      children: /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalTabs, {})
+      /* shine-fe-v2-split-primary-tabs */children: /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalTabs, { showNewSessionEntry })
     }
   ) }, "primary");
+  /* shine-fe-v2-side-ask-submit *//* shine-fe-v2-side-ask-scoped-submit */const sideAskUseCtrlEnter = useSettingsStore((state2) => Boolean(state2.settings?.useCtrlEnter));
+  const primaryMessages = useSessionStore((s2) => selectedSessionId ? s2.conversations[selectedSessionId] : void 0);
+  const primaryMessageCount = reactExports.useMemo(
+    () => (Array.isArray(primaryMessages) ? primaryMessages.filter((m) => m && (m.role === "user" || (m.role === "assistant" && !m.isThinking && !m.fileChange)) && typeof m.content === "string" && m.content.trim()).length : 0),
+    [primaryMessages]
+  );
+  const sessionSideAsks = reactExports.useMemo(
+    () => listSideAskSessionsForParent(sessionsAll, selectedSessionId),
+    [sessionsAll, selectedSessionId]
+  );
+  const handleNewSideQuestion = () => {
+    if (selectedSessionId) setSideAskSessionForParent(selectedSessionId, null);
+    setSecondarySessionId(null);
+    setFocusedSplitPane("secondary");
+    requestSideAskFocus();
+  };
+  const handleSubmitSideQuestion = async ({ question = "", quote = "", anchorMessageId = "" } = {}) => {
+    const messageBody = buildSideAskMessage({ quote, question, zh });
+    if (!messageBody) return false;
+    const primaryId = useSessionStore.getState().selectedSessionId;
+    const src = primarySession;
+    const cfg = src?.config || {};
+    let contextAppend = "";
+    if (primaryId && src) {
+      let history = Array.isArray(useSessionStore.getState().conversations?.[primaryId]) ? useSessionStore.getState().conversations[primaryId] : [];
+      try {
+        const full = await window.shineAI?.session?.getConversation?.(primaryId);
+        if (Array.isArray(full) && full.length > 0) history = full;
+      } catch {}
+      contextAppend = buildCurrentSessionSideAskContext({
+        session: src,
+        sourceSessionId: primaryId,
+        sourceSessionName: src?.name,
+        messages: history,
+        anchorMessageId
+      });
+    }
+    const rawTitle = (String(question || "").trim() || String(quote || "").trim()).replace(/\s+/g, " ");
+    const now2 = new Date();
+    const stamp = String(now2.getHours()).padStart(2, "0") + ":" + String(now2.getMinutes()).padStart(2, "0");
+    const sessionTitle = rawTitle ? (rawTitle.length > 22 ? rawTitle.slice(0, 22) + "…" : rawTitle) : ((zh ? "侧边提问 " : "Side question ") + stamp);
+    try {
+      const created = await createSession({
+        name: sessionTitle,
+        workingDirectory: cfg.workingDirectory || "",
+        workspaceId: cfg.workspaceId,
+        providerId: src?.providerId || cfg.providerId,
+        builtinModelId: cfg.builtinModelId || void 0,
+        model: cfg.model || src?.model || void 0,
+        autoAccept: cfg.autoAccept,
+        permissionMode: cfg.permissionMode,
+        worktreeEnabled: false,
+        directoryAccessMode: cfg.directoryAccessMode,
+        additionalDirectories: cfg.additionalDirectories,
+        systemPromptAppend: contextAppend || void 0,
+        metadata: primaryId ? { sideAsk: true, sideAskParentSessionId: primaryId, sideAskParentName: src?.name || "" } : { sideAsk: true }
+      });
+      if (!created) return false;
+      const ssNow = useSessionStore.getState();
+      if (primaryId && ssNow.selectedSessionId !== primaryId) ssNow.selectSession(primaryId);
+      if (primaryId) setSideAskSessionForParent(primaryId, created);
+      setSecondarySessionId(created);
+      setSessionDisplayMode("split-2");
+      setFocusedSplitPane("secondary");
+      await useSessionStore.getState().sendMessage(created, messageBody);
+      return true;
+    } catch (err) {
+      console.error("[侧边提问] 发送失败:", err);
+      showToast?.(zh ? "发起侧边提问失败" : "Failed to send side question", "error");
+      return false;
+    }
+  };
   const secondaryHeaderExtra = /* @__PURE__ */ jsxRuntimeExports.jsx(SecondaryHeaderToolbar, {
     zh,
     secondarySession: secondarySession && !secondaryIsPrototype ? secondarySession : null,
     primarySessionId: selectedSessionId,
+    sessionSideAsks,
     candidates,
     canSendToPrimary: Boolean(latestSecondarySummary),
     onSendToPrimary: handleSendToPrimary,
     onSelectSession: handleSelectSecondary,
+    onNewSideQuestion: handleNewSideQuestion,
     onCreateContextSideChat: handleCreateContextSideChat,
     canCreateContextSideChat: Boolean(primarySession),
     onSwapPosition: () => setSplitSecondaryOnLeft(!splitSecondaryOnLeft),
@@ -280731,17 +280939,20 @@ const SessionSplitView = () => {
         }
       ) }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", className: "shine-split-empty-header flex h-11 flex-shrink-0 items-center justify-between px-4", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-split-header-label", children: t2("split.secondary") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-split-header-label", children: zh ? "新建侧边提问" : "New side question" }),
           secondaryHeaderExtra
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsx(SplitEmptyWorkspace, {
           zh,
           primarySession,
+          primaryMessageCount,
           candidates,
           onSelectSession: handleSelectSecondary,
+          onSubmitSideQuestion: handleSubmitSideQuestion,
           onCreateContextSideChat: handleCreateContextSideChat,
           onCreateBlankSideChat: handleCreateBlankSideChat,
-          canCreateContextSideChat: Boolean(primarySession)
+          canCreateContextSideChat: Boolean(primarySession),
+          useCtrlEnter: sideAskUseCtrlEnter
         })
       ] })
     }
@@ -362805,6 +363016,7 @@ function BrowserPaneHost({ onClose, extraActions } = {}) { /* shine-browser-host
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", "data-shine-browser-toolbar": "true", className: "relative flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-bg-primary px-2 py-1", children: [
       activeTab?.isLoading && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-ag-browser-progress", "aria-hidden": "true" }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("div", { "data-shine-browser-ai-send": "true", className: "shrink-0", children: jsxRuntimeExports.jsx(local108Controls.BrowserPageToChat,{compact:true,tabId:activeTabId}) }),
+      jsxRuntimeExports.jsx(local108Controls.BrowserPageToChat,{compact:true,tabId:activeTabId}),
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         "button",
         {
@@ -372695,7 +372907,7 @@ function BuiltinLayeredPetRendererInner({
   const whole = !reduced && wholeSpec && wholeSpec.trigger.includes(normalizeMood(mood2)) ? buildWholeBodyMotion(wholeSpec, size) : void 0;
   const containerAnimate = whole ? { ...moodMotion.animate, ...whole.animate } : moodMotion.animate;
   const containerTransition = whole ? { ...moodMotion.transition, ...whole.transition } : moodMotion.transition;
-  const useLayers = orderedParts.length > 0 && !layerFailed;
+  const useLayers = /* shine-fe-v2-buddy-flat */false;
   const showFlat = !flatFailed && !!flatUrl;
   const showScanLight = speciesKey === "robot" && !reduced && motionLevel !== "off" && state2 !== "sleeping";
   const scanLightNode = showScanLight ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "pet-scanlight", "aria-hidden": "true", "data-pet-scanlight": "robot" }) : null;
@@ -378067,8 +378279,9 @@ function ContextMenu$1({
 function ButlerFloat() {
   /* shine-pet-drag */ const petDragRef = createPetDragRef(reactExports);
   const { t: t2 } = useTranslation("butlerButlerAssistant");
-  const status2 = useButlerStore((s2) => s2.status);
+  /* shine-fe-v2-dock-mood-sub */const status2 = useButlerStore((s2) => s2.status);
   const persona2 = useButlerStore((s2) => s2.persona);
+  const petMood = useButlerStore((s2) => s2.mood);
   const showPopover = useButlerStore((s2) => s2.showPopover);
   const pendingInterventions = useButlerStore((s2) => s2.pendingInterventions);
   const quickActions2 = useButlerStore((s2) => s2.quickActions);
@@ -378345,7 +378558,7 @@ function ButlerFloat() {
           "aria-label": instance.language.startsWith("zh") ? "小光提醒" : "Assistant notifications",
           title: instance.language.startsWith("zh") ? "小光提醒" : "Assistant notifications",
           className: "shine-reminder-trigger shine-pet-trigger", children: [
-            jsxRuntimeExports.jsx("span", { "data-shine-pet-avatar": true, "aria-hidden": true, children: jsxRuntimeExports.jsx(LayeredPetRenderer, { mood: "idle", avatarType: persona2.avatarType, species: persona2.petSpecies, stage: PET_STAGES[0], size: 46, alt: "", applyMoodMotion: false }) }),
+            jsxRuntimeExports.jsx("span", { "data-shine-pet-avatar": true, "aria-hidden": true, children: /* shine-fe-v2-dock-mood-prop */jsxRuntimeExports.jsx(LayeredPetRenderer, { mood: petMood || "idle", avatarType: persona2.avatarType, species: persona2.petSpecies, stage: PET_STAGES[0], size: 60, alt: "", applyMoodMotion: true }) }),
             unresolvedCount + goalPendingCount > 0 && jsxRuntimeExports.jsx("span", { className: "shine-reminder-count", children: unresolvedCount + goalPendingCount > 99 ? "99+" : unresolvedCount + goalPendingCount })
           ]
         }),
@@ -378607,25 +378820,26 @@ function SessionsSurface({
     hasRenderedRef.current = true;
   }, []);
   const showNewSessionEntry = newSessionEntryActive && isFocusedPane;
-  const boundSession = boundSessionId ? sessions2.find((s2) => s2.id === boundSessionId) : null;
+  /* shine-fe-v2-split-bound-bypass */const boundSession = boundSessionId ? sessions2.find((s2) => s2.id === boundSessionId) : null;
   const renderBound = !!boundSession && shouldRenderBoundSession(boundSession, temporaryTabId);
-  if (!showNewSessionEntry && boundSession && renderBound) {
+  const allowSplitOverride = sessionDisplayMode === "split-2" && (unboundFallback !== "empty" || isFocusedPane);
+  if (!allowSplitOverride && !showNewSessionEntry && boundSession && renderBound) {
     return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full min-h-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalPanel, { sessionId: boundSession.id, syncSelectionOnClick: false }) });
   }
-  if (!showNewSessionEntry && shouldShowSessionPaneEmpty(unboundFallback, sessions2.length)) {
+  if (!allowSplitOverride && !showNewSessionEntry && shouldShowSessionPaneEmpty(unboundFallback, sessions2.length)) {
     return /* @__PURE__ */ jsxRuntimeExports.jsx(SessionPaneEmptyState, {});
   }
   const hasSessions = hasDisplayableSessionTabs(sessions2, temporaryTabId);
   const shouldShowUnifiedEmptyHero = !hasSessions && !selectedSessionId && !temporaryTabId;
-  const content2 = (() => {
+  /* shine-fe-v2-split-from-hero */const content2 = (() => {
+    if (sessionDisplayMode === "split-2") return /* @__PURE__ */ jsxRuntimeExports.jsx(SessionSplitView, { showNewSessionEntry: showNewSessionEntry || shouldShowUnifiedEmptyHero || !hasSessions });
     if (showNewSessionEntry) return /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalTabs, { showNewSessionEntry: true });
     if (shouldShowUnifiedEmptyHero) return /* @__PURE__ */ jsxRuntimeExports.jsx(NoviceHeroScreen, {});
     if (sessionDisplayMode === "columns-4") return /* @__PURE__ */ jsxRuntimeExports.jsx(SessionColumnsView, {});
-    if (sessionDisplayMode === "split-2") return /* @__PURE__ */ jsxRuntimeExports.jsx(SessionSplitView, {});
     if (hasSessions) return /* @__PURE__ */ jsxRuntimeExports.jsx(TerminalTabs, {});
     return /* @__PURE__ */ jsxRuntimeExports.jsx(NoviceHeroScreen, {});
   })();
-  const heroEntryStage = showNewSessionEntry || shouldShowUnifiedEmptyHero || !hasSessions;
+  const heroEntryStage = sessionDisplayMode !== "split-2" && (showNewSessionEntry || shouldShowUnifiedEmptyHero || !hasSessions);
   const stageKey = heroEntryStage ? "entry" : "sessions";
   return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: reducedMotion ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 relative", children: content2 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(
     motion.div,
@@ -379004,7 +379218,7 @@ function PaneContainer({
     }
   };
   const hasSessionsTab = items.some((item) => item.kind === "sessions");
-  const hideHeaderStrip = pane2.active === "sessions" && pane2.tabs.length === 1 && !__shineSplitActive;
+  const hideHeaderStrip = /* shine-fe-v2-single-canvas-header */hasSessionsTab && pane2.active === "sessions";
   const handleSessionDragOver = (event2) => {
     if (!isSessionDragData(event2.dataTransfer)) return;
     event2.preventDefault();
@@ -379080,7 +379294,7 @@ function PaneContainer({
       className: "relative flex h-full min-h-0 flex-col",
       onMouseDown: () => onFocus(pane2.id),
       children: [
-        !hideHeaderStrip && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", className: "flex h-8 flex-shrink-0 items-center gap-1 bg-bg-primary px-2", children: [
+        !hideHeaderStrip && /* shine-fe-v2-pane-strip-divider *//* shine-fe-v2-p0-pane-compact *//* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "chrome", "data-shine-pane-strip": "true", className: "flex h-8 flex-shrink-0 items-center gap-1 border-b border-border/50 bg-bg-primary px-2", children: [
           sidebarControlsSide === "left" && /* @__PURE__ */ jsxRuntimeExports.jsx(SidebarCollapsedControls, { side: "left" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx(SortableContext, { items: sortableIds, strategy: horizontalListSortingStrategy, children: items.map((item) => /* @__PURE__ */ jsxRuntimeExports.jsx(
             PaneTab,
@@ -381163,21 +381377,47 @@ function MainPanel() {
   const shellPanelVisible = useUIStore((s2) => s2.shellPanelVisible);
   const commandPanelVisible = useUIStore((s2) => s2.commandPanelVisible);
   const needsSplit = shellPanelVisible || commandPanelVisible;
-  const mainContent = /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative h-full", children: [
+  /* shine-fe-v2-side-ask-mount */const mainContent = /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative h-full", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(LayoutPanes, {}),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(MeetingPanel, {})
+    /* @__PURE__ */ jsxRuntimeExports.jsx(MeetingPanel, {}),
+    /* @__PURE__ */ jsxRuntimeExports.jsx(getShineSelectionAskPopover(), {})
   ] });
-  const activeCanvasTab = useUIStore((s2) => s2.projectSidebarTab);
+  /* shine-fe-v2-canvas-unified-bar */const activeCanvasTab = useUIStore((s2) => s2.projectSidebarTab);
+  const canvasLayoutSpec = useUIStore((s2) => s2.layoutSpec);
+  const canvasSplitActive = useUIStore((s2) => s2.sessionDisplayMode === "split-2");
+  const canvasSecPane = secondaryPane(canvasLayoutSpec);
+  const canvasSecOpen = Boolean(canvasSecPane && !isPaneCollapsed(canvasSecPane));
+  const canvasPreviewActive = canvasSecOpen && canvasSecPane.active === "files";
+  const canvasBrowserActive = canvasSecOpen && canvasSecPane.active === "browser";
+  const canvasIsZh = instance.language?.startsWith("zh");
   const setCanvasTab = (tabId) => {
     const ui2 = useUIStore.getState();
     ui2.setProjectSidebarTab(tabId);
-    if (tabId !== "sessions" && ui2.projectLeftPaneCollapsed) {
+    if (tabId === "sessions") {
+      const mainPane = listPanes(ui2.layoutSpec.root).find((p2) => p2.id === MAIN_PANE_ID);
+      if (mainPane && mainPane.active !== "sessions" && mainPane.tabs.some((tb) => tb.kind === "sessions")) {
+        ui2.setActiveSurfaceInPane(MAIN_PANE_ID, "sessions");
+      }
+    } else if (ui2.projectLeftPaneCollapsed) {
       ui2.setProjectLeftPaneCollapsed(false);
     }
   };
+  const toggleCanvasRightSurface = (kind2) => {
+    const ui2 = useUIStore.getState();
+    const mainPane = listPanes(ui2.layoutSpec.root).find((p2) => p2.id === MAIN_PANE_ID);
+    if (mainPane && mainPane.tabs.length > 1 && mainPane.tabs.some((tb) => tb.kind === kind2)) {
+      ui2.closeSurfaceInPane(MAIN_PANE_ID, kind2);
+    }
+    const curSec = secondaryPane(useUIStore.getState().layoutSpec);
+    if (curSec && !isPaneCollapsed(curSec) && curSec.active === kind2) {
+      useUIStore.getState().setPaneCollapsed(curSec.id, true);
+    } else {
+      useUIStore.getState().openViewBesideMain(kind2);
+    }
+  };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "canvas", "data-shine-ag2-canvas": "true", className: "shine-ag2-canvas flex h-full flex-col", children: [
-    /* shine-p0-checkpoints-ui *//* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-canvas-tabs", role: "tablist", "aria-label": "视图切换", children: [
-      [
+    /* shine-p0-checkpoints-ui *//* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-canvas-tabs", "data-shine-canvas-header": "true", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "shine-ag2-canvas-tablist", role: "tablist", "aria-label": "视图切换", children: [
         { id: "sessions", label: "对话" },
         { id: "timeline", label: "时间线" },
         { id: "explorer", label: "文件" },
@@ -381189,8 +381429,74 @@ function MainPanel() {
         onClick: () => setCanvasTab(tab2.id),
         className: `shine-ag2-canvas-tab ${activeCanvasTab === tab2.id ? "is-active" : ""}`,
         children: tab2.label
-      }, tab2.id)),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(getShineCheckpointsControl(), {})
+      }, tab2.id)) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-canvas-actions", "data-testid": "canvas-header-actions", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "data-shine-canvas-split": "true",
+          "aria-pressed": canvasSplitActive,
+          title: canvasIsZh ? "副栏：并排对比或开启独立侧边聊天（Ctrl+Shift+S）" : "Toggle split side chat (Ctrl+Shift+S)",
+          onClick: () => {
+            /* shine-fe-v2-split-ensure-surface *//* shine-fe-v2-split-ensure-surface-v2 */const uiBefore = useUIStore.getState();
+            if (uiBefore.sessionDisplayMode !== "split-2") {
+              ensureSessionsSurfaceVisible();
+              const uiMid = useUIStore.getState();
+              const mainPane = uiMid.layoutSpec?.root ? listPanes(uiMid.layoutSpec.root).find((p2) => p2.id === MAIN_PANE_ID) : null;
+              if (mainPane) {
+                if (isPaneCollapsed(mainPane)) uiMid.setPaneCollapsed?.(MAIN_PANE_ID, false);
+                if (mainPane.active !== "sessions" && mainPane.tabs.some((tb) => tb.kind === "sessions")) {
+                  uiMid.setActiveSurfaceInPane?.(MAIN_PANE_ID, "sessions");
+                }
+                uiMid.setFocusedPane?.(MAIN_PANE_ID);
+                if (mainPane.sessionId && !useSessionStore.getState().selectedSessionId) {
+                  useSessionStore.getState().selectSession(mainPane.sessionId);
+                }
+              }
+              if (uiMid.projectSidebarTab !== "sessions") {
+                uiMid.setProjectSidebarTab?.("sessions");
+              }
+            }
+            const ui2 = useUIStore.getState();
+            const ss2 = useSessionStore.getState();
+            const triggerSide = () => {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "S", code: "KeyS", ctrlKey: true, shiftKey: true, bubbles: true }));
+            };
+            toggleSplitPaneState({ uiState: ui2, sessionState: ss2, openSideChat: triggerSide });
+          },
+          className: `shine-ag2-canvas-action ${canvasSplitActive ? "is-active" : ""}`,
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(ShineSplitSideChatIcon, { size: 13.5, active: canvasSplitActive }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "副栏" : "Split" })
+          ]
+        }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(getShineCheckpointsControl(), {}),
+        /* shine-fe-v2-cache-topbar *//* @__PURE__ */ jsxRuntimeExports.jsx(getShineLiveCacheIndicator(), { language: instance.language, placement: "bottom" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-ag2-canvas-sep", "aria-hidden": true }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "data-testid": "canvas-toggle-preview-pane",
+          "aria-pressed": canvasPreviewActive,
+          title: canvasIsZh ? "打开或收起右侧本地文件预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle local file Preview pane",
+          onClick: () => toggleCanvasRightSurface("files"),
+          className: `shine-ag2-canvas-action ${canvasPreviewActive ? "is-active" : ""}`,
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 13 }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "预览" : "Preview" })
+          ]
+        }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "data-testid": "canvas-toggle-browser-pane",
+          "aria-pressed": canvasBrowserActive,
+          title: canvasIsZh ? "打开或收起右侧内置浏览器（真实网页 / localhost / 网页大模型 / AI 通道）" : "Toggle built-in Browser pane",
+          onClick: () => toggleCanvasRightSurface("browser"),
+          className: `shine-ag2-canvas-action ${canvasBrowserActive ? "is-active" : ""}`,
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 13 }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "浏览器" : "Browser" })
+          ]
+        })
+      ] })
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(MainPanelHeader, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "min-h-0 flex-1", children: needsSplit ? /* @__PURE__ */ jsxRuntimeExports.jsxs(Ve$1, { vertical: true, children: [
@@ -386424,7 +386730,7 @@ function SessionContextMenu({
                   sessionId: sid,
                   sessionName: sessions2.find((session2) => session2.id === sid)?.name
                 });
-                if (confirmed) terminateSession(sid);
+                if (confirmed) /* shine-fe-v2-sidebar-term-keep */terminateSession(sid, { keepVisible: true });
               })();
             },
             className: "w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-accent-red btn-transition hover:bg-bg-hover",
@@ -387687,9 +387993,18 @@ function SessionsContent() {
     });
     return Array.from(statuses);
   }, [topLevelSessions]);
-  const toggleStatusFilter = reactExports.useCallback((status2) => {
+  /* shine-fe-v2-session-filters */const toggleStatusFilter = reactExports.useCallback((status2) => {
     setActiveStatusFilters((prev) => {
       const next2 = new Set(prev);
+      const isVirtual = status2 === "__attention__" || status2 === "__running__";
+      if (isVirtual) {
+        const had = next2.has(status2);
+        next2.clear();
+        if (!had) next2.add(status2);
+        return next2;
+      }
+      next2.delete("__attention__");
+      next2.delete("__running__");
       if (next2.has(status2)) {
         next2.delete(status2);
       } else {
@@ -387705,8 +388020,12 @@ function SessionsContent() {
     if (activeStatusFilters.size === 0) {
       return topLevelSessions;
     }
-    return topLevelSessions.filter((session2) => activeStatusFilters.has(session2.status));
-  }, [topLevelSessions, activeStatusFilters]);
+    return topLevelSessions.filter((session2) => {
+      if (activeStatusFilters.has("__attention__") && (blockedSessionIds.has(session2.id) || session2.status === "error")) return true;
+      if (activeStatusFilters.has("__running__") && EXECUTING_STATUSES.has(session2.status)) return true;
+      return activeStatusFilters.has(session2.status);
+    });
+  }, [topLevelSessions, activeStatusFilters, blockedSessionIds]);
   const contentSearchScopeKey = (activeStatusFilters.size > 0 ? statusFilteredSessions : topLevelSessions).map((session2) => session2.id).join("");
   reactExports.useEffect(() => {
     const query = searchQuery.trim();
@@ -387929,9 +388248,9 @@ function SessionsContent() {
     onBatchDelete: handlePickerBatchDelete,
     onBatchDeleted: handleBatchDeleted
   };
-  const attentionSessionsCount = reactExports.useMemo(
-    () => topLevelSessions.filter((s2) => s2.status === "waiting_input" || s2.status === "error").length,
-    [topLevelSessions]
+  /* shine-fe-v2-attention-count */const attentionSessionsCount = reactExports.useMemo(
+    () => topLevelSessions.filter((s2) => blockedSessionIds.has(s2.id) || s2.status === "error").length,
+    [topLevelSessions, blockedSessionIds]
   );
   const runningSessionsCount = reactExports.useMemo(
     () => topLevelSessions.filter((s2) => EXECUTING_STATUSES.has(s2.status)).length,
@@ -387981,30 +388300,16 @@ function SessionsContent() {
                 className: `shine-ag2-count-pill is-idle ${activeStatusFilters.size === 0 ? "is-active" : ""}`,
                 children: ["全部 ", topLevelSessions.length]
               }),
-              attentionSessionsCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+              /* shine-fe-v2-filter-pills */attentionSessionsCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                 type: "button",
-                onClick: () => {
-                  if (activeStatusFilters.has("waiting_input") && activeStatusFilters.size === 1) {
-                    clearAllStatusFilters();
-                  } else {
-                    clearAllStatusFilters();
-                    toggleStatusFilter("waiting_input");
-                  }
-                },
-                className: `shine-ag2-count-pill is-attention ${activeStatusFilters.has("waiting_input") ? "is-active" : ""}`,
+                onClick: () => toggleStatusFilter("__attention__"),
+                className: `shine-ag2-count-pill is-attention ${activeStatusFilters.has("__attention__") ? "is-active" : ""}`,
                 children: ["待我处理 ", attentionSessionsCount]
               }),
               runningSessionsCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                 type: "button",
-                onClick: () => {
-                  if (activeStatusFilters.has("running") && activeStatusFilters.size === 1) {
-                    clearAllStatusFilters();
-                  } else {
-                    clearAllStatusFilters();
-                    toggleStatusFilter("running");
-                  }
-                },
-                className: `shine-ag2-count-pill is-running ${activeStatusFilters.has("running") ? "is-active" : ""}`,
+                onClick: () => toggleStatusFilter("__running__"),
+                className: `shine-ag2-count-pill is-running ${activeStatusFilters.has("__running__") ? "is-active" : ""}`,
                 children: ["运行中 ", runningSessionsCount]
               })
             ] }),
@@ -407550,7 +407855,7 @@ function filterSettingsNavForView(categories2, fullView, revealedNav) {
   })).filter((cat) => cat.subTabs.length > 0);
 }
 const buildNavCategories = (t2) => [
-  {id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Globe,{className:"w-4 h-4"}),subTabs:[{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"},{id:"resident",label:instance.language.startsWith("zh")?"常驻专家":"Resident experts"}]},
+  /* shine-fe-v2-p0-settings-icon */{id:"cat-local-tools",label:instance.language.startsWith("zh")?"工作工具":"Work tools",icon:jsxRuntimeExports.jsx(Wrench,{className:"w-4 h-4"}),subTabs:[{id:"web-llm",label:instance.language.startsWith("zh")?"网页大模型":"Web models"},{id:"resident",label:instance.language.startsWith("zh")?"常驻专家":"Resident experts"}]},
   {
     id: "cat-general",
     label: t2("nav.categories.general"),
@@ -412382,9 +412687,9 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
             style: { WebkitAppRegion: "drag" }
           }
         ),
-        showSubTabs && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0 border-b border-border px-8", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `w-full min-w-0 mx-auto ${contentWidth}`, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-1 -mb-px py-1 overflow-x-auto", style: { scrollbarWidth: "thin" }, children: currentCat.subTabs.map((tab2) => {
+        /* shine-fe-v2-p0-settings-align */showSubTabs && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-shrink-0 border-b border-border", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `w-full min-w-0 mx-auto px-8 ${contentWidth}`, children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex gap-1 py-2 overflow-x-auto", style: { scrollbarWidth: "thin" }, children: currentCat.subTabs.map((tab2) => {
           const isTabActive = activeNav === tab2.id;
-          return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          return /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
             {
               type: "button",
@@ -412393,13 +412698,10 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
               "data-active": isTabActive ? "true" : "false",
               onClick: () => setActiveNav(tab2.id),
               className: [
-                "px-3.5 py-2 rounded-md text-sm btn-transition relative",
-                isTabActive ? "bg-accent-blue/10 text-accent-blue font-semibold" : "text-text-muted hover:text-text-primary hover:bg-bg-hover/60"
+                "px-3 py-1.5 rounded-lg text-sm btn-transition relative",
+                isTabActive ? "bg-accent-blue/10 text-accent-blue font-medium" : "text-text-muted hover:text-text-primary hover:bg-bg-hover/60"
               ].join(" "),
-              children: [
-                tab2.label,
-                isTabActive && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute -bottom-1 left-1.5 right-1.5 h-0.5 bg-accent-blue rounded-full" })
-              ]
+              children: tab2.label
             },
             tab2.id
           );
@@ -412408,6 +412710,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
           activeNav === "resident" && jsxRuntimeExports.jsx(residentUI.ResidentPanel, {}),
           activeNav === "web-llm" && jsxRuntimeExports.jsx(local108Upstream.WebLlmSettingsSection, {}),
           activeNav === "general" && /* @__PURE__ */ jsxRuntimeExports.jsx(GeneralContent, { isNoviceMode }),
+          /* shine-fe-v2-webllm-settings */activeNav === "web-llm" && jsxRuntimeExports.jsx(getShineWebLlmControlsUI().WebLlmSettingsDefaultsCard, {}),
           activeNav === "storage-data" && /* @__PURE__ */ jsxRuntimeExports.jsx(StorageDataSettings, {}),
           activeNav === "appearance" && /* @__PURE__ */ jsxRuntimeExports.jsx(AppearanceSettingsSection, {}),
           activeNav === "shortcuts" && /* @__PURE__ */ jsxRuntimeExports.jsx(KeyboardShortcutsSettings, { SectionHeader, SettingCard }),
@@ -414532,13 +414835,19 @@ function parseWindowIdFromHash() {
   return Number.isInteger(value) ? value : void 0;
 }
 function applyThemeFromStorage() {
+  /* shine-fe-v2-dark-storage */const html2 = document.documentElement;
   try {
     const theme2 = localStorage.getItem("claudeops-theme") || "dark";
-    document.documentElement.className = `theme-${theme2}`;
-    document.documentElement.style.colorScheme = THEMES[theme2]?.type === "light" ? "light" : "dark";
+    const scheme = THEMES[theme2]?.type === "light" ? "light" : "dark";
+    html2.classList.forEach((cls) => { if (cls.startsWith("theme-")) html2.classList.remove(cls); });
+    html2.classList.add(`theme-${theme2}`);
+    html2.classList.toggle("dark", scheme === "dark");
+    html2.style.colorScheme = scheme;
   } catch {
-    document.documentElement.className = "theme-dark";
-    document.documentElement.style.colorScheme = "dark";
+    html2.classList.forEach((cls) => { if (cls.startsWith("theme-")) html2.classList.remove(cls); });
+    html2.classList.add("theme-dark");
+    html2.classList.add("dark");
+    html2.style.colorScheme = "dark";
   }
 }
 function WorkspaceWindow() {
@@ -419185,7 +419494,7 @@ ${payload.stderrSnippet || "(empty)"}`
     /* @__PURE__ */ jsxRuntimeExports.jsx(WelcomeOverlay, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx(OnboardingGateway, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx(GlobalCommandPalette, {}),
-    butlerStatus === "running" && /* @__PURE__ */ jsxRuntimeExports.jsx(ButlerFloat, {}),
+    /* shine-fe-v2-hide-float-pet */false && butlerStatus === "running" && /* @__PURE__ */ jsxRuntimeExports.jsx(ButlerFloat, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx(VoiceHub, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       McpStartupFailureModal,

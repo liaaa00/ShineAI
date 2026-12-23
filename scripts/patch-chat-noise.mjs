@@ -32,15 +32,41 @@ function patchStepList(source) {
     if (images < 0 || end < 0 || !previous.includes('aggregateOperations(messages2)')) throw Error('Tool group body changed');
     const extract = previous.slice(images, end + '  }, [operations]);'.length);
     return `const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages: messages2, isActive: isActive2, isSessionStreaming, backgroundReveal }) {
+  const [expandedSearchRuns, setExpandedSearchRuns] = reactExports.useState({});
   const operations = reactExports.useMemo(() => aggregateOperations(messages2), [messages2]);
   const annotatedOperations = reactExports.useMemo(() => operations.map((op, idx) => op.result?.isError ? { ...op, outcomeStatus: classifyOperationOutcome(op, idx, operations) } : op), [operations]);
+  const displayEntries = reactExports.useMemo(() => groupConsecutiveSearchRuns(annotatedOperations), [annotatedOperations]);
   const failed = annotatedOperations.filter(op => op.outcomeStatus === "failed").length;
   const allFailed = failed > 0 && failed === operations.length;
+  const zh = instance.language?.startsWith("zh") !== false;
 ${extract}
   if (!operations.length) return null;
   return jsxRuntimeExports.jsxs("div", { className: "wb-tool-group", "data-shine-tool-flow": true,
     "data-failed": failed > 0 ? "true" : "false", "data-all-failed": allFailed ? "true" : "false", children: [
-    jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, children: annotatedOperations.map((operation) => jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id)) }),
+    jsxRuntimeExports.jsx("div", { "data-shine-tool-steps": true, children: displayEntries.map((entry) => {
+      if (entry.type !== "search_batch") {
+        const operation = entry.operation;
+        return jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id);
+      }
+      const isOpen = Boolean(expandedSearchRuns[entry.id]);
+      const baseVerb = entry.category === "content_search" ? (zh ? "搜索内容" : "Search content") : (zh ? "搜索文件" : "Find files");
+      const preview = entry.patterns.length > 0 ? (entry.patterns.slice(0, 3).join("、") + (entry.count > 3 ? (zh ? " 等" : " …") : "")) : "";
+      return jsxRuntimeExports.jsxs("div", { className: "wb-search-batch my-0.5 mx-1", "data-shine-search-batch": entry.count, children: [
+        jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "aria-expanded": isOpen,
+          onClick: () => setExpandedSearchRuns((prev) => ({ ...prev, [entry.id]: !prev[entry.id] })),
+          className: "wb-tool-row wb-search-batch-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors bg-bg-tertiary/60 text-text-secondary border border-border-faint",
+          children: [
+            jsxRuntimeExports.jsx(FolderOpen, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
+            jsxRuntimeExports.jsx("span", { className: "wb-tool-row-label truncate", children: \`\${baseVerb} ×\${entry.count}\` }),
+            preview && jsxRuntimeExports.jsx("span", { className: "wb-search-batch-preview truncate", children: preview }),
+            jsxRuntimeExports.jsx(isOpen ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
+          ]
+        }),
+        isOpen && jsxRuntimeExports.jsx("div", { className: "wb-search-batch-children", children: entry.operations.map((operation) => jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id)) })
+      ] }, entry.id);
+    }) }),
     groupImages.length > 0 && jsxRuntimeExports.jsx("div", { className: "wb-tool-group-images", children: jsxRuntimeExports.jsx(ChatToolResultImages, { paths: groupImages }) })
   ] });
 });
@@ -268,7 +294,7 @@ export function patchChatNoiseRenderer(source) {
     'hide redundant streaming turn product summary');
 
   // 7. 老版本上的工具组会被逐行视图整体替换，不再挂载组级计时器和摘要。
-  if (!source.includes('"data-shine-tool-flow": true')) {
+  if (!source.includes('"data-shine-tool-flow": true') || !source.includes('groupConsecutiveSearchRuns(annotatedOperations)')) {
     source = patchStepList(source);
   }
 
@@ -433,9 +459,20 @@ export function patchChatNoiseRenderer(source) {
 }
 
 function patchStepRows(source) {
+  if (!/import \{[^\n]*groupConsecutiveSearchRuns[^\n]*\} from "\.\/dev-tool-summary\.mjs";/.test(source)) {
+    source = source.replace(/^import \{ ([^\n]+) \} from "\.\/dev-tool-summary\.mjs";$/m, (m, names) =>
+      names.includes('groupConsecutiveSearchRuns') ? m : `import { ${names}, groupConsecutiveSearchRuns } from "./dev-tool-summary.mjs";`
+    );
+  }
+  if (source.includes('if (toolName === "Grep" || toolName === "grep" || toolName === "Glob" || toolName === "glob") return FolderOpen;') && !source.includes('toolName === "repo_map"')) {
+    source = source.replace(
+      'if (toolName === "Grep" || toolName === "grep" || toolName === "Glob" || toolName === "glob") return FolderOpen;',
+      'if (toolName === "Grep" || toolName === "grep" || toolName === "Glob" || toolName === "glob") return FolderOpen;\n  if (toolName === "repo_map") return Code;'
+    );
+  }
   if (source.includes('const stepTitle = stepLabel(')) return source;
   source = source.replace(/^import \{ [^\n]+ \} from "\.\/dev-tool-summary\.mjs";$/m,
-    'import { classifyOperationOutcome, parseStepInput, stepLabel, stepFailureLabel, formatCompactFileChangePath, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN } from "./dev-tool-summary.mjs";');
+    'import { classifyOperationOutcome, parseStepInput, stepLabel, stepFailureLabel, formatCompactFileChangePath, deriveLiveFooterStatus, formatLiveElapsed, formatToolResultSummary, formatCommandSummary, WAITING_HINTS_ZH, WAITING_HINTS_EN, groupConsecutiveSearchRuns } from "./dev-tool-summary.mjs";');
   source = section(source, 'function mergeToolInputs(...inputs) {', 'function buildSummary({', block => block.replace('...current\n', '...parseStepInput(current)\n'));
   source = section(source, 'const ToolUseCard = ({', 'const CopyAllButton =', card => {
     const swap = (from, to) => { card = replaceOnce(card, from, to, 'individual tool details'); };

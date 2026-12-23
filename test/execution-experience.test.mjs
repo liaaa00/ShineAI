@@ -89,7 +89,7 @@ test('real shadow snapshot restores pre-task uncommitted edits and rejects edits
     // This test checks restored file contents. Allow cold Git startup under the
     // full parallel suite; the short automatic-send deadline has separate real
     // subprocess cancellation tests in snapshot-budget.test.cjs.
-    require('../src/main/extensions/snapshot-budget.cjs').installSnapshotBudget(service,{budgetMs:15000});
+    require('../src/main/extensions/snapshot-budget.cjs').installSnapshotBudget(service,{budgetMs:45000});
     let snapshot;service.recordSnapshot=(_id,_message,hash)=>snapshot=hash;service.resolveSnapshotCommit=()=>snapshot;service.countDiscardedMessages=()=>1;
     let status='waiting_input';protectRollback(service,{getSession:()=>({status})});
     assert.equal((await service.captureSnapshot('s','anchor')).ok,true);

@@ -1,9 +1,8 @@
 import { turnEndedWithError, formatTaskElapsed } from './dev-task-progress.mjs';
+import { parseStepInput } from './dev-tool-summary.mjs';
 
 function inputOf(m) {
-  const input = m.toolInput ?? m.input;
-  if (typeof input !== 'string') return input || {};
-  try { return JSON.parse(input) || {}; } catch { return {}; }
+  return parseStepInput(m.toolInput ?? m.input);
 }
 // Session todo updates use epoch milliseconds, while messages typically carry ISO dates.
 function timeOf(value) {

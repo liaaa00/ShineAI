@@ -138,7 +138,10 @@ export class CdpSession {
     socket = null;
     connected = false;
     nextId = 1;
-    buffer = Buffer.alloc(0);
+    chunks = [];
+    bufferedLength = 0;
+    fragmentOpcode = null;
+    fragmentParts = [];
     pending = new Map();
     constructor(wsUrl, defaultTimeoutMs = 5_000) {
         this.wsUrl = wsUrl;
@@ -157,6 +160,11 @@ export class CdpSession {
             : net.connect({ host: url.hostname, port });
         this.socket = socket;
         await new Promise((resolve, reject) => {
+            const connectTimeout = setTimeout(() => {
+                cleanup();
+                try { socket.destroy(); } catch {}
+                reject(new CdpError('timeout', `Timed out connecting CDP WebSocket after ${this.defaultTimeoutMs}ms`, { wsUrl: this.wsUrl }));
+            }, this.defaultTimeoutMs);
             const onError = (error) => {
                 cleanup();
                 reject(new CdpError('connection_failed', `Failed to connect CDP WebSocket: ${error.message}`, { wsUrl: this.wsUrl }));
@@ -166,6 +174,7 @@ export class CdpSession {
                 resolve();
             };
             const cleanup = () => {
+                clearTimeout(connectTimeout);
                 socket.off('error', onError);
                 socket.off(isSecure ? 'secureConnect' : 'connect', onConnect);
             };
@@ -196,11 +205,14 @@ export class CdpSession {
             throw new CdpError('websocket_handshake_failed', 'CDP WebSocket accept header mismatch', { accept });
         }
         this.connected = true;
-        this.buffer = Buffer.from(rest);
+        this.chunks = rest.length > 0 ? [Buffer.from(rest)] : [];
+        this.bufferedLength = rest.length;
+        this.fragmentOpcode = null;
+        this.fragmentParts = [];
         socket.on('data', (chunk) => this.handleData(chunk));
         socket.on('error', (error) => this.rejectAll(new CdpError('connection_failed', error.message)));
         socket.on('close', () => this.rejectAll(new CdpError('connection_closed', 'CDP WebSocket closed')));
-        if (this.buffer.length > 0) {
+        if (this.bufferedLength > 0) {
             this.handleData(Buffer.alloc(0));
         }
     }
@@ -247,13 +259,20 @@ export class CdpSession {
         this.socket = null;
     }
     handleData(chunk) {
-        this.buffer = Buffer.concat([this.buffer, chunk]);
-        while (true) {
-            const frame = decodeServerFrame(this.buffer);
-            if (!frame)
-                return;
-            this.buffer = frame.rest;
+        if (chunk && chunk.length > 0) {
+            this.chunks.push(chunk);
+            this.bufferedLength += chunk.length;
+        }
+        if (this.bufferedLength < 2) return;
+        let combined = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.bufferedLength);
+        let offset = 0;
+        while (offset < combined.length) {
+            const frame = decodeServerFrame(combined, offset);
+            if (!frame) break;
+            offset = frame.nextOffset;
             if (frame.opcode === 0x8) {
+                this.chunks = [];
+                this.bufferedLength = 0;
                 this.rejectAll(new CdpError('connection_closed', 'CDP WebSocket close frame received'));
                 return;
             }
@@ -261,12 +280,39 @@ export class CdpSession {
                 this.socket?.write(encodeControlFrame(0xA, frame.payload));
                 continue;
             }
-            if (frame.opcode !== 0x1) {
+            if (frame.opcode === 0xA) {
+                continue;
+            }
+            // RFC 6455 fragmented message reassembly (FIN bit + continuation opcode 0x0).
+            let effectiveOpcode = frame.opcode;
+            let completePayload = frame.payload;
+            if (!frame.fin) {
+                if (frame.opcode !== 0x0) {
+                    this.fragmentOpcode = frame.opcode;
+                    this.fragmentParts = [frame.payload];
+                } else if (this.fragmentOpcode !== null) {
+                    this.fragmentParts.push(frame.payload);
+                }
+                continue;
+            }
+            if (frame.opcode === 0x0) {
+                if (this.fragmentOpcode === null) continue;
+                this.fragmentParts.push(frame.payload);
+                effectiveOpcode = this.fragmentOpcode;
+                completePayload = Buffer.concat(this.fragmentParts);
+                this.fragmentOpcode = null;
+                this.fragmentParts = [];
+            } else if (this.fragmentOpcode !== null) {
+                // Unexpected non-continuation frame resets abandoned fragment buffer.
+                this.fragmentOpcode = null;
+                this.fragmentParts = [];
+            }
+            if (effectiveOpcode !== 0x1) {
                 continue;
             }
             let message;
             try {
-                message = JSON.parse(frame.payload.toString('utf8'));
+                message = JSON.parse(completePayload.toString('utf8'));
             }
             catch {
                 continue;
@@ -286,6 +332,17 @@ export class CdpSession {
             else {
                 pending.resolve(message.result);
             }
+        }
+        if (offset >= combined.length) {
+            this.chunks = [];
+            this.bufferedLength = 0;
+        } else if (offset > 0) {
+            const remainder = Buffer.from(combined.subarray(offset));
+            this.chunks = [remainder];
+            this.bufferedLength = remainder.length;
+        } else {
+            this.chunks = [combined];
+            this.bufferedLength = combined.length;
         }
     }
     rejectAll(error) {
@@ -367,13 +424,14 @@ function encodeClientFrame(opcode, payload) {
     }
     return Buffer.concat([header, masked]);
 }
-function decodeServerFrame(buffer) {
-    if (buffer.length < 2)
+function decodeServerFrame(buffer, startOffset = 0) {
+    if (buffer.length - startOffset < 2)
         return null;
-    const opcode = buffer[0] & 0x0f;
-    const masked = (buffer[1] & 0x80) !== 0;
-    let length = buffer[1] & 0x7f;
-    let offset = 2;
+    const fin = (buffer[startOffset] & 0x80) !== 0;
+    const opcode = buffer[startOffset] & 0x0f;
+    const masked = (buffer[startOffset + 1] & 0x80) !== 0;
+    let length = buffer[startOffset + 1] & 0x7f;
+    let offset = startOffset + 2;
     if (length === 126) {
         if (buffer.length < offset + 2)
             return null;
@@ -407,8 +465,9 @@ function decodeServerFrame(buffer) {
         }
     }
     return {
+        fin,
         opcode,
         payload,
-        rest: Buffer.from(buffer.subarray(offset + length)),
+        nextOffset: offset + length,
     };
 }

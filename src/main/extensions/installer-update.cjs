@@ -10,6 +10,9 @@ const REPO = 'liaaa00/ShineAI';
 const RELEASES = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
 const MAX_PACKAGE = 4 * 1024 ** 3;
 const CHANNEL = 'dev:installer-update:';
+const PREFS_FILE = 'update-prefs.json';
+const DEFAULT_INITIAL_CHECK_DELAY_MS = 18 * 1000;
+const DEFAULT_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 function versionParts(value) {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value || '')) return null;
   const parts = value.split('.').map(Number);
@@ -96,6 +99,40 @@ async function findCachedInstaller(cacheDir, selected, expectedChecksum) {
     } catch {}
   }
   return null;
+}
+function readAutoUpdatePref(cacheDir) {
+  if (!cacheDir) return true;
+  try {
+    const raw = fs.readFileSync(path.join(cacheDir, PREFS_FILE), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.autoUpdateEnabled === 'boolean') return parsed.autoUpdateEnabled;
+  } catch {}
+  return true;
+}
+async function writeAutoUpdatePref(cacheDir, enabled) {
+  if (!cacheDir) return;
+  await fsp.mkdir(cacheDir, { recursive: true });
+  const target = path.join(cacheDir, PREFS_FILE);
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  await fsp.writeFile(tmp, JSON.stringify({ autoUpdateEnabled: Boolean(enabled) }, null, 2) + '\n', 'utf8');
+  await fsp.rename(tmp, target);
+}
+async function pruneStaleCachedInstallers(cacheDir, keepFile = null) {
+  if (!cacheDir) return 0;
+  let entries;
+  try { entries = await fsp.readdir(cacheDir, { withFileTypes: true }); } catch { return 0; }
+  const keepDir = keepFile ? path.resolve(path.dirname(keepFile)).toLowerCase() : null;
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('download-')) continue;
+    const fullDir = path.resolve(cacheDir, entry.name);
+    if (keepDir && fullDir.toLowerCase() === keepDir) continue;
+    try {
+      await fsp.rm(fullDir, { recursive: true, force: true });
+      removed += 1;
+    } catch {}
+  }
+  return removed;
 }
 function installScript({ file, checksum, executable, pid, logFile }) {
   const quote = text => "'" + String(text).replaceAll("'", "''") + "'";
@@ -240,15 +277,111 @@ class InstallerUpdater extends EventEmitter {
     super();
     this.options = options;
     this.fetch = resolveDefaultFetch(options.fetch, options.net);
+    const autoUpdateEnabled = typeof options.autoUpdateEnabled === 'boolean'
+      ? options.autoUpdateEnabled
+      : readAutoUpdatePref(options.cacheDir);
     this.state = { status: 'idle', currentVersion: options.version, enabled: true, isForcedUpgrade: false,
+      autoUpdateEnabled,
       canInstall: !!options.packaged && (options.platform || process.platform) === 'win32' && (options.arch || process.arch) === 'x64',
       source: `GitHub · ${REPO}`, message: '点击检查更新，下载新版完整安装包。', percent: 0 };
     this.selected = null;
     this.operation = null;
     this.downloaded = null;
+    this._initialTimer = null;
+    this._intervalTimer = null;
   }
   getState() { return { ...this.state, installReady: !!this.downloaded }; }
   setState(value) { Object.assign(this.state, value); this.emit('state', this.getState()); }
+  async setAutoUpdateEnabled(enabled) {
+    const next = Boolean(enabled);
+    await writeAutoUpdatePref(this.options.cacheDir, next);
+    this.setState({ autoUpdateEnabled: next });
+    if (next && this.state.canInstall && !this.operation && !this.downloaded && this.state.status !== 'installing') {
+      void this.checkAndAutoDownload({ silent: true });
+    }
+    return { success: true, state: this.getState() };
+  }
+  startAutoCheck({ initialDelayMs = DEFAULT_INITIAL_CHECK_DELAY_MS, intervalMs = DEFAULT_CHECK_INTERVAL_MS } = {}) {
+    this.stopAutoCheck();
+    if (!this.state.canInstall) return false;
+    const run = () => {
+      if (!this.state.autoUpdateEnabled || this.operation) return;
+      void this.checkAndAutoDownload({ silent: true });
+    };
+    this._initialTimer = setTimeout(run, Math.max(0, Number(initialDelayMs) || 0));
+    this._initialTimer.unref?.();
+    if (Number(intervalMs) > 0) {
+      this._intervalTimer = setInterval(run, Number(intervalMs));
+      this._intervalTimer.unref?.();
+    }
+    return true;
+  }
+  stopAutoCheck() {
+    if (this._initialTimer) { clearTimeout(this._initialTimer); this._initialTimer = null; }
+    if (this._intervalTimer) { clearInterval(this._intervalTimer); this._intervalTimer = null; }
+  }
+  async checkAndAutoDownload({ silent = true } = {}) {
+    if (!this.state.autoUpdateEnabled) return { success: true, skipped: 'disabled', state: this.getState() };
+    if (!this.state.canInstall) return { success: true, skipped: 'unsupported', state: this.getState() };
+    if (this.operation || ['verifying', 'installing'].includes(this.state.status)) {
+      return { success: true, skipped: 'busy', state: this.getState() };
+    }
+    const prevState = { ...this.state };
+    const prevSelected = this.selected;
+    const prevDownloaded = this.downloaded;
+    let checkRes;
+    if (silent) {
+      this.operation = 'silent-check';
+      try {
+        const releases = JSON.parse(await this.text(RELEASES, 2 * 1024 ** 2));
+        const selected = selectRelease(releases, this.options.version);
+        if (!selected) {
+          this.selected = null;
+          this.downloaded = null;
+          await pruneStaleCachedInstallers(this.options.cacheDir, null);
+          this.setState({ status: 'not-available', latestVersion: null, releaseNotes: '', size: 0, percent: 0,
+            checkedAt: new Date().toISOString(), message: '当前已是最新版本。' });
+          return { success: true, state: this.getState() };
+        }
+        // Already downloaded and verified this exact version -> keep ready without re-downloading.
+        if (prevDownloaded && prevSelected?.version === selected.version && prevSelected?.name === selected.name) {
+          this.selected = selected;
+          this.downloaded = prevDownloaded;
+          this.setState({ checkedAt: new Date().toISOString(), releaseNotes: selected.notes || prevState.releaseNotes || '' });
+          return { success: true, state: this.getState() };
+        }
+        this.selected = selected;
+        const cached = selected?.digest ? await findCachedInstaller(this.options.cacheDir, selected, selected.digest) : null;
+        if (cached) {
+          this.downloaded = cached;
+          await pruneStaleCachedInstallers(this.options.cacheDir, cached.file);
+          this.setState({ status: 'downloaded', latestVersion: selected.version, releaseNotes: selected.notes || '',
+            size: selected.size || 0, percent: 100, transferred: selected.size || 0, checkedAt: new Date().toISOString(),
+            message: `新版本 ${selected.version} 已下载并校验完成，可重启以更新。` });
+          return { success: true, state: this.getState() };
+        }
+        this.setState({ status: 'available', latestVersion: selected.version, releaseNotes: selected.notes || '',
+          size: selected.size || 0, percent: 0, checkedAt: new Date().toISOString(),
+          message: `发现新版本 ${selected.version}，正在后台下载…` });
+      } catch {
+        // Silent background check failures stay completely unobtrusive and preserve any ready update.
+        this.selected = prevSelected;
+        this.downloaded = prevDownloaded;
+        return { success: false, silent: true, state: this.getState() };
+      } finally {
+        this.operation = null;
+      }
+      if (!this.state.autoUpdateEnabled) return { success: true, state: this.getState() };
+      const dlRes = await this.download({ silent: true, previousReady: prevDownloaded ? { state: prevState, selected: prevSelected, downloaded: prevDownloaded } : null });
+      return dlRes;
+    }
+    checkRes = await this.check();
+    if (!checkRes.success) return checkRes;
+    if (this.state.status === 'available' && this.state.autoUpdateEnabled) {
+      return this.download();
+    }
+    return checkRes;
+  }
   async request(url, signal) {
     for (let redirects = 0; redirects < 6; redirects++) {
       const target = new URL(url);
@@ -281,13 +414,17 @@ class InstallerUpdater extends EventEmitter {
     }
     return Buffer.concat(chunks).toString('utf8');
   }
-  async perform(action) {
+  async perform(action, { onError = null } = {}) {
     if (this.operation) return { success: false, error: '更新操作正在进行，请稍候', state: this.getState() };
     this.operation = action;
     try { await action(); return { success: true, state: this.getState() }; }
     catch (error) {
       const message = formatUpdateError(error);
-      this.setState({ status: 'error', message });
+      if (typeof onError === 'function') {
+        onError(error, message);
+      } else {
+        this.setState({ status: 'error', message });
+      }
       return { success: false, error: message, state: this.getState() };
     } finally { this.operation = null; }
   }
@@ -301,29 +438,34 @@ class InstallerUpdater extends EventEmitter {
       const cached = selected?.digest ? await findCachedInstaller(this.options.cacheDir, selected, selected.digest) : null;
       this.downloaded = cached;
       if (cached) {
+        await pruneStaleCachedInstallers(this.options.cacheDir, cached.file);
         this.setState({ status: 'downloaded', latestVersion: selected.version, releaseNotes: selected.notes || '',
           size: selected.size || 0, percent: 100, transferred: selected.size || 0, checkedAt: new Date().toISOString(),
           message: this.state.canInstall ? `发现新版本 ${selected.version}，已找到本地校验通过的安装包，可直接退出并安装。` : `发现新版本 ${selected.version}，本地安装包已就绪。开发版不执行安装。` });
         return;
+      }
+      if (!selected) {
+        await pruneStaleCachedInstallers(this.options.cacheDir, null);
       }
       this.setState({ status: selected ? 'available' : 'not-available', latestVersion: selected?.version || null,
         releaseNotes: selected?.notes || '', size: selected?.size || 0, checkedAt: new Date().toISOString(),
         message: selected ? `发现新版本 ${selected.version}，可下载完整安装包。` : '当前发布列表中没有更高版本的 Windows 安装包。' });
     });
   }
-  download() {
+  download({ silent = false, previousReady = null } = {}) {
     return this.perform(async () => {
       if (!this.selected) throw Error('请先检查更新');
       const selected = this.selected;
       this.downloaded = null;
-      this.setState({ status: 'downloading', percent: 0, transferred: 0, message: '正在下载安装包…' });
+      this.setState({ status: 'downloading', percent: 0, transferred: 0, message: silent ? `正在后台下载新版本 ${selected.version}…` : '正在下载安装包…' });
       const checksum = parseChecksum(await this.text(selected.checksumUrl, 2048), selected.name);
       if (selected.digest && checksum !== selected.digest) throw Error('发布资源摘要与校验文件不一致');
       const cached = await findCachedInstaller(this.options.cacheDir, selected, checksum);
       if (cached) {
         this.downloaded = cached;
+        await pruneStaleCachedInstallers(this.options.cacheDir, cached.file);
         this.setState({ status: 'downloaded', percent: 100, transferred: selected.size,
-          message: this.state.canInstall ? '已复用本地校验通过的安装包。任务结束后可退出并安装。' : '已复用本地校验通过的安装包。开发版不执行安装，请使用安装版完成更新。' });
+          message: this.state.canInstall ? `新版本 ${selected.version} 已下载并校验完成，可重启以更新。` : '已复用本地校验通过的安装包。开发版不执行安装，请使用安装版完成更新。' });
         return;
       }
       await fsp.mkdir(this.options.cacheDir, { recursive: true });
@@ -356,14 +498,27 @@ class InstallerUpdater extends EventEmitter {
         if (received !== selected.size || hash.digest('hex') !== checksum) throw Error('安装包完整性校验失败，请重新下载');
         await fsp.rename(partial, file);
         this.downloaded = { file, checksum, size: selected.size };
+        await pruneStaleCachedInstallers(this.options.cacheDir, file);
         this.setState({ status: 'downloaded', percent: 100, transferred: received,
-          message: this.state.canInstall ? '下载完成并已校验。任务结束后可退出并安装。' : '下载完成并已校验。开发版不执行安装，请使用安装版完成更新。' });
+          message: this.state.canInstall ? `新版本 ${selected.version} 已下载并校验完成，可重启以更新。` : '下载完成并已校验。开发版不执行安装，请使用安装版完成更新。' });
       } catch (error) {
         controller.abort();
         await handle?.close().catch(() => {});
         await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
         throw error;
       } finally { clearTimeout(timer); }
+    }, {
+      onError: silent ? () => {
+        if (previousReady?.downloaded) {
+          this.selected = previousReady.selected;
+          this.downloaded = previousReady.downloaded;
+          this.setState({ ...previousReady.state, autoUpdateEnabled: this.state.autoUpdateEnabled });
+        } else if (this.selected) {
+          this.setState({ status: 'available', percent: 0, transferred: 0, message: `发现新版本 ${this.selected.version}，可下载完整安装包。` });
+        } else {
+          this.setState({ status: 'idle', percent: 0, transferred: 0, message: '点击检查更新，下载新版完整安装包。' });
+        }
+      } : null,
     });
   }
   install() {
@@ -387,9 +542,35 @@ class InstallerUpdater extends EventEmitter {
 function registerInstallerUpdate({ app, ipcMain, BrowserWindow, ...overrides }) {
   const service = new InstallerUpdater({ version: app.getVersion(), packaged: app.isPackaged,
     cacheDir: path.join(app.getPath('userData'), 'installer-updates'), quit: () => setTimeout(() => app.quit(), 200), ...overrides });
-  const methods = { state: () => service.getState(), check: () => service.check(), download: () => service.download(), install: () => service.install() };
+  const methods = {
+    state: () => service.getState(),
+    check: () => service.check(),
+    download: () => service.download(),
+    install: () => service.install(),
+    'set-auto': (_event, payload) => {
+      const enabled = typeof payload === 'boolean' ? payload : Boolean(payload?.enabled);
+      return service.setAutoUpdateEnabled(enabled);
+    },
+  };
   for (const [method, handler] of Object.entries(methods)) ipcMain.handle(CHANNEL + method, handler);
   service.on('state', state => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(CHANNEL + 'changed', state); });
+  const shouldSchedule = service.state.canInstall
+    && process.env.SHINEAI_DISABLE_AUTO_UPDATE !== '1'
+    && overrides.autoSchedule !== false;
+  if (shouldSchedule) {
+    const start = () => service.startAutoCheck({
+      initialDelayMs: overrides.initialDelayMs ?? DEFAULT_INITIAL_CHECK_DELAY_MS,
+      intervalMs: overrides.intervalMs ?? DEFAULT_CHECK_INTERVAL_MS,
+    });
+    if (typeof app.whenReady === 'function') {
+      app.whenReady().then(start).catch(() => {});
+    } else {
+      start();
+    }
+    if (typeof app.once === 'function') {
+      app.once('before-quit', () => service.stopAutoCheck());
+    }
+  }
   return service;
 }
-module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, compareVersions, parseChecksum, busySessions, installScript, findCachedInstaller, createElectronNetFetch, formatUpdateError, CHANNEL };
+module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, compareVersions, parseChecksum, busySessions, installScript, findCachedInstaller, pruneStaleCachedInstallers, createElectronNetFetch, formatUpdateError, CHANNEL, DEFAULT_INITIAL_CHECK_DELAY_MS, DEFAULT_CHECK_INTERVAL_MS };

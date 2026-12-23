@@ -152,7 +152,12 @@ function extractCallMeta(toolCall, workingDirectory) {
       if (pathMatch) args = { file_path: pathMatch[1] };
     }
   }
-  const rawPath = args?.file_path ?? args?.filePath ?? args?.path ?? '';
+  let rawPath = args?.file_path ?? args?.filePath ?? args?.path ?? '';
+  if (!rawPath && name === 'apply_patch') {
+    const patchText = typeof args?.patch === 'string' ? args.patch : (typeof rawArgs === 'string' ? rawArgs : '');
+    const patchMatch = patchText.match(/^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s*(.+)$/m);
+    if (patchMatch?.[1]) rawPath = patchMatch[1].trim();
+  }
   const normPath = normalizeTargetPath(rawPath, workingDirectory);
   const readRangeKey = name === 'read_file' && normPath
     ? `${normPath}\0${args?.offset ?? ''}\0${args?.limit ?? ''}`
@@ -210,7 +215,7 @@ function buildToolRoundIndex(messages, workingDirectory) {
   const latestReadByRange = new Map();
   for (const meta of callMetaById.values()) {
     if (!meta.normPath) continue;
-    if (meta.name === 'edit_file' || meta.name === 'write_file' || meta.name === 'shineai_edit_file' || meta.name === 'shineai_write_file') {
+    if (meta.name === 'edit_file' || meta.name === 'write_file' || meta.name === 'apply_patch' || meta.name === 'shineai_edit_file' || meta.name === 'shineai_write_file') {
       const prev = latestOpByFile.get(meta.normPath) ?? -1;
       if (meta.roundIdx > prev) latestOpByFile.set(meta.normPath, meta.roundIdx);
     } else if (meta.name === 'read_file' && meta.readRangeKey) {
@@ -272,7 +277,6 @@ function compressToolResultsSmart(messages, options = {}) {
   }
 
   const allowStalePrune = !freezePrefix || staleCandidateChars >= stalePressureChars;
-  const shouldCommitCheckpoint = allowStalePrune && staleCandidateChars >= stalePressureChars;
 
   let changed = false;
   let stalePrunedCount = 0;
@@ -311,6 +315,10 @@ function compressToolResultsSmart(messages, options = {}) {
       out[i] = msg;
     }
   }
+
+  // Commit whenever stale pruning actually occurred (including turn-boundary Round 1)
+  // so Round 2+ with freezePrefix=true sees the identical pruned prefix and keeps KV-cache hot.
+  const shouldCommitCheckpoint = allowStalePrune && stalePrunedCount > 0;
 
   return {
     messages: out,

@@ -10,7 +10,7 @@ import {
   summarizeToolSegment, runningToolSummary, FALLBACK_SUMMARY,
   formatCompactFileChangePath, stepLabel, stepFailureLabel, parseStepInput,
   deriveLiveFooterStatus, formatLiveElapsed, WAITING_HINTS_ZH,
-  isBenignSearchMiss, classifyOperationOutcome,
+  isBenignSearchMiss, classifyOperationOutcome, groupConsecutiveSearchRuns,
 } from '../src/renderer/assets/dev-tool-summary.mjs';
 import { patchChatNoiseRenderer } from '../scripts/patch-chat-noise.mjs';
 
@@ -254,6 +254,48 @@ test('non-fatal search misses and recovered retries are separated from hard fail
   assert.equal(classifyOperationOutcome(readFail, 1, [rgMiss, readFail, readOk, mcpFail]), 'recovered');
   assert.equal(classifyOperationOutcome(mcpFail, 3, [rgMiss, readFail, readOk, mcpFail]), 'failed');
   assert.match(bundle, /classifyOperationOutcome/);
+});
+
+test('repo_map has clear Chinese label, search steps show pattern, and >=4 consecutive completed searches fold cleanly', () => {
+  assert.equal(stepLabel('repo_map', {}), '扫描代码结构');
+  assert.equal(stepLabel('repo_map', { subdir: 'src/core' }), '扫描代码结构 core');
+  assert.equal(stepLabel('repo_map', {}, false), 'Scan code structure');
+  assert.equal(stepLabel('glob', { pattern: '**/*.mp4' }), '搜索文件 **/*.mp4');
+  assert.equal(stepLabel('glob', {}), '搜索文件');
+  assert.equal(stepLabel('grep', { pattern: 'buildSideAskMessage' }), '搜索内容 buildSideAskMessage');
+  assert.equal(stepLabel('grep', {}), '搜索文件内容');
+
+  const mkGlob = (id, pat, extra = {}) => ({
+    id,
+    toolUse: { toolName: 'glob', toolInput: { pattern: pat } },
+    result: extra.pending ? undefined : { isError: Boolean(extra.failed) },
+    outcomeStatus: extra.failed ? 'failed' : undefined,
+  });
+
+  // 5 consecutive completed globs collapse into 1 search_batch with preview patterns; unrelated steps stay single
+  const mixed = [
+    { id: 'rm-1', toolUse: { toolName: 'repo_map', toolInput: {} }, result: { isError: false } },
+    mkGlob('g1', '**/*.mp4'),
+    mkGlob('g2', '**/*.mov'),
+    mkGlob('g3', '**/*.png'),
+    mkGlob('g4', '**/*.jpg'),
+    mkGlob('g5', '**/*.glb'),
+    { id: 'b1', toolUse: { toolName: 'bash', toolInput: { command: 'node -v' } }, result: { isError: false } },
+  ];
+  const entries = groupConsecutiveSearchRuns(mixed);
+  assert.equal(entries.length, 3);
+  assert.equal(entries[0].type, 'single');
+  assert.equal(entries[1].type, 'search_batch');
+  assert.equal(entries[1].count, 5);
+  assert.deepEqual(entries[1].patterns, ['**/*.mp4', '**/*.mov', '**/*.png', '**/*.jpg']);
+  assert.equal(entries[2].type, 'single');
+
+  // Runs shorter than 4 or containing pending/failed calls stay individual
+  const shortRun = [mkGlob('a1', '*.js'), mkGlob('a2', '*.ts'), mkGlob('a3', '*.css')];
+  assert.equal(groupConsecutiveSearchRuns(shortRun).every((e) => e.type === 'single'), true);
+  const withPending = [mkGlob('p1', '*.js'), mkGlob('p2', '*.ts'), mkGlob('p3', '*.css'), mkGlob('p4', '*.html', { pending: true })];
+  assert.equal(groupConsecutiveSearchRuns(withPending).every((e) => e.type === 'single'), true);
+  assert.ok(bundle.includes('wb-search-batch'), 'renderer bundle must include collapsed search batch UI');
 });
 
 

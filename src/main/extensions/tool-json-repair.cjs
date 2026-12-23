@@ -169,8 +169,8 @@ function isTrailingJsonNoise(str) {
 
 function stripMarkdownFence(raw) {
   const trimmed = String(raw || '').trim();
-  const match = trimmed.match(/^```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/);
-  return match ? match[1].trim() : null;
+  const match = trimmed.match(/^(`{3,}|~{3,})[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?\1$/);
+  return match ? match[2].trim() : null;
 }
 
 function unescapeDoubleEscapedJson(raw) {

@@ -277,3 +277,74 @@ test('parseToolCalls repairs unescaped control characters, Windows backslashes, 
   assert.equal(parsedRead.calls[0].name, 'Read');
   assert.equal(parsedRead.calls[0].input.file_path, 'C:\\Users\\Asus\\.agents\\skills\\demo\\lighting.md');
 });
+
+test('parseToolCalls preserves nested triple backticks inside Write content, supports 4-backtick fences, and strips stray Web-LLM fence residue', () => {
+  const readmeContent = [
+    '# 座头鲸跃海 · 写实电影质感实时动画',
+    '',
+    '## 运行方式',
+    '',
+    '在 `whale-breach-cinema` 目录下启动任意静态服务器（例如 Python 内置服务）：',
+    '',
+    '```bash',
+    'cd whale-breach-cinema',
+    'python -m http.server 8080',
+    '```',
+    '',
+    '支持快捷键 `Space` 与 `H`。',
+  ].join('\n');
+
+  // Exact regression: 3-backtick shineai-tool fence with nested ```bash inside JSON string + fused Gemini `mr\n\n``` ` tail.
+  const nestedReply = [
+    '```shineai-tool',
+    JSON.stringify({ name: 'Write', input: { file_path: 'whale-breach-cinema/README.md', content: readmeContent } }),
+    '```mr',
+    '',
+    '```',
+  ].join('\n');
+  const parsedNested = tools.parseToolCalls(nestedReply);
+  assert.equal(parsedNested.calls.length, 1);
+  assert.equal(parsedNested.calls[0].error, undefined);
+  assert.equal(parsedNested.calls[0].name, 'Write');
+  assert.equal(parsedNested.calls[0].input.file_path, 'whale-breach-cinema/README.md');
+  assert.equal(parsedNested.calls[0].input.content, readmeContent);
+  assert.equal(parsedNested.text, '', 'stray Web-LLM fence residue like `mr\\n\\n``` ` must not leak as assistant text');
+
+  // Consecutive shineai-tool blocks separated by Gemini's fused ```mr\n```shineai-tool artifact.
+  const multiReply = [
+    '```shineai-tool',
+    JSON.stringify({ name: 'Edit', input: { file_path: 'whale-breach-cinema/js/audio.js', old_string: '4.35', new_string: 'tBreach' } }),
+    '```mr',
+    '```shineai-tool',
+    JSON.stringify({ name: 'Edit', input: { file_path: 'whale-breach-cinema/js/choreography.js', old_string: 'SIM_SPLASH', new_string: 'AIR_END_T' } }),
+    '```mr',
+    '',
+    '```',
+  ].join('\n');
+  const parsedMulti = tools.parseToolCalls(multiReply);
+  assert.equal(parsedMulti.calls.length, 2, 'consecutive blocks with ```mr must parse as two separate valid tool calls');
+  assert.equal(parsedMulti.calls[0].error, undefined);
+  assert.equal(parsedMulti.calls[0].name, 'Edit');
+  assert.equal(parsedMulti.calls[0].input.file_path, 'whale-breach-cinema/js/audio.js');
+  assert.equal(parsedMulti.calls[1].error, undefined);
+  assert.equal(parsedMulti.calls[1].name, 'Edit');
+  assert.equal(parsedMulti.calls[1].input.file_path, 'whale-breach-cinema/js/choreography.js');
+  assert.equal(parsedMulti.text, '', 'trailing ```mr residue after consecutive blocks must not leak');
+
+  // 4-backtick outer fence with nested 3-backtick markdown block.
+  const fourTickReply = [
+    '````shineai-tool',
+    JSON.stringify({ name: 'Write', input: { file_path: 'docs/guide.md', content: '```js\nconsole.log(1);\n```' } }),
+    '````',
+  ].join('\n');
+  const parsedFour = tools.parseToolCalls(fourTickReply);
+  assert.equal(parsedFour.calls.length, 1);
+  assert.equal(parsedFour.calls[0].error, undefined);
+  assert.equal(parsedFour.calls[0].input.content, '```js\nconsole.log(1);\n```');
+
+  // Protocol prompt must explicitly enforce truthful verification scope and forbid unstarted localhost links.
+  const prompt = tools.protocolPrompt('d:/work');
+  assert.match(prompt, /未实际启动/);
+  assert.match(prompt, /localhost/);
+  assert.match(prompt, /仅通过语法检查/);
+});

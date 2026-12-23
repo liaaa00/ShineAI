@@ -48,12 +48,45 @@ export function patchResilienceV7Main(source) {
   return { source: next, changed };
 }
 
+export function patchResilienceV7Renderer(source) {
+  let next = source;
+  let changed = false;
+
+  const patches = [
+    // Only show "无匹配" badge for benign_miss when no real probe output lines exist; probes that printed paths/tools look cleanly completed
+    [
+      `          isResult && isError && effectiveOutcome === "benign_miss" && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-miss text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "无匹配" : "No matches" }),`,
+      `          /* shine-resilience-v7-benign-badge */ isResult && isError && effectiveOutcome === "benign_miss" && !String(resultText || "").split(/\\r?\\n/).some((l2) => l2.trim() && !/^(?:(?:Command\\s+)?exited with code [12]|Exit code [12])(?:\\s*\\(no output\\))?\\.?$/i.test(l2.trim())) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-tool-miss text-tiny text-text-muted", children: instance.language.startsWith("zh") ? "无匹配" : "No matches" }),`,
+      '/* shine-resilience-v7-benign-badge */',
+      'Suppress misleading "无匹配" badge when benign probe produced actual stdout',
+    ],
+    // Render expanded output in neutral text color for benign_miss / recovered steps instead of alarming red
+    [
+      `        /* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: \`whitespace-pre-wrap break-all \${isError ? "text-accent-red" : "text-text-secondary"}\`, children: displayResult })`,
+      `        /* shine-resilience-v7-benign-output-tone */ jsxRuntimeExports.jsx("pre", { className: \`whitespace-pre-wrap break-all \${isHardError ? "text-accent-red" : "text-text-secondary"}\`, children: displayResult })`,
+      '/* shine-resilience-v7-benign-output-tone */',
+      'Use isHardError instead of isError for expanded tool result text color',
+    ],
+  ];
+
+  for (const [from, to, marker, label] of patches) {
+    const res = replaceUnique(next, from, to, marker, label);
+    next = res.source;
+    if (res.changed) changed = true;
+  }
+  return { source: next, changed };
+}
+
 export function patchResilienceV7Files(baseRoot = root) {
   const report = {};
   const mainFile = path.join(baseRoot, 'src/main/index.js');
   const mainRes = patchResilienceV7Main(fs.readFileSync(mainFile, 'utf8'));
   if (mainRes.changed) fs.writeFileSync(mainFile, mainRes.source, 'utf8');
   report.main = mainRes.changed;
+  const rendererFile = path.join(baseRoot, 'src/renderer/assets/index-0LVJEr5c.js');
+  const rendererRes = patchResilienceV7Renderer(fs.readFileSync(rendererFile, 'utf8'));
+  if (rendererRes.changed) fs.writeFileSync(rendererFile, rendererRes.source, 'utf8');
+  report.renderer = rendererRes.changed;
   return report;
 }
 

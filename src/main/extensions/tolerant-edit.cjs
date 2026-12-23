@@ -126,36 +126,73 @@ function sliceSpan(lineInfos, startLineIdx, lineCount) {
  * Finds a single unambiguous match for `oldString` inside `content` using a
  * strict-to-tolerant cascade and returns the exact byte/char span + replacement text.
  */
-function findUniqueReplacementMatch(content, oldString, newString) {
+function findUniqueReplacementMatch(content, oldString, newString, options = {}) {
   if (typeof content !== 'string' || typeof oldString !== 'string' || oldString.length === 0) {
     return { ok: false, reason: 'not_found', indices: [] };
   }
 
   const fileEol = detectLineEnding(content);
-
-  // Stage 1: Exact verbatim match
-  const exactHits = [];
-  let pos = 0;
-  while (pos <= content.length) {
-    const idx = content.indexOf(oldString, pos);
-    if (idx === -1) break;
-    exactHits.push({ index: idx, length: oldString.length });
-    pos = idx + oldString.length;
-  }
-  if (exactHits.length === 1) {
-    return { ok: true, stage: 'exact', index: exactHits[0].index, length: exactHits[0].length, replacement: newString };
-  }
-  if (exactHits.length > 1) {
-    return { ok: false, reason: 'multiple', stage: 'exact', indices: exactHits.map((h) => h.index) };
-  }
-
-  // Stage 2: Line-ending normalized match (CRLF <-> LF)
+  const wholeLines = options?.wholeLines === true;
   const oldLines = oldString.replace(/\r\n/g, '\n').split('\n');
   const lineInfos = splitLinesWithOffsets(content);
   const N = oldLines.length;
 
+  // Stage 1: Exact verbatim match.
+  // When `wholeLines` is true (used by `apply_patch`), only complete full-line matches
+  // count as exact so an unindented line like `requestAnimationFrame(frame);` never
+  // collides mid-line with an indented `  requestAnimationFrame(frame);`.
+  if (wholeLines) {
+    if (N > 0 && lineInfos.length >= N) {
+      const exactLineHits = [];
+      for (let i = 0; i <= lineInfos.length - N; i += 1) {
+        let match = true;
+        for (let j = 0; j < N; j += 1) {
+          if (lineInfos[i + j].text !== oldLines[j]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) exactLineHits.push({ ...sliceSpan(lineInfos, i, N), replacement: normalizeEol(newString, fileEol) });
+      }
+      if (exactLineHits.length === 1) {
+        return {
+          ok: true,
+          stage: 'exact',
+          index: exactLineHits[0].index,
+          length: exactLineHits[0].length,
+          replacement: exactLineHits[0].replacement,
+        };
+      }
+      if (exactLineHits.length > 1) {
+        return {
+          ok: false,
+          reason: 'multiple',
+          stage: 'exact',
+          indices: exactLineHits.map((h) => h.index),
+          spans: exactLineHits,
+        };
+      }
+    }
+  } else {
+    const exactHits = [];
+    let pos = 0;
+    while (pos <= content.length) {
+      const idx = content.indexOf(oldString, pos);
+      if (idx === -1) break;
+      exactHits.push({ index: idx, length: oldString.length, replacement: newString });
+      pos = idx + oldString.length;
+    }
+    if (exactHits.length === 1) {
+      return { ok: true, stage: 'exact', index: exactHits[0].index, length: exactHits[0].length, replacement: newString };
+    }
+    if (exactHits.length > 1) {
+      return { ok: false, reason: 'multiple', stage: 'exact', indices: exactHits.map((h) => h.index), spans: exactHits };
+    }
+  }
+
+  // Stage 2: Line-ending normalized match (CRLF <-> LF)
   if (N > 0 && lineInfos.length >= N) {
-    if (/\r?\n/.test(oldString)) {
+    if (!wholeLines && /\r?\n/.test(oldString)) {
       const eolHits = [];
       for (let i = 0; i <= lineInfos.length - N; i += 1) {
         let match = true;
@@ -165,7 +202,7 @@ function findUniqueReplacementMatch(content, oldString, newString) {
             break;
           }
         }
-        if (match) eolHits.push(sliceSpan(lineInfos, i, N));
+        if (match) eolHits.push({ ...sliceSpan(lineInfos, i, N), replacement: normalizeEol(newString, fileEol) });
       }
       if (eolHits.length === 1) {
         return {
@@ -173,11 +210,11 @@ function findUniqueReplacementMatch(content, oldString, newString) {
           stage: 'line_ending',
           index: eolHits[0].index,
           length: eolHits[0].length,
-          replacement: normalizeEol(newString, fileEol),
+          replacement: eolHits[0].replacement,
         };
       }
       if (eolHits.length > 1) {
-        return { ok: false, reason: 'multiple', stage: 'line_ending', indices: eolHits.map((h) => h.index) };
+        return { ok: false, reason: 'multiple', stage: 'line_ending', indices: eolHits.map((h) => h.index), spans: eolHits };
       }
     }
 
@@ -192,7 +229,7 @@ function findUniqueReplacementMatch(content, oldString, newString) {
           break;
         }
       }
-      if (match) trimEndHits.push({ startIdx: i, ...sliceSpan(lineInfos, i, N) });
+      if (match) trimEndHits.push({ startIdx: i, ...sliceSpan(lineInfos, i, N), replacement: normalizeEol(newString, fileEol) });
     }
     if (trimEndHits.length === 1) {
       return {
@@ -200,11 +237,11 @@ function findUniqueReplacementMatch(content, oldString, newString) {
         stage: 'trim_trailing',
         index: trimEndHits[0].index,
         length: trimEndHits[0].length,
-        replacement: normalizeEol(newString, fileEol),
+        replacement: trimEndHits[0].replacement,
       };
     }
     if (trimEndHits.length > 1) {
-      return { ok: false, reason: 'multiple', stage: 'trim_trailing', indices: trimEndHits.map((h) => h.index) };
+      return { ok: false, reason: 'multiple', stage: 'trim_trailing', indices: trimEndHits.map((h) => h.index), spans: trimEndHits };
     }
 
     // Stage 4: Indentation-normalized block match (dedented exact match + re-indent replacement)
@@ -225,7 +262,7 @@ function findUniqueReplacementMatch(content, oldString, newString) {
             break;
           }
         }
-        if (match) indentHits.push({ startIdx: i, windowTexts, ...sliceSpan(lineInfos, i, N) });
+        if (match) indentHits.push({ startIdx: i, windowTexts, ...sliceSpan(lineInfos, i, N), replacement: reindentReplacement(newString, oldLines, windowTexts, fileEol) });
       }
       if (indentHits.length === 1) {
         const hit = indentHits[0];
@@ -234,11 +271,11 @@ function findUniqueReplacementMatch(content, oldString, newString) {
           stage: 'indent_normalized',
           index: hit.index,
           length: hit.length,
-          replacement: reindentReplacement(newString, oldLines, hit.windowTexts, fileEol),
+          replacement: hit.replacement,
         };
       }
       if (indentHits.length > 1) {
-        return { ok: false, reason: 'multiple', stage: 'indent_normalized', indices: indentHits.map((h) => h.index) };
+        return { ok: false, reason: 'multiple', stage: 'indent_normalized', indices: indentHits.map((h) => h.index), spans: indentHits };
       }
     }
 
@@ -257,7 +294,7 @@ function findUniqueReplacementMatch(content, oldString, newString) {
             break;
           }
         }
-        if (match) trimmedHits.push({ startIdx: i, windowTexts, ...sliceSpan(lineInfos, i, N) });
+        if (match) trimmedHits.push({ startIdx: i, windowTexts, ...sliceSpan(lineInfos, i, N), replacement: reindentReplacement(newString, oldLines, windowTexts, fileEol) });
       }
       if (trimmedHits.length === 1) {
         const hit = trimmedHits[0];
@@ -266,11 +303,11 @@ function findUniqueReplacementMatch(content, oldString, newString) {
           stage: 'line_trimmed',
           index: hit.index,
           length: hit.length,
-          replacement: reindentReplacement(newString, oldLines, hit.windowTexts, fileEol),
+          replacement: hit.replacement,
         };
       }
       if (trimmedHits.length > 1) {
-        return { ok: false, reason: 'multiple', stage: 'line_trimmed', indices: trimmedHits.map((h) => h.index) };
+        return { ok: false, reason: 'multiple', stage: 'line_trimmed', indices: trimmedHits.map((h) => h.index), spans: trimmedHits };
       }
     }
 
@@ -292,7 +329,7 @@ function findUniqueReplacementMatch(content, oldString, newString) {
             break;
           }
         }
-        if (match) normHits.push({ startIdx: i, windowTexts, ...sliceSpan(lineInfos, i, N) });
+        if (match) normHits.push({ startIdx: i, windowTexts, ...sliceSpan(lineInfos, i, N), replacement: reindentReplacement(newString, oldLines, windowTexts, fileEol) });
       }
       if (normHits.length === 1) {
         const hit = normHits[0];
@@ -301,11 +338,11 @@ function findUniqueReplacementMatch(content, oldString, newString) {
           stage: 'whitespace_normalized',
           index: hit.index,
           length: hit.length,
-          replacement: reindentReplacement(newString, oldLines, hit.windowTexts, fileEol),
+          replacement: hit.replacement,
         };
       }
       if (normHits.length > 1) {
-        return { ok: false, reason: 'multiple', stage: 'whitespace_normalized', indices: normHits.map((h) => h.index) };
+        return { ok: false, reason: 'multiple', stage: 'whitespace_normalized', indices: normHits.map((h) => h.index), spans: normHits };
       }
     }
 
@@ -323,7 +360,7 @@ function findUniqueReplacementMatch(content, oldString, newString) {
         const winMid = windowTexts.slice(1, N - 1).join('\n');
         const sim = diceSimilarity(oldMid, winMid);
         if (sim >= 0.72) {
-          anchorCandidates.push({ startIdx: i, windowTexts, sim, ...sliceSpan(lineInfos, i, N) });
+          anchorCandidates.push({ startIdx: i, windowTexts, sim, ...sliceSpan(lineInfos, i, N), replacement: reindentReplacement(newString, oldLines, windowTexts, fileEol) });
         }
       }
       if (anchorCandidates.length === 1) {
@@ -333,11 +370,11 @@ function findUniqueReplacementMatch(content, oldString, newString) {
           stage: 'block_anchor',
           index: hit.index,
           length: hit.length,
-          replacement: reindentReplacement(newString, oldLines, hit.windowTexts, fileEol),
+          replacement: hit.replacement,
         };
       }
       if (anchorCandidates.length > 1) {
-        return { ok: false, reason: 'multiple', stage: 'block_anchor', indices: anchorCandidates.map((h) => h.index) };
+        return { ok: false, reason: 'multiple', stage: 'block_anchor', indices: anchorCandidates.map((h) => h.index), spans: anchorCandidates };
       }
     }
   }
@@ -356,7 +393,8 @@ const APPLY_PATCH_TOOL_DEF = {
     'Wrap operations in `*** Begin Patch` and `*** End Patch`. Supported directives: ' +
     '`*** Add File: <path>` (lines prefixed with `+`), `*** Delete File: <path>`, and ' +
     '`*** Update File: <path>` (optional `*** Move to: <newPath>`, followed by `@@` hunks with space context, `-` removals, `+` additions). ' +
-    'Prefer `apply_patch` when editing multiple files or multiple sections of a file in one turn.',
+    'Prefer `apply_patch` when editing multiple files or multiple sections of a file in one turn. ' +
+    'Include 2-3 unique surrounding context lines or an `@@ <anchor>` header whenever similar code appears multiple times in the same file.',
   parameters: {
     type: 'object',
     properties: {
@@ -588,40 +626,142 @@ function formatPatchHunkFailure(filePath, hIdx, current, oldLines, hunk, match) 
   return parts.join('\n');
 }
 
-function matchHunkWithScope(current, oldBlock, newBlock, header, lastAppliedEndOffset) {
-  // 1. Try full-file match first.
-  const fullMatch = findUniqueReplacementMatch(current, oldBlock, newBlock);
-  if (fullMatch.ok) return fullMatch;
+function extractHunkOldBlock(hunk) {
+  const oldLines = [];
+  for (const item of hunk?.lines || []) {
+    if (item.tag === ' ' || item.tag === '-') oldLines.push(item.text);
+  }
+  return oldLines.join('\n');
+}
 
-  // 2. If ambiguous (multiple locations), try scoping by explicit `@@ <anchor>` header first.
-  if (fullMatch.reason === 'multiple' && header && header.trim()) {
-    const anchor = header.trim();
-    const lineInfos = splitLinesWithOffsets(current);
-    const headerHits = lineInfos.filter((li) => li.text.includes(anchor));
-    if (headerHits.length === 1) {
-      const sliceStart = headerHits[0].start;
-      const scoped = findUniqueReplacementMatch(current.slice(sliceStart), oldBlock, newBlock);
-      if (scoped.ok) {
-        return { ...scoped, index: sliceStart + scoped.index, stage: `${scoped.stage}_anchored` };
-      }
+function stripUnifiedDiffHeader(header) {
+  const raw = String(header || '').trim();
+  if (!raw) return '';
+  // Support both Codex `@@ export function foo() {` and unified diff `@@ -10,5 +10,6 @@ export function foo() {`
+  const stripped = raw.replace(/^-\d+(?:,\d+)?(?:\s+\+\d+(?:,\d+)?)?\s*@@\s*/, '').trim();
+  if (stripped === raw && /^-\d+(?:,\d+)?(?:\s+\+\d+(?:,\d+)?)?$/.test(raw)) return '';
+  return stripped;
+}
+
+function advancePastNewline(text, offset) {
+  let pos = offset;
+  if (text[pos] === '\r' && text[pos + 1] === '\n') pos += 2;
+  else if (text[pos] === '\n') pos += 1;
+  return pos;
+}
+
+function findHeaderAnchorLine(current, header, minStart = 0, allowFirstAfterAnchor = false) {
+  const anchor = stripUnifiedDiffHeader(header);
+  if (!anchor) return null;
+  const lineInfos = splitLinesWithOffsets(current);
+  const allHits = lineInfos.filter((li) => li.text.includes(anchor));
+  if (allHits.length === 1) return allHits[0];
+  if (allHits.length > 1 && minStart > 0) {
+    const afterHits = allHits.filter((li) => li.start >= minStart);
+    if (afterHits.length === 1) return afterHits[0];
+    if (afterHits.length > 1 && allowFirstAfterAnchor) return afterHits[0];
+  }
+  return null;
+}
+
+function matchAnchoredSlice(current, sliceStart, oldBlock, newBlock, stageSuffix) {
+  if (sliceStart < 0 || sliceStart >= current.length) return null;
+  const scoped = findUniqueReplacementMatch(current.slice(sliceStart), oldBlock, newBlock, { wholeLines: true });
+  if (scoped.ok) {
+    return { ...scoped, index: sliceStart + scoped.index, stage: `${scoped.stage}_${stageSuffix}` };
+  }
+  if (scoped.reason === 'multiple' && Array.isArray(scoped.spans) && scoped.spans.length > 0) {
+    return {
+      ok: true,
+      stage: `${scoped.stage}_${stageSuffix}_first`,
+      index: sliceStart + scoped.spans[0].index,
+      length: scoped.spans[0].length,
+      replacement: scoped.spans[0].replacement,
+    };
+  }
+  return null;
+}
+
+function matchHunkWithScope(
+  current,
+  oldBlock,
+  newBlock,
+  header,
+  lastAppliedEndOffset,
+  remainingHunks = [],
+  explicitAnchorOffset = 0,
+  explicitAnchorStartOffset = 0,
+) {
+  let minStart = 0;
+  if (lastAppliedEndOffset > 0 && lastAppliedEndOffset < current.length) {
+    minStart = advancePastNewline(current, lastAppliedEndOffset);
+  }
+
+  // 1. If the model supplied an explicit `@@ <anchor>` header, resolve the anchor first
+  //    and pick the first matching block at/after that anchor (matches Codex apply_patch
+  //    seek semantics while avoiding false hits earlier in the file).
+  const anchorLine = findHeaderAnchorLine(current, header, minStart, explicitAnchorOffset > 0);
+  if (anchorLine) {
+    const anchored = matchAnchoredSlice(current, anchorLine.start, oldBlock, newBlock, 'anchored');
+    if (anchored) return anchored;
+  }
+
+  // 2. If immediately preceded by a pure context-only anchor hunk (0 `-` and 0 `+` lines,
+  //    used by Codex/DeepSeek/GLM to point into a specific function/call before editing a
+  //    repeated tail like `return tex;\n}`), select the first match after that anchor.
+  if (explicitAnchorOffset > 0 && explicitAnchorOffset < current.length) {
+    const anchorStart = advancePastNewline(current, explicitAnchorOffset);
+    const contextAnchored = matchAnchoredSlice(current, anchorStart, oldBlock, newBlock, 'context_anchored');
+    if (contextAnchored) return contextAnchored;
+    if (explicitAnchorStartOffset >= 0 && explicitAnchorStartOffset < anchorStart) {
+      const overlapAnchored = matchAnchoredSlice(current, explicitAnchorStartOffset, oldBlock, newBlock, 'context_anchored');
+      if (overlapAnchored) return overlapAnchored;
     }
   }
 
-  // 3. If still ambiguous and a previous hunk already applied earlier in this same file,
-  //    Codex patches are ordered top-to-bottom: a previous hunk can even introduce lines
-  //    identical to a later hunk's target (e.g. swapping winding order across two functions).
-  //    If searching strictly AFTER `lastAppliedEndOffset` finds a UNIQUE match, apply it safely.
-  if (fullMatch.reason === 'multiple' && lastAppliedEndOffset > 0 && lastAppliedEndOffset < current.length) {
-    let tailStart = lastAppliedEndOffset;
-    if (current[tailStart] === '\r' && current[tailStart + 1] === '\n') tailStart += 2;
-    else if (current[tailStart] === '\n') tailStart += 1;
-    if (tailStart < current.length) {
-      const tailMatch = findUniqueReplacementMatch(current.slice(tailStart), oldBlock, newBlock);
-      if (tailMatch.ok) {
+  // 3. Try whole-line full-file match (prevents bare top-level lines from
+  //    colliding mid-line with indented copies inside inner functions).
+  const fullMatch = findUniqueReplacementMatch(current, oldBlock, newBlock, { wholeLines: true });
+  if (fullMatch.ok) return fullMatch;
+
+  // 4. If still ambiguous and a previous hunk already applied earlier in this same file,
+  //    Codex patches are ordered top-to-bottom: search strictly AFTER `lastAppliedEndOffset`
+  //    (still requires a UNIQUE match in the tail — never guesses on unanchored ambiguity).
+  if (fullMatch.reason === 'multiple' && minStart > 0 && minStart < current.length) {
+    const tailMatch = findUniqueReplacementMatch(current.slice(minStart), oldBlock, newBlock, { wholeLines: true });
+    if (tailMatch.ok) {
+      return {
+        ...tailMatch,
+        index: minStart + tailMatch.index,
+        stage: `${tailMatch.stage}_sequential`,
+      };
+    }
+  }
+
+  // 5. Monotonic lookahead disambiguation: in a multi-hunk patch ordered top-to-bottom,
+  //    if a later hunk constrains the maximum offset where this hunk can end and leaves
+  //    EXACTLY ONE valid candidate span, apply that sole mathematically unambiguous match.
+  if (fullMatch.reason === 'multiple' && Array.isArray(fullMatch.spans) && fullMatch.spans.length > 1 && Array.isArray(remainingHunks) && remainingHunks.length > 0) {
+    let upperBound = Infinity;
+    for (const laterHunk of remainingHunks) {
+      const laterOld = extractHunkOldBlock(laterHunk);
+      if (!laterOld) continue;
+      const laterMatch = findUniqueReplacementMatch(current, laterOld, laterOld, { wholeLines: true });
+      if (laterMatch.ok) {
+        upperBound = Math.min(upperBound, laterMatch.index);
+      } else if (laterMatch.reason === 'multiple' && Array.isArray(laterMatch.indices) && laterMatch.indices.length > 0) {
+        upperBound = Math.min(upperBound, laterMatch.indices[laterMatch.indices.length - 1]);
+      }
+    }
+    if (Number.isFinite(upperBound)) {
+      const valid = fullMatch.spans.filter((s) => s.index >= minStart && (s.index + s.length) <= upperBound);
+      if (valid.length === 1) {
         return {
-          ...tailMatch,
-          index: tailStart + tailMatch.index,
-          stage: `${tailMatch.stage}_sequential`,
+          ok: true,
+          stage: `${fullMatch.stage}_lookahead`,
+          index: valid[0].index,
+          length: valid[0].length,
+          replacement: valid[0].replacement,
         };
       }
     }
@@ -634,20 +774,39 @@ function applyHunksToContent(filePath, content, hunks) {
   let current = content;
   const stagesUsed = [];
   let lastAppliedEndOffset = 0;
+  let explicitAnchorOffset = 0;
+  let explicitAnchorStartOffset = 0;
 
   for (let hIdx = 0; hIdx < hunks.length; hIdx += 1) {
     const hunk = hunks[hIdx];
     const oldLines = [];
     const newLines = [];
+    let hasChanges = false;
     for (const item of hunk.lines) {
       if (item.tag === ' ') {
         oldLines.push(item.text);
         newLines.push(item.text);
       } else if (item.tag === '-') {
         oldLines.push(item.text);
+        hasChanges = true;
       } else if (item.tag === '+') {
         newLines.push(item.text);
+        hasChanges = true;
       }
+    }
+    if (oldLines.length === 0 && newLines.length === 0) {
+      // Standalone header-only anchor hunk (e.g. `@@ export function foo() {` before next `@@`)
+      const minStart = lastAppliedEndOffset > 0 && lastAppliedEndOffset < current.length
+        ? advancePastNewline(current, lastAppliedEndOffset)
+        : 0;
+      const anchorLine = findHeaderAnchorLine(current, hunk.header, minStart, explicitAnchorOffset > 0);
+      if (anchorLine) {
+        lastAppliedEndOffset = anchorLine.textEnd;
+        explicitAnchorStartOffset = anchorLine.start;
+        explicitAnchorOffset = anchorLine.textEnd;
+        stagesUsed.push('context_anchor');
+      }
+      continue;
     }
     if (oldLines.length === 0) {
       // Pure insertion at end of file
@@ -655,17 +814,40 @@ function applyHunksToContent(filePath, content, hunks) {
       const addition = newLines.join(eol);
       current = current.length === 0 ? addition : (current.endsWith('\n') ? current + addition : current + eol + addition);
       lastAppliedEndOffset = current.length;
+      explicitAnchorOffset = 0;
+      explicitAnchorStartOffset = 0;
       stagesUsed.push('append');
       continue;
     }
     const oldBlock = oldLines.join('\n');
     const newBlock = newLines.join('\n');
-    const match = matchHunkWithScope(current, oldBlock, newBlock, hunk.header, lastAppliedEndOffset);
+    const match = matchHunkWithScope(
+      current,
+      oldBlock,
+      newBlock,
+      hunk.header,
+      lastAppliedEndOffset,
+      hunks.slice(hIdx + 1),
+      explicitAnchorOffset,
+      explicitAnchorStartOffset,
+    );
     if (!match.ok) {
       throw new Error(formatPatchHunkFailure(filePath, hIdx, current, oldLines, hunk, match));
     }
+    if (!hasChanges) {
+      // Pure context-only anchor hunk (0 `-`, 0 `+`): advance cursor without mutating file
+      // and mark an explicit anchor so the immediately following hunk resolves its first
+      // occurrence inside this anchored scope.
+      lastAppliedEndOffset = match.index + match.length;
+      explicitAnchorStartOffset = match.index;
+      explicitAnchorOffset = match.index + match.length;
+      stagesUsed.push('context_anchor');
+      continue;
+    }
     current = current.slice(0, match.index) + match.replacement + current.slice(match.index + match.length);
     lastAppliedEndOffset = match.index + match.replacement.length;
+    explicitAnchorOffset = 0;
+    explicitAnchorStartOffset = 0;
     stagesUsed.push(match.stage);
   }
 
@@ -677,45 +859,71 @@ async function executeApplyPatch(pathGuard, input) {
   const ops = parseCodexPatch(patchText);
 
   // Phase 1: Validate ALL paths and compute ALL mutations in memory (atomic pre-check).
+  // Maintain an in-memory virtual file overlay so multiple `*** Update File` / `Add File`
+  // blocks targeting the SAME path in one patch compose cleanly instead of overwriting each other.
+  const pathKeyOf = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const virtualFiles = new Map(); // pathKey -> { exists: boolean, content: string }
   const plan = [];
   for (const op of ops) {
     const resolvedPath = await pathGuard.assertPathAllowed(op.filePath, 'file_path');
+    const key = pathKeyOf(resolvedPath);
 
     if (op.type === 'add') {
+      virtualFiles.set(key, { exists: true, content: op.content });
       plan.push({ type: 'add', resolvedPath, content: op.content });
       continue;
     }
 
     if (op.type === 'delete') {
-      let stat;
-      try {
-        stat = await fs.promises.stat(resolvedPath);
-      } catch (err) {
-        throw new Error(`Cannot delete missing file: ${resolvedPath}`);
+      const overlay = virtualFiles.get(key);
+      if (overlay) {
+        if (!overlay.exists) throw new Error(`Cannot delete missing file: ${resolvedPath}`);
+      } else {
+        let stat;
+        try {
+          stat = await fs.promises.stat(resolvedPath);
+        } catch (err) {
+          throw new Error(`Cannot delete missing file: ${resolvedPath}`);
+        }
+        if (stat.isDirectory()) {
+          throw new Error(`Cannot delete directory via apply_patch: ${resolvedPath}`);
+        }
       }
-      if (stat.isDirectory()) {
-        throw new Error(`Cannot delete directory via apply_patch: ${resolvedPath}`);
-      }
+      virtualFiles.set(key, { exists: false, content: '' });
       plan.push({ type: 'delete', resolvedPath });
       continue;
     }
 
     if (op.type === 'update') {
-      let rawBuf;
-      try {
-        rawBuf = await fs.promises.readFile(resolvedPath);
-      } catch (err) {
-        throw new Error(`File not found for patch update: ${resolvedPath}`);
+      let originalText;
+      const overlay = virtualFiles.get(key);
+      if (overlay) {
+        if (!overlay.exists) {
+          throw new Error(`File not found for patch update: ${resolvedPath}`);
+        }
+        originalText = overlay.content;
+      } else {
+        let rawBuf;
+        try {
+          rawBuf = await fs.promises.readFile(resolvedPath);
+        } catch (err) {
+          throw new Error(`File not found for patch update: ${resolvedPath}`);
+        }
+        const probeLen = Math.min(rawBuf.length, 1024);
+        for (let b = 0; b < probeLen; b += 1) {
+          if (rawBuf[b] === 0) throw new Error(`Cannot patch binary file: ${resolvedPath}`);
+        }
+        originalText = rawBuf.toString('utf8');
       }
-      const probeLen = Math.min(rawBuf.length, 1024);
-      for (let b = 0; b < probeLen; b += 1) {
-        if (rawBuf[b] === 0) throw new Error(`Cannot patch binary file: ${resolvedPath}`);
-      }
-      const originalText = rawBuf.toString('utf8');
       const { content: nextContent, stagesUsed } = applyHunksToContent(resolvedPath, originalText, op.hunks);
       const targetPath = op.moveTo
         ? await pathGuard.assertPathAllowed(op.moveTo, 'move_to')
         : resolvedPath;
+      const targetKey = pathKeyOf(targetPath);
+      if (targetKey !== key) {
+        virtualFiles.set(key, { exists: false, content: '' });
+      }
+      virtualFiles.set(targetKey, { exists: true, content: nextContent });
       plan.push({ type: 'update', resolvedPath, targetPath, content: nextContent, stagesUsed });
     }
   }
@@ -740,7 +948,7 @@ async function executeApplyPatch(pathGuard, input) {
         await fs.promises.unlink(step.resolvedPath);
         summary.push(`R ${step.resolvedPath} -> ${step.targetPath}`);
       } else {
-        const fuzzy = step.stagesUsed.filter((s) => s !== 'exact' && s !== 'line_ending');
+        const fuzzy = step.stagesUsed.filter((s) => !s.startsWith('exact') && s !== 'line_ending' && s !== 'context_anchor' && s !== 'append');
         summary.push(`M ${step.targetPath}${fuzzy.length ? ` (fuzzy: ${[...new Set(fuzzy)].join(',')})` : ''}`);
       }
     }

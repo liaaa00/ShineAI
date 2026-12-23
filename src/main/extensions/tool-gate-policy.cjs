@@ -78,7 +78,7 @@ async function evaluate(check) {
 const READ_ONLY_COMMANDS = new Set([
   'ls', 'cat', 'head', 'tail', 'wc', 'file', 'stat', 'rg', 'grep', 'find', 'pwd', 'echo',
   'which', 'where', 'date', 'whoami', 'id', 'hostname', 'uname', 'df', 'du', 'sort', 'uniq',
-  'jq', 'diff', 'basename', 'dirname', 'realpath', 'ps', 'netstat', 'ss', 'env', 'printenv',
+  'jq', 'diff', 'basename', 'dirname', 'realpath', 'ps', 'netstat', 'ss', 'printenv',
   'awk', 'sed', 'cut', 'tr', 'nl', 'column', 'od', 'xxd', 'printf',
   'tree', 'md5sum', 'sha256sum',
 ]);
@@ -92,7 +92,8 @@ const SAFE_RUN_SCRIPTS = new Set(['test', 'build', 'lint', 'check', 'typecheck',
 
 /** 不改文件、纯进程/编排控制的工具：放行。 */
 const META_TOOLS = new Set([
-  'TaskOutput', 'TaskStop', 'Monitor', 'ScheduleWakeup', 'AskUserQuestion',
+  'TaskOutput', 'TaskStop', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet',
+  'update_plan', 'Monitor', 'ScheduleWakeup', 'AskUserQuestion',
   'EnterPlanMode', 'ExitPlanMode', 'Skill', 'CronList', 'CronDelete', 'TodoRead',
   'ListMcpResources', 'ReadMcpResource', 'get_agent_output', 'list_agents', 'wait_agent_idle',
 ]);
@@ -114,12 +115,13 @@ const READ_ONLY_GIT = new Set([
 const READ_ONLY_TOOLS = new Set([
   'Read', 'read_file', 'Grep', 'grep', 'Glob', 'glob', 'LS', 'ls', 'NotebookRead',
   'WebFetch', 'web_fetch', 'WebSearch', 'web_search', 'TodoWrite', 'todo_write',
+  'view_image', 'ViewImage', 'repo_map',
 ]);
 
 /** 必须问用户的写入类工具。 */
 const WRITE_TOOLS = new Set([
   'Write', 'write_file', 'Edit', 'edit_file', 'MultiEdit', 'multi_edit', 'NotebookEdit',
-  'create_file', 'delete_file',
+  'apply_patch', 'create_file', 'delete_file',
   'shineai_edit_file', 'shineai_write_file', 'shineai_create_file', 'shineai_delete_file',
   'spectrai_edit_file', 'spectrai_write_file', 'spectrai_create_file', 'spectrai_delete_file',
 ]);
@@ -128,10 +130,10 @@ const SYSTEM_DESTRUCTIVE = [
   { re: /\brm\s+(-[a-z]*[rf][a-z]*\s+)+(\/|~|\/[a-z]+)\s*$/i, why: '删除根或家目录级路径' },
   { re: /\bmkfs(\.|\s)/i, why: '格式化文件系统' },
   { re: /\bformat\s+[a-z]:/i, why: '格式化磁盘' },
-  { re: new RegExp('\\b(shut' + 'down|re' + 'boot|h' + 'alt)\\b', 'i'), why: '关机或重启' },
   { re: new RegExp('\\breg\\s+delete\\s+HKLM', 'i'), why: '删除系统注册表项' },
   { re: /\bdiskpart\b/i, why: '磁盘分区操作' },
 ];
+const POWER_CMD_HEADS = new Set(['shutdown', 'reboot', 'halt', 'poweroff', 'restart-computer', 'stop-computer']);
 
 /** 有限破坏性：可以问，但必须问。 */
 const NEEDS_CONFIRMATION = [
@@ -298,14 +300,48 @@ function judgeSegment(segment) {
     const target = hit.replace(/^[0-9]?>>?\s*/, '').replace(/^["']|["']$/g, '');
     if (!sinks.test(target)) return askRule('重定向写入文件');
   }
-  if (/\bsed\s+(-[a-z]*i|-[a-z]*f\s+\S+\s+[a-z]*i)/.test(bare)) return askRule('sed 原地修改文件');
+  if (/\bsed\s+(?:-[a-z]*i|--in-place\b|-[a-z]*f\s+\S+\s+[a-z]*i)/.test(bare)) return askRule('sed 原地修改文件');
   for (const rule of NEEDS_CONFIRMATION) {
     if (rule.re.test(s)) return askRule(rule.why);
   }
-  // 剥离前导环境变量赋值（如 `FOO=1 git push` / `NODE_ENV=prod node x.js`）后再判真实命令。
+  // 剥离前导环境变量赋值与 `env` / `command` / `nohup` / `time` 包装器后再判真实命令。
   const allTokens = splitSegmentTokens(s);
   let cmdIdx = 0;
-  while (cmdIdx < allTokens.length && ENV_ASSIGN_TOKEN_RE.test(allTokens[cmdIdx])) cmdIdx += 1;
+  let sawEnvOnly = false;
+  while (cmdIdx < allTokens.length) {
+    const tok = allTokens[cmdIdx];
+    if (ENV_ASSIGN_TOKEN_RE.test(tok)) {
+      cmdIdx += 1;
+      continue;
+    }
+    const base = tok.replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
+    if (base === 'env') {
+      sawEnvOnly = true;
+      cmdIdx += 1;
+      while (cmdIdx < allTokens.length) {
+        const next = allTokens[cmdIdx];
+        if (next === '-u' || next === '--unset' || next === '-C' || next === '--chdir') {
+          cmdIdx += 2;
+          continue;
+        }
+        if (next.startsWith('-') || ENV_ASSIGN_TOKEN_RE.test(next)) {
+          cmdIdx += 1;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+    if (base === 'command' || base === 'nohup' || base === 'time') {
+      cmdIdx += 1;
+      while (cmdIdx < allTokens.length && allTokens[cmdIdx].startsWith('-')) cmdIdx += 1;
+      continue;
+    }
+    break;
+  }
+  if (cmdIdx >= allTokens.length && sawEnvOnly) {
+    return allowRule('env 打印环境变量属只读');
+  }
   const words = allTokens.slice(cmdIdx);
   const head = (words[0] ?? '').replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/i, '');
   const sub = words[1] ?? '';
@@ -314,7 +350,10 @@ function judgeSegment(segment) {
   if (head === 'tee') return askRule('重定向写入文件');
   // 看似只读、实则能删改的形态。
   if (head === 'find' && /(-delete|-exec\b|-execdir\b|-ok\b)/.test(rest)) return askRule('find 带删除或执行参数');
-  if (head === 'awk' && /system\s*\(/.test(rest)) return askRule('awk 调用 system()');
+  if (head === 'sed' && /(?:^|\s|['";])(?:w\s+\S+|e\b)/i.test(rest)) return askRule('sed 带文件写入或命令执行参数');
+  if (head === 'awk' && (/\bsystem\s*\(/i.test(rest) || /\bgetline\b/i.test(rest) || />>?\s*["']|["']\s*\|/.test(rest) || /\|\s*["']/.test(rest))) {
+    return askRule('awk 带外部命令或文件写入');
+  }
 
   if (head === 'git') {
     if (!sub) return allowRule('git 无子命令属只读');
@@ -359,15 +398,42 @@ const denyRule = (why) => ({ decision: 'deny', reason: '系统级操作已阻止
 const askRule = (why) => ({ decision: 'ask', reason: '需要你确认：' + why });
 const allowRule = (why) => ({ decision: 'allow', reason: why });
 
+function checkSystemDestructive(toolName, toolInput) {
+  const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
+  const command = typeof input.command === 'string' ? input.command : '';
+  if (!command) return null;
+
+  for (const seg of shellSegments(command)) {
+    for (const rule of SYSTEM_DESTRUCTIVE) {
+      if (rule.re.test(seg)) return denyRule(rule.why);
+    }
+    const tokens = splitSegmentTokens(seg);
+    let idx = 0;
+    while (idx < tokens.length) {
+      const t = tokens[idx];
+      if (ENV_ASSIGN_TOKEN_RE.test(t)) { idx += 1; continue; }
+      const b = t.replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
+      if (b === 'sudo' || b === 'env' || b === 'command' || b === 'nohup' || b === 'time') {
+        idx += 1;
+        while (idx < tokens.length && (tokens[idx].startsWith('-') || ENV_ASSIGN_TOKEN_RE.test(tokens[idx]))) idx += 1;
+        continue;
+      }
+      break;
+    }
+    const head = (tokens[idx] ?? '').replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
+    if (POWER_CMD_HEADS.has(head)) return denyRule('关机或重启');
+  }
+  return null;
+}
+
 /** 规则表本体：纯函数。顺序刻意：先 deny（系统级）→ ask（写入/危险）→ allow（只读）→ 兜底 ask。 */
 function ruleDecision(toolName, toolInput) {
   const name = typeof toolName === 'string' ? toolName.trim() : '';
   const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
   const command = typeof input.command === 'string' ? input.command : '';
 
-  for (const rule of SYSTEM_DESTRUCTIVE) {
-    if (rule.re.test(command)) return denyRule(rule.why);
-  }
+  const destructive = checkSystemDestructive(name, input);
+  if (destructive) return destructive;
 
   if (WRITE_TOOLS.has(name)) {
     const target = input.file_path ?? input.path ?? input.filePath ?? '';
@@ -488,6 +554,7 @@ function evaluateToolRuleWithOrientation(input) {
 
 module.exports = {
   evaluateToolRuleWithOrientation,
+  checkSystemDestructive,
   isPathInsideWorkspace,
   isHighRiskAsk,
   hasCommandSubstitution,

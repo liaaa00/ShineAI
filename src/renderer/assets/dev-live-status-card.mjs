@@ -1,4 +1,5 @@
 import { formatOperationStepLabel } from './dev-task-progress.mjs';
+import { formatLiveElapsed } from './dev-tool-summary.mjs';
 
 export function deriveLiveSteps({ sessionTodos, progress, liveLabel, waitingFirstReply, zh = true }) {
   if (Array.isArray(sessionTodos?.items) && sessionTodos.items.length > 0) {
@@ -20,21 +21,48 @@ export function deriveLiveSteps({ sessionTodos, progress, liveLabel, waitingFirs
   return [];
 }
 
-export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
+export function createLiveStatusUI({ reactExports, jsxRuntimeExports, deriveTaskProgress }) {
   const { jsx, jsxs } = jsxRuntimeExports;
+
+  function useLeafElapsedSeconds(timerStartMs, fallbackSeconds = 0) {
+    if (!reactExports?.useState || !reactExports?.useEffect) return fallbackSeconds;
+    const compute = () => (timerStartMs > 0 && Date.now() >= timerStartMs && Date.now() - timerStartMs < 864e5
+      ? Math.floor((Date.now() - timerStartMs) / 1e3)
+      : fallbackSeconds);
+    const [secs, setSecs] = reactExports.useState(compute);
+    reactExports.useEffect(() => {
+      if (!(timerStartMs > 0)) { setSecs(fallbackSeconds); return; }
+      const tick = () => setSecs(compute());
+      tick();
+      const id = setInterval(tick, 1e3);
+      return () => clearInterval(id);
+    }, [timerStartMs]);
+    return secs;
+  }
 
   function LiveTurnStatusBlock({
     liveStatus,
     elapsedShort,
+    timerStartMs = 0,
     recoveringActive,
     recoveryAttempt,
     recoveryLabel,
     recoveryHint,
     waitingFirstReply,
     waitingHint,
+    waitingHints,
     liveHint,
+    liveTips,
     zh,
   }) {
+    const liveSecs = useLeafElapsedSeconds(timerStartMs, 0);
+    const displayElapsed = timerStartMs > 0 ? formatLiveElapsed(liveSecs) : elapsedShort;
+    const displayWaitingHint = timerStartMs > 0 && Array.isArray(waitingHints) && waitingHints.length
+      ? waitingHints[Math.floor(liveSecs / 4) % waitingHints.length]
+      : waitingHint;
+    const displayLiveHint = timerStartMs > 0 && Array.isArray(liveTips) && liveTips.length
+      ? liveTips[Math.floor(liveSecs / 8) % liveTips.length]
+      : liveHint;
     const statusLine = (() => {
       if (recoveringActive) {
         return jsxs('div', {
@@ -48,7 +76,7 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
               children: [
                 jsx('span', { className: 'wb-live-pulse-ring', 'aria-hidden': true }),
                 jsx('span', { className: 'wb-live-action wb-running-shimmer', children: recoveryLabel }),
-                jsx('span', { className: 'wb-live-elapsed', children: '· ' + elapsedShort }),
+                jsx('span', { className: 'wb-live-elapsed', children: '· ' + displayElapsed }),
               ],
             }),
             jsx('span', { className: 'wb-live-tip-bar', 'aria-hidden': true }),
@@ -71,11 +99,11 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
                   children: [
                     jsx('span', { className: 'wb-live-pulse-ring', 'aria-hidden': true }),
                     jsx('span', { className: 'wb-live-action wb-running-shimmer', children: prefix }),
-                    jsx('span', { className: 'wb-live-elapsed', children: '· ' + elapsedShort }),
+                    jsx('span', { className: 'wb-live-elapsed', children: '· ' + displayElapsed }),
                   ],
                 }),
                 jsx('span', { className: 'wb-live-tip-bar', 'aria-hidden': true }),
-                jsx('span', { className: 'wb-live-tip-hint', children: waitingHint }),
+                jsx('span', { className: 'wb-live-tip-hint', children: displayWaitingHint }),
               ],
             }),
           ],
@@ -92,11 +120,11 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
             children: [
               jsx('span', { className: 'wb-live-pulse-ring', 'aria-hidden': true }),
               jsx('span', { className: 'wb-live-action wb-running-shimmer', children: runText }),
-              jsx('span', { className: 'wb-live-elapsed', children: '· ' + elapsedShort }),
+              jsx('span', { className: 'wb-live-elapsed', children: '· ' + displayElapsed }),
             ],
           }),
           jsx('span', { className: 'wb-live-tip-bar', 'aria-hidden': true }),
-          jsx('span', { className: 'wb-live-tip-hint', children: liveHint }),
+          jsx('span', { className: 'wb-live-tip-hint', children: displayLiveHint }),
         ],
       });
     })();
@@ -110,7 +138,9 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
     });
   }
 
-  function DockedRunningPill({ zh, elapsedShort, label, onJumpToBottom }) {
+  function DockedRunningPill({ zh, elapsedShort, timerStartMs = 0, label, onJumpToBottom }) {
+    const liveSecs = useLeafElapsedSeconds(timerStartMs, 0);
+    const displayElapsed = timerStartMs > 0 ? formatLiveElapsed(liveSecs) : elapsedShort;
     const text = label || (zh ? '正在运行' : 'Running');
     return jsxs('button', {
       type: 'button',
@@ -121,7 +151,7 @@ export function createLiveStatusUI({ jsxRuntimeExports, deriveTaskProgress }) {
       children: [
         jsx('span', { className: 'wb-live-pulse-ring', 'aria-hidden': true }),
         jsx('span', { className: 'wb-running-shimmer wb-docked-running-label', children: text }),
-        jsx('span', { className: 'wb-live-elapsed', children: '· ' + elapsedShort }),
+        jsx('span', { className: 'wb-live-elapsed', children: '· ' + displayElapsed }),
         jsx('span', { className: 'wb-docked-running-jump', children: zh ? '回到底部 ↓' : 'Jump ↓' }),
       ],
     });

@@ -22,9 +22,14 @@ const MARKER_BUSY = '/* shine-web-llm-busy-fallback */';
 const MARKER_COPY = '/* shine-web-llm-copy-fallback-v8 */';
 const MARKER_MD = '/* shine-web-llm-md-fallback-v8 */';
 const MARKER_COUNTS = '/* shine-web-llm-counts-fallback */';
-const MARKER_WAIT_EXTRACT = '/* shine-web-llm-wait-extract-v9 */';
+const MARKER_WAIT_EXTRACT = '/* shine-web-llm-wait-extract-v10 */';
 const MARKER_CALIBRATE = '/* shine-web-llm-calibrate-accept */';
 const MARKER_EVAL_RETRY = '/* shine-web-llm-eval-retry */';
+const MARKER_TAB_ISOLATION = '/* shine-web-llm-tab-isolation */';
+const MARKER_TAB_LOCK = '/* shine-web-llm-tab-lock */';
+const MARKER_CONTROLS_APPLY = '/* shine-web-llm-controls-apply */';
+const MARKER_CONTROLS_FORWARD = '/* shine-web-llm-controls-forward */';
+const MARKER_WITH_SITE_PAGE = '/* shine-web-llm-with-site-page-v2 */';
 const MARKER_UA = '/* shine-browser-ua-dev */';
 const MARKER_TAB_UA = '/* shine-browser-tab-ua */';
 
@@ -44,7 +49,9 @@ const WAIT_EXTRACT_V6 = `const ay=a5(),az=async aP=>{const bu=bo;a9("wait",'runn
 
 const WAIT_EXTRACT_V8 = `const __wlCal=require("../extensions/web-llm-calibration.cjs");/* shine-web-llm-wait-extract */const ay=a5(),az=async aP=>{const bu=bo;a9("wait",'running');let aQ=-0x1,aInit=-0x1,aR=a5(),aS=!0x1;const aT=a5();for(;a5()<aP;){await a4(0x3e8),await at();const aU=await j(a6,"bodyLen"),aV=await j(a6,"busy",a7["stop"]);if(aInit<0)aInit=aU;if(aS||=aV,aU!==aQ&&(aQ=aU,aR=a5()),!aV&&a5()-aT>=0x7d0){const aQuietMs=aS?0xbb8:(aU>aInit+0x14?0x1770:0x3a98);if(a5()-aR>=aQuietMs)return a9("wait",'ok'),!0x0;}}return a9('wait',"fail",'等待超时'),!0x1;},aA=async()=>{const bv=bo;await at();const aP=await j(a6,'counts',a7["copy"],a7["message"]);for(const aQ of D(P,a2["ignoreLearned"]?void 0x0:a8?.['extract'])){const aSels="copyHook"===aQ?(a7["copy"]?[a7["copy"],null]:[null]):"markdownBlock"===aQ?(a7["message"]?[a7["message"],null]:[null]):[null];for(const aSel of aSels){let aR='';try{if("copyHook"===aQ){if(!__wlCal.hasNewCopyButton(aP,am,!aSel))continue;const aS=await j(a6,"copyViaHook",aSel,0x7d0);aR=aS['ok']?aS["text"]??'':'';}else if("markdownBlock"===aQ){if(!__wlCal.hasNewMarkdownBlock(aP,am,!aSel))continue;aR=(await j(a6,"extractMarkdownBlock",aSel))?.['markdown']??'';}else{aR=(await j(a6,"extractDomDiff",ac))?.["markdown"]??'';}}catch(aT){if(aT instanceof m)throw aT;continue;}if(aR=aR["trim"](),!(!aR||ac&&aR["includes"](ac))&&(!a2["accept"]||a2["accept"](aR)))return{'text':aR,'strategy':aQ};}}return null;},aB=ay+a2["timeoutMs"];let aC=await az(aB);a9('extract',"running");let aD=await aA();if(!aD&&!an){await ao("后台没有渲染回复，已切到前台");aC=await az(Math["max"](aB,a5()+0x7530));aD=await aA();}if(!aD&&aC&&a5()<aB&&await j(a6,"busy",a7["stop"])){aC=await az(aB);aD=await aA();}if(!aD){`;
 
-const WAIT_EXTRACT_V9 = `const __wlCal=require("../extensions/web-llm-calibration.cjs");${MARKER_WAIT_EXTRACT}const ay=a5(),az=async aP=>{const bu=bo;a9("wait",'running');let aQ=-0x1,aInit=-0x1,aR=a5(),aS=!0x1;const aT=a5();for(;a5()<aP;){await a4(0x3e8),await at();const aU=await j(a6,"bodyLen"),aV=await j(a6,"busy",a7["stop"]);if(aInit<0)aInit=aU;if(aS||=aV,aU!==aQ&&(aQ=aU,aR=a5()),!aV&&a5()-aT>=0x7d0&&a5()-aR>=0xbb8){const aNowCounts=aS?null:await j(a6,'counts',a7["copy"],a7["message"]);const aGrew=aNowCounts?__wlCal.hasAnyReplyGrowth(aNowCounts,am):!0x1;const aQuietMs=aS||aGrew?0xbb8:(aU>aInit+0x14?0x2ee0:0xafc8);if(a5()-aR>=aQuietMs)return a9("wait",'ok'),!0x0;}}return a9('wait',"fail",'等待超时'),!0x1;},aA=async()=>{const bv=bo;await at();const aP=await j(a6,'counts',a7["copy"],a7["message"]);for(const aQ of D(P,a2["ignoreLearned"]?void 0x0:a8?.['extract'])){const aSels="copyHook"===aQ?(a7["copy"]?[a7["copy"],null]:[null]):"markdownBlock"===aQ?(a7["message"]?[a7["message"],null]:[null]):[null];for(const aSel of aSels){let aR='';try{if("copyHook"===aQ){if(!__wlCal.hasNewCopyButton(aP,am,!aSel))continue;const aS=await j(a6,"copyViaHook",aSel,0x7d0);aR=aS['ok']?aS["text"]??'':'';}else if("markdownBlock"===aQ){if(!__wlCal.hasNewMarkdownBlock(aP,am,!aSel))continue;aR=(await j(a6,"extractMarkdownBlock",aSel))?.['markdown']??'';}else{aR=(await j(a6,"extractDomDiff",ac))?.["markdown"]??'';}}catch(aT){if(aT instanceof m)throw aT;continue;}if(aR=aR["trim"](),aR&&!__wlCal.isPromptEcho(aR,a2["prompt"],aQ)&&(!a2["accept"]||a2["accept"](aR)))return{'text':aR,'strategy':aQ};}}return null;},aB=ay+a2["timeoutMs"];let aC=await az(aB);a9('extract',"running");let aD=await aA();if(!aD&&!an){await ao("后台没有渲染回复，已切到前台");aC=await az(Math["max"](aB,a5()+0x7530));aD=await aA();}for(let aRetry=0;!aD&&aC&&aRetry<2&&a5()<aB;aRetry++){if(E(await j(a6,"bodyTail",0x320)))break;const aStillBusy=await j(a6,"busy",a7["stop"]);aC=await az(aStillBusy?aB:Math["min"](aB,a5()+0xafc8));a9('extract',"running");aD=await aA();}if(!aD){`;
+const WAIT_EXTRACT_V9 = `const __wlCal=require("../extensions/web-llm-calibration.cjs");/* shine-web-llm-wait-extract-v9 */const ay=a5(),az=async aP=>{const bu=bo;a9("wait",'running');let aQ=-0x1,aInit=-0x1,aR=a5(),aS=!0x1;const aT=a5();for(;a5()<aP;){await a4(0x3e8),await at();const aU=await j(a6,"bodyLen"),aV=await j(a6,"busy",a7["stop"]);if(aInit<0)aInit=aU;if(aS||=aV,aU!==aQ&&(aQ=aU,aR=a5()),!aV&&a5()-aT>=0x7d0&&a5()-aR>=0xbb8){const aNowCounts=aS?null:await j(a6,'counts',a7["copy"],a7["message"]);const aGrew=aNowCounts?__wlCal.hasAnyReplyGrowth(aNowCounts,am):!0x1;const aQuietMs=aS||aGrew?0xbb8:(aU>aInit+0x14?0x2ee0:0xafc8);if(a5()-aR>=aQuietMs)return a9("wait",'ok'),!0x0;}}return a9('wait',"fail",'等待超时'),!0x1;},aA=async()=>{const bv=bo;await at();const aP=await j(a6,'counts',a7["copy"],a7["message"]);for(const aQ of D(P,a2["ignoreLearned"]?void 0x0:a8?.['extract'])){const aSels="copyHook"===aQ?(a7["copy"]?[a7["copy"],null]:[null]):"markdownBlock"===aQ?(a7["message"]?[a7["message"],null]:[null]):[null];for(const aSel of aSels){let aR='';try{if("copyHook"===aQ){if(!__wlCal.hasNewCopyButton(aP,am,!aSel))continue;const aS=await j(a6,"copyViaHook",aSel,0x7d0);aR=aS['ok']?aS["text"]??'':'';}else if("markdownBlock"===aQ){if(!__wlCal.hasNewMarkdownBlock(aP,am,!aSel))continue;aR=(await j(a6,"extractMarkdownBlock",aSel))?.['markdown']??'';}else{aR=(await j(a6,"extractDomDiff",ac))?.["markdown"]??'';}}catch(aT){if(aT instanceof m)throw aT;continue;}if(aR=aR["trim"](),aR&&!__wlCal.isPromptEcho(aR,a2["prompt"],aQ)&&(!a2["accept"]||a2["accept"](aR)))return{'text':aR,'strategy':aQ};}}return null;},aB=ay+a2["timeoutMs"];let aC=await az(aB);a9('extract',"running");let aD=await aA();if(!aD&&!an){await ao("后台没有渲染回复，已切到前台");aC=await az(Math["max"](aB,a5()+0x7530));aD=await aA();}for(let aRetry=0;!aD&&aC&&aRetry<2&&a5()<aB;aRetry++){if(E(await j(a6,"bodyTail",0x320)))break;const aStillBusy=await j(a6,"busy",a7["stop"]);aC=await az(aStillBusy?aB:Math["min"](aB,a5()+0xafc8));a9('extract',"running");aD=await aA();}if(!aD){`;
+
+const WAIT_EXTRACT_V10 = `const __wlCal=require("../extensions/web-llm-calibration.cjs");${MARKER_WAIT_EXTRACT}const ay=a5(),az=async aP=>{const bu=bo;a9("wait",'running');let aQ=-0x1,aInit=-0x1,aR=a5(),aS=!0x1;const aT=a5();for(;a5()<aP;){await a4(0x3e8),await at();const aU=await j(a6,"bodyLen"),aV=await j(a6,"busy",a7["stop"]);if(aInit<0)aInit=aU;if(aS||=aV,aU!==aQ&&(aQ=aU,aR=a5()),!aV&&a5()-aT>=0x7d0&&a5()-aR>=0xbb8){const aNowCounts=aS?null:await j(a6,'counts',a7["copy"],a7["message"]);const aGrew=aNowCounts?__wlCal.hasAnyReplyGrowth(aNowCounts,am):!0x1;const aQuietMs=aS||aGrew?0xbb8:(aU>aInit+0x14?0x3a98:0xafc8);if(a5()-aR>=aQuietMs)return a9("wait",'ok'),!0x0;}}return a9('wait',"fail",'等待超时'),!0x1;},aA=async()=>{const bv=bo;await at();const aP=await j(a6,'counts',a7["copy"],a7["message"]);for(const aQ of D(P,a2["ignoreLearned"]?void 0x0:a8?.['extract'])){const aSels="copyHook"===aQ?(a7["copy"]?[a7["copy"],null]:[null]):"markdownBlock"===aQ?(a7["message"]?[a7["message"],null]:[null]):[null];for(const aSel of aSels){let aR='';try{if("copyHook"===aQ){if(!__wlCal.hasNewCopyButton(aP,am,!aSel))continue;const aS=await j(a6,"copyViaHook",aSel,0x7d0);aR=aS['ok']?aS["text"]??'':'';}else if("markdownBlock"===aQ){if(!__wlCal.hasNewMarkdownBlock(aP,am,!aSel))continue;aR=(await j(a6,"extractMarkdownBlock",aSel))?.['markdown']??'';}else{aR=(await j(a6,"extractDomDiff",ac))?.["markdown"]??'';}}catch(aT){if(aT instanceof m)throw aT;continue;}if(aR=aR["trim"](),aR&&!__wlCal.isPromptEcho(aR,a2["prompt"],aQ)&&(!a2["accept"]||a2["accept"](aR)))return{'text':aR,'strategy':aQ};}}return null;},aB=ay+a2["timeoutMs"];let aC=await az(aB);a9('extract',"running");let aD=await aA();if(!aD&&!an){await ao("后台没有渲染回复，已切到前台");aC=await az(Math["max"](aB,a5()+0x7530));aD=await aA();}for(let aRetry=0;!aD&&aC&&aRetry<4&&a5()<aB;aRetry++){if(E(await j(a6,"bodyTail",0x320)))break;aC=await az(aB);a9('extract',"running");aD=await aA();}if(!aD){`;
 
 export function patchWebLlmDriverSource(source) {
   let next = source;
@@ -106,8 +113,8 @@ export function patchWebLlmDriverSource(source) {
       'counts(copySel, msgSel) dual override + generic tracking',
     ],
     [
-      [WAIT_EXTRACT_V6, WAIT_EXTRACT_V8],
-      WAIT_EXTRACT_V9,
+      [WAIT_EXTRACT_V6, WAIT_EXTRACT_V8, WAIT_EXTRACT_V9],
+      WAIT_EXTRACT_V10,
       MARKER_WAIT_EXTRACT,
       'wait + extract fallback loop in R()',
     ],
@@ -116,6 +123,51 @@ export function patchWebLlmDriverSource(source) {
       `'accept':a8=>${MARKER_CALIBRATE}require("../extensions/web-llm-calibration.cjs").matchesCalibrationReply(a8,a4,_)`,
       MARKER_CALIBRATE,
       'calibration accept matcher in H()',
+    ],
+    [
+      `a6=a2&&a5["find"](a7=>a7["url"]===a2)||a5["find"](a7=>function(a8){const ba=b8;try{return new URL(a8)["host"];}catch{return'';}}(a7["url"])===a1['host']);`,
+      `a6=${MARKER_TAB_ISOLATION}require("../extensions/web-llm-calibration.cjs").selectReusableWebLlmTab(a5,a1,a2);`,
+      MARKER_TAB_ISOLATION,
+      'strict Web LLM tab isolation in b()',
+    ],
+    [
+      `const a8=await y(a7["webSocketDebuggerUrl"]);try{return await a3({'page':a8,'activate':()=>v(a0,a7['id'])});}finally{a8['close']();}`,
+      `const __wlTabCal=${MARKER_TAB_LOCK}require("../extensions/web-llm-calibration.cjs");__wlTabCal.acquireWebLlmTab(a7['id']);let a8;try{a8=await y(a7["webSocketDebuggerUrl"]);return await a3({'page':a8,'activate':()=>v(a0,a7['id'])});}finally{try{a8?.['close']();}catch{}__wlTabCal.releaseWebLlmTab(a7['id']);}`,
+      MARKER_TAB_LOCK,
+      'in-flight Web LLM tab lock in G()',
+    ],
+    [
+      `a9("login",'ok'),a9("input","running");`,
+      `a9("login",'ok');let __wlCtrlNotes=[];${MARKER_CONTROLS_APPLY}if(a2["webSubModel"]||a2["webThinkingEffort"]){const __wlCtrlRes=await require("../extensions/web-llm-controls.cjs").applyPageControls(a6,a1,{subModel:a2["webSubModel"],thinkingEffort:a2["webThinkingEffort"]});if(Array.isArray(__wlCtrlRes?.notes)&&__wlCtrlRes.notes.length)__wlCtrlNotes=__wlCtrlRes.notes;}a9("input","running");`,
+      MARKER_CONTROLS_APPLY,
+      'apply Web LLM sub-model and thinking controls in R()',
+    ],
+    [
+      `'used':{'input':ai,'send':au,'extract':aD['strategy']},'healed':ab,'foregrounded':an};}`,
+      `'used':{'input':ai,'send':au,'extract':aD['strategy']},'healed':ab,'foregrounded':an,'controlNotes':__wlCtrlNotes};}`,
+      `'controlNotes':__wlCtrlNotes`,
+      'return controlNotes from R()',
+    ],
+    [
+      [
+        `exports["askSite"]=async function(a0,a1){`,
+        `/* shine-web-llm-with-site-page */exports["withSitePage"]=G;exports["askSite"]=async function(a0,a1){`,
+      ],
+      `${MARKER_WITH_SITE_PAGE}exports["withSitePage"]=G;exports["connectCdpPage"]=y;exports["activateCdpPage"]=v;exports["listCdpPages"]=async function(a0){const a1=await w(a0,"/json/list");return Array["isArray"](a1)?a1["filter"](a2=>a2&&"page"===a2["type"]):[];};exports["askSite"]=async function(a0,a1){`,
+      MARKER_WITH_SITE_PAGE,
+      'export CDP page helpers on presets.cjs',
+    ],
+    [
+      `const a7=await R(a6,a4,{'prompt':a1['prompt'],'conversationUrl':a1["conversationUrl"],'newChat':a1["newChat"],'timeoutMs':a1["timeoutMs"],'onProgress':a1["onProgress"]},a2)`,
+      `const a7=await R(a6,a4,{'prompt':a1['prompt'],'conversationUrl':a1["conversationUrl"],'newChat':a1["newChat"],'timeoutMs':a1["timeoutMs"],'onProgress':a1["onProgress"],/* shine-web-llm-controls-forward */'webSubModel':a1["webSubModel"],'webThinkingEffort':a1["webThinkingEffort"]},a2)`,
+      MARKER_CONTROLS_FORWARD,
+      'forward webSubModel and webThinkingEffort in askSite()',
+    ],
+    [
+      `'healed':a7["healed"],'calibrated':a5};`,
+      `'healed':a7["healed"],'calibrated':a5,...(Array.isArray(a7["controlNotes"])&&a7["controlNotes"].length?{'controlNotes':a7["controlNotes"]}:{})};`,
+      `{'controlNotes':a7["controlNotes"]}`,
+      'return controlNotes from askSite()',
     ],
   ];
 

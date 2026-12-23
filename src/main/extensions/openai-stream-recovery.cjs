@@ -255,21 +255,98 @@ function prepareSessionForRetry(session) {
   return { droppedEmptyAssistant, armedContinuation };
 }
 
+function isPlainAssistantMessage(msg) {
+  return Boolean(
+    msg &&
+    msg.role === 'assistant' &&
+    !(Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0),
+  );
+}
+
 /**
- * Appends a transient continuation user message to the outgoing request array
- * (without mutating persisted ContextManager history) whenever the last message
- * is a partial assistant reply awaiting seamless continuation.
+ * Coalesces consecutive plain (non-tool) assistant messages into a single assistant
+ * turn so strict OpenAI/DeepSeek/Anthropic-relay gateways never reject the request
+ * with HTTP 400 after multi-part stream continuations or premature-stop retries.
+ */
+function coalesceAdjacentAssistantMessages(messages) {
+  if (!Array.isArray(messages) || messages.length < 2) return messages;
+  let needsCoalesce = false;
+  for (let i = 1; i < messages.length; i += 1) {
+    if (isPlainAssistantMessage(messages[i - 1]) && isPlainAssistantMessage(messages[i])) {
+      needsCoalesce = true;
+      break;
+    }
+  }
+  if (!needsCoalesce) return messages;
+
+  const out = [];
+  for (const msg of messages) {
+    const prev = out.length > 0 ? out[out.length - 1] : null;
+    if (isPlainAssistantMessage(prev) && isPlainAssistantMessage(msg)) {
+      const prevText = typeof prev.content === 'string' ? prev.content : '';
+      const nextText = typeof msg.content === 'string' ? msg.content : '';
+      const joined = prevText && nextText ? `${prevText}\n${nextText}` : (prevText || nextText);
+      const prevReasoning = typeof prev.reasoning_content === 'string' ? prev.reasoning_content : '';
+      const nextReasoning = typeof msg.reasoning_content === 'string' ? msg.reasoning_content : '';
+      const merged = { ...prev, content: joined };
+      if (prevReasoning || nextReasoning) {
+        merged.reasoning_content = prevReasoning && nextReasoning
+          ? `${prevReasoning}\n${nextReasoning}`
+          : (prevReasoning || nextReasoning);
+      }
+      out[out.length - 1] = merged;
+    } else {
+      out.push(msg);
+    }
+  }
+  return out;
+}
+
+/**
+ * Appends a transient continuation/guidance user message to the outgoing request array
+ * (without mutating persisted ContextManager history or the leading system prompt,
+ * preserving KV-cache prefix hits!) and coalesces consecutive plain assistant turns.
  */
 function appendContinuationIfNeeded(agentLoop, outgoingMessages) {
-  if (!agentLoop?._shineNeedsContinuationUserMsg || !Array.isArray(outgoingMessages)) {
-    return outgoingMessages;
+  if (!Array.isArray(outgoingMessages)) return outgoingMessages;
+
+  let result = coalesceAdjacentAssistantMessages(outgoingMessages);
+  const customPrompt = typeof agentLoop?._shineTransientUserPrompt === 'string'
+    ? agentLoop._shineTransientUserPrompt.trim()
+    : '';
+  const pausedNotice = typeof agentLoop?._shineTransientPausedNotice === 'string'
+    ? agentLoop._shineTransientPausedNotice.trim()
+    : '';
+  const needsCont = Boolean(agentLoop?._shineNeedsContinuationUserMsg);
+
+  if (agentLoop) {
+    agentLoop._shineNeedsContinuationUserMsg = false;
+    agentLoop._shineTransientUserPrompt = '';
+    agentLoop._shineTransientPausedNotice = '';
   }
-  agentLoop._shineNeedsContinuationUserMsg = false;
-  const last = outgoingMessages[outgoingMessages.length - 1];
-  if (last && last.role === 'assistant' && !(Array.isArray(last.tool_calls) && last.tool_calls.length > 0)) {
-    return [...outgoingMessages, { ...CONTINUATION_USER_MESSAGE }];
+
+  const tailParts = [];
+  const last = result[result.length - 1];
+  const endsWithPlainAssistant = isPlainAssistantMessage(last);
+  if (needsCont && endsWithPlainAssistant) {
+    tailParts.push(CONTINUATION_USER_MESSAGE.content);
   }
-  return outgoingMessages;
+  if (customPrompt) {
+    tailParts.push(customPrompt);
+  }
+  if (pausedNotice) {
+    tailParts.push(pausedNotice);
+  }
+
+  if (tailParts.length > 0) {
+    const content = tailParts.join('\n\n');
+    if (last && last.role === 'user' && typeof last.content === 'string') {
+      result = [...result.slice(0, -1), { ...last, content: `${last.content}\n\n${content}` }];
+    } else {
+      result = [...result, { role: 'user', content }];
+    }
+  }
+  return result;
 }
 
 module.exports = {
@@ -282,5 +359,6 @@ module.exports = {
   sanitizeRetryReasonText,
   formatAutoRetryNotice,
   prepareSessionForRetry,
+  coalesceAdjacentAssistantMessages,
   appendContinuationIfNeeded,
 };

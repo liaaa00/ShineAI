@@ -89,10 +89,60 @@ function isPromptEcho(replyText, promptText, strategy = 'markdownBlock') {
   return false;
 }
 
+const activeWebLlmTabIds = new Set();
+
+function normalizeComparableUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    const pathClean = u.pathname.replace(/\/+$/, '') || '/';
+    return `${u.origin.toLowerCase()}${pathClean}${u.search}`;
+  } catch {
+    return '';
+  }
+}
+
+function acquireWebLlmTab(tabId) {
+  if (tabId) activeWebLlmTabIds.add(String(tabId));
+}
+
+function releaseWebLlmTab(tabId) {
+  if (tabId) activeWebLlmTabIds.delete(String(tabId));
+}
+
+/**
+ * Strict tab isolation for Web LLM sessions so concurrent chats or background
+ * calls can never hijack another active conversation's browser tab:
+ * - Never select a tab currently locked in `inFlightIds`.
+ * - When continuing a specific `conversationUrl`, only reuse a tab already at
+ *   that exact conversation URL; otherwise return null so the driver opens a
+ *   dedicated tab instead of clobbering another chat on the same host.
+ * - When starting a `newChat` (no `conversationUrl`), only reuse an idle tab
+ *   already sitting on the bare site landing URL (e.g. `https://gemini.google.com/app`),
+ *   never a tab carrying an existing conversation path (e.g. `/app/<id>`).
+ */
+function selectReusableWebLlmTab(tabs, site, conversationUrl, inFlightIds = activeWebLlmTabIds) {
+  const list = Array.isArray(tabs) ? tabs : [];
+  const busy = inFlightIds instanceof Set ? inFlightIds : activeWebLlmTabIds;
+  const idle = list.filter((tab) => tab && tab.id && !busy.has(String(tab.id)));
+
+  if (conversationUrl) {
+    const targetNorm = normalizeComparableUrl(conversationUrl);
+    return idle.find((tab) => tab.url === conversationUrl || (targetNorm && normalizeComparableUrl(tab.url) === targetNorm)) || null;
+  }
+
+  const landingNorm = normalizeComparableUrl(site?.url);
+  if (!landingNorm) return null;
+  return idle.find((tab) => normalizeComparableUrl(tab.url) === landingNorm) || null;
+}
+
 module.exports = {
   matchesCalibrationReply,
   hasNewCopyButton,
   hasNewMarkdownBlock,
   hasAnyReplyGrowth,
   isPromptEcho,
+  activeWebLlmTabIds,
+  acquireWebLlmTab,
+  releaseWebLlmTab,
+  selectReusableWebLlmTab,
 };

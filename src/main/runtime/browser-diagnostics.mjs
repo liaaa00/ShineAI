@@ -139,7 +139,18 @@ export async function collectBrowserDiagnostics(provider, options = {}, target, 
     await session.send('Network.enable', {}, timeoutMs).catch(() => {});
     if (reload) {
       await session.send('Page.enable', {}, timeoutMs);
+      let resolveLoad;
+      const loadDone = new Promise((resolve) => { resolveLoad = resolve; });
+      const prevOnEvent = session.onEvent;
+      session.onEvent = (method, params) => {
+        if (method === 'Page.loadEventFired') resolveLoad?.();
+        prevOnEvent?.(method, params);
+      };
       await session.send('Page.reload', { ignoreCache: options.ignoreCache === true }, timeoutMs);
+      // Bound wait for Page.loadEventFired so slow pages settle before capture without hanging.
+      const loadBudget = Math.min(Math.max(waitMs, 4000), timeoutMs);
+      await Promise.race([loadDone, sleep(loadBudget)]);
+      session.onEvent = prevOnEvent;
     }
     await sleep(waitMs);
 

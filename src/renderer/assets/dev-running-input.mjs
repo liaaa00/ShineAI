@@ -150,6 +150,7 @@ export function createInputFlowUI({React,jsx,language}) {
   const queueCount=queueItems.length;
   const [editing,setEditing]=React.useState(null);
   const [busyAction,setBusyAction]=React.useState(null);
+  const [confirmClear,setConfirmClear]=React.useState(false);
   // Queue ownership changes without a ledger revision when an SDK consumes an
   // iterator, or is briefly unknown before sendMessage enqueues it. Refresh
   // hidden submissions too; UI visibility must not stop queue discovery.
@@ -161,7 +162,8 @@ export function createInputFlowUI({React,jsx,language}) {
    const timer=setInterval(()=>window.development?.inputFlow?.get(sessionId).then(accept).catch(()=>{}),4000);
    return()=>{clearTimeout(quick);clearInterval(timer);};
   },[sessionId,hasInFlightInput]);
-  React.useEffect(()=>{if(!queueCount){setCollapsedQueue(null);setOpenText(null);setEditing(null);}},[sessionId,queueCount]);
+  React.useEffect(()=>{if(!queueCount){setCollapsedQueue(null);setOpenText(null);setEditing(null);setConfirmClear(false);}},[sessionId,queueCount]);
+  React.useEffect(()=>{if(!confirmClear)return;const t=setTimeout(()=>setConfirmClear(false),4000);return()=>clearTimeout(t);},[confirmClear]);
   if(!rows.length&&!error&&!notice)return null;
   const labels=zh()?{dispatching:'正在准备发送',queued:'待发送',failed:'发送失败',interrupted:'上次关闭时未确认送达'}:{dispatching:'Preparing to send',queued:'Queued',failed:'Send failed',interrupted:'Delivery unconfirmed when app closed'};
   const retry=item=>retries.run(item.id,()=>window.development.inputFlow.retry(sessionId,item.id),zh()?'重试失败':'Retry failed');
@@ -213,7 +215,7 @@ export function createInputFlowUI({React,jsx,language}) {
   const isBusy=cancelling!==null;
   const renderQueueRow=(item,index,total)=>jsx.jsxs('div',{'data-input-id':item.id,'data-input-state':item.state,className:'shine-queue-row flex min-w-0 items-center gap-2',children:[
    jsx.jsx('span',{className:'shine-queue-index shrink-0',children:`${index+1}.`}),
-   editing?.id===item.id?jsx.jsx('input',{className:'shine-queue-edit min-w-0 flex-1 rounded border px-2 py-1',value:editing.text,onChange:e=>setEditing({id:item.id,text:e.target.value}),onKeyDown:e=>{if(e.key==='Enter')void submitEdit(item);if(e.key==='Escape')setEditing(null)},autoFocus:true}):jsx.jsx('button',{
+   editing?.id===item.id?jsx.jsx('textarea',{rows:2,className:'shine-queue-edit min-w-0 flex-1 resize-y rounded border px-2 py-1 text-xs leading-relaxed',value:editing.text,onChange:e=>setEditing({id:item.id,text:e.target.value}),onKeyDown:e=>{if(e.nativeEvent?.isComposing||e.keyCode===229)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void submitEdit(item);}if(e.key==='Escape')setEditing(null);},autoFocus:true}):jsx.jsx('button',{
     type:'button',className:'shine-input-summary min-w-0 flex-1 text-left',
     'aria-expanded':openText===item.id,
     title:zh()?'展开或收起消息全文':'Expand or collapse full message',
@@ -259,7 +261,7 @@ export function createInputFlowUI({React,jsx,language}) {
       jsx.jsx('span',{className:'shine-queue-title-sub',children:expanded?queuedSub:(collapsedPreview||queuedSub)})
      ]}),
      jsx.jsxs('div',{className:'shine-queue-header-actions',children:[
-      jsx.jsx('button',{type:'button',disabled:isBusy,className:'shine-queue-clear',title:zh()?'清空全部待发送消息':'Clear all queued messages',onClick:()=>void clearAll(),children:cancelling==='__clear__'?(zh()?'清空中…':'Clearing…'):(zh()?'清空':'Clear')}),
+      jsx.jsx('button',{type:'button',disabled:isBusy,className:'shine-queue-clear',title:zh()?(confirmClear?'再次点击确认清空全部待发送消息':'清空全部待发送消息'):(confirmClear?'Click again to confirm clearing all':'Clear all queued messages'),onClick:()=>{if(queueCount>1&&!confirmClear){setConfirmClear(true);return;}setConfirmClear(false);void clearAll();},onBlur:()=>setConfirmClear(false),children:cancelling==='__clear__'?(zh()?'清空中…':'Clearing…'):confirmClear?(zh()?`确认清空 (${queueCount})`:`Confirm (${queueCount})`):(zh()?'清空':'Clear')}),
       jsx.jsx('button',{type:'button',className:'shine-queue-chevron-btn','aria-expanded':expanded,'aria-label':expanded?(zh()?'收起队列':'Collapse queue'):(zh()?'展开队列':'Expand queue'),onClick:()=>setCollapsedQueue(expanded?sessionId:null),children:expanded?'⌄':'›'})
      ]})
     ]}),

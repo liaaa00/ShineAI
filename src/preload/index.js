@@ -1953,6 +1953,7 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
     check: () => electron.ipcRenderer.invoke('dev:installer-update:check'),
     download: () => electron.ipcRenderer.invoke('dev:installer-update:download'),
     install: () => electron.ipcRenderer.invoke('dev:installer-update:install'),
+    setAutoUpdate: (enabled) => electron.ipcRenderer.invoke('dev:installer-update:set-auto', { enabled: Boolean(enabled) }),
     onChanged: (callback) => {
       const listener = (_event, state) => callback(state);
       electron.ipcRenderer.on('dev:installer-update:changed', listener);
@@ -2668,7 +2669,7 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
   },
   // ==================== Workspace API ====================
   webLlm: {
-      list:()=>electron.ipcRenderer.invoke("web-llm:list"), saveSite:input=>electron.ipcRenderer.invoke("web-llm:save-site", input),deleteSite:siteId=>electron.ipcRenderer.invoke("web-llm:delete-site", {siteId}),setDefault:siteId=>electron.ipcRenderer.invoke("web-llm:set-default", {siteId}),test:siteId=>electron.ipcRenderer.invoke("web-llm:test", {siteId}),openLogin:siteId=>electron.ipcRenderer.invoke("web-llm:open-login", {siteId}),stopLoginWatch:siteId=>electron.ipcRenderer.invoke("web-llm:stop-login-watch", {siteId}),pick:(siteId,field)=>electron.ipcRenderer.invoke("web-llm:pick", {siteId,field}),setEnabled:input=>electron.ipcRenderer.invoke("web-llm:set-enabled", input),setSensitiveAllowlist:paths=>electron.ipcRenderer.invoke("web-llm:set-sensitive-allowlist", {paths}),refreshPresets:()=>electron.ipcRenderer.invoke("web-llm:refresh-presets"),onProgress:callback=>{const handler=(_event,data)=>callback(data);electron.ipcRenderer.on('web-llm:progress',handler);return()=>electron.ipcRenderer.removeListener('web-llm:progress',handler);}
+      list:()=>electron.ipcRenderer.invoke("web-llm:list"), saveSite:input=>electron.ipcRenderer.invoke("web-llm:save-site", input),deleteSite:siteId=>electron.ipcRenderer.invoke("web-llm:delete-site", {siteId}),setDefault:siteId=>electron.ipcRenderer.invoke("web-llm:set-default", {siteId}),test:siteId=>electron.ipcRenderer.invoke("web-llm:test", {siteId}),openLogin:siteId=>electron.ipcRenderer.invoke("web-llm:open-login", {siteId}),stopLoginWatch:siteId=>electron.ipcRenderer.invoke("web-llm:stop-login-watch", {siteId}),pick:(siteId,field)=>electron.ipcRenderer.invoke("web-llm:pick", {siteId,field}),setEnabled:input=>electron.ipcRenderer.invoke("web-llm:set-enabled", input),setSensitiveAllowlist:paths=>electron.ipcRenderer.invoke("web-llm:set-sensitive-allowlist", {paths}),refreshPresets:()=>electron.ipcRenderer.invoke("web-llm:refresh-presets"),getControls:input=>electron.ipcRenderer.invoke("web-llm:get-controls", input),setControls:input=>electron.ipcRenderer.invoke("web-llm:set-controls", input),inspectControls:input=>electron.ipcRenderer.invoke("web-llm:inspect-controls", typeof input==="string"?{siteId:input}:input),onControlsChanged:callback=>{const handler=(_event,data)=>callback(data);electron.ipcRenderer.on('web-llm:controls-changed',handler);return()=>electron.ipcRenderer.removeListener('web-llm:controls-changed',handler);},onProgress:callback=>{const handler=(_event,data)=>callback(data);electron.ipcRenderer.on('web-llm:progress',handler);return()=>electron.ipcRenderer.removeListener('web-llm:progress',handler);}
     },
     dailyBoard: {
       getDay:date=>electron.ipcRenderer.invoke("dailyBoard:get-day", date),generate:date=>electron.ipcRenderer.invoke("dailyBoard:generate", {date}),listRunDates:(from,to)=>electron.ipcRenderer.invoke("dailyBoard:list-run-dates", from,to),getSettings:()=>electron.ipcRenderer.invoke("dailyBoard:get-settings"),setSettings:settings=>electron.ipcRenderer.invoke("dailyBoard:set-settings", settings),getScheduleStatus:()=>electron.ipcRenderer.invoke("dailyBoard:get-schedule-status"),getChannelAvailability:()=>electron.ipcRenderer.invoke("dailyBoard:get-channel-availability"),export:input=>electron.ipcRenderer.invoke("dailyBoard:export", input),model:input=>electron.ipcRenderer.invoke("dailyBoard:model", input),
@@ -4251,6 +4252,8 @@ electron.contextBridge.exposeInMainWorld("development", {
     create: (params) => electron.ipcRenderer.invoke("dev:checkpoint:create", params),
     diff: (params) => electron.ipcRenderer.invoke("dev:checkpoint:diff", params),
     restore: (params) => electron.ipcRenderer.invoke("dev:checkpoint:restore", params),
+    delete: (params) => electron.ipcRenderer.invoke("dev:checkpoint:delete", params),
+    clear: (params) => electron.ipcRenderer.invoke("dev:checkpoint:clear", params),
     onUpdated: (callback) => {
       const listener = (_event, value) => callback(value);
       electron.ipcRenderer.on("dev:checkpoint:updated", listener);

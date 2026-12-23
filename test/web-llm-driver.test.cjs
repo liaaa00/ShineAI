@@ -201,7 +201,7 @@ test('patchWebLlmDriverSource and patchBrowserUaSource are applied and idempoten
   const presetsSrc = fs.readFileSync(path.join(root, 'src/main/upstream108/presets.cjs'), 'utf8');
   assert.ok(presetsSrc.includes('/* shine-web-llm-eval-retry */'));
   assert.ok(presetsSrc.includes('/* shine-web-llm-txt-guard */'));
-  assert.ok(presetsSrc.includes('/* shine-web-llm-wait-extract-v9 */'));
+  assert.ok(presetsSrc.includes('/* shine-web-llm-wait-extract-v10 */'));
   assert.equal(patchWebLlmDriverSource(presetsSrc).changed, false);
 
   const mainSrc = fs.readFileSync(path.join(root, 'src/main/index.js'), 'utf8');

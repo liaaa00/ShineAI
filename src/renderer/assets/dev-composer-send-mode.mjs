@@ -76,7 +76,7 @@ export function getSendShortcutCopy(useCtrlEnter, lang = 'zh', isMac = isMacPlat
   };
 }
 
-export function createSendModeControl(React) {
+export function createSendModeControl(React, createPortal) {
   const h = React.createElement;
 
   return function ComposerSendModeButton({ useCtrlEnter = false, onChange, language = 'zh', disabled = false }) {
@@ -110,13 +110,32 @@ export function createSendModeControl(React) {
           ev.stopPropagation();
           setOpen(false);
           btnRef.current?.focus();
+          return;
+        }
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Home' || ev.key === 'End') {
+          const items = Array.from(menuRef.current?.querySelectorAll('[role="menuitemradio"]') || []);
+          if (!items.length) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const curIdx = items.indexOf(document.activeElement);
+          let nextIdx = 0;
+          if (ev.key === 'Home') nextIdx = 0;
+          else if (ev.key === 'End') nextIdx = items.length - 1;
+          else if (ev.key === 'ArrowDown') nextIdx = curIdx >= 0 ? (curIdx + 1) % items.length : 0;
+          else nextIdx = curIdx >= 0 ? (curIdx - 1 + items.length) % items.length : items.length - 1;
+          items[nextIdx]?.focus();
         }
       };
       window.addEventListener('resize', updatePosition);
       window.addEventListener('scroll', updatePosition, true);
       document.addEventListener('mousedown', onPointerDown, true);
       document.addEventListener('keydown', onKeyDown, true);
+      const focusTimer = setTimeout(() => {
+        const activeBtn = menuRef.current?.querySelector('[role="menuitemradio"][aria-checked="true"]');
+        activeBtn?.focus?.();
+      }, 0);
       return () => {
+        clearTimeout(focusTimer);
         window.removeEventListener('resize', updatePosition);
         window.removeEventListener('scroll', updatePosition, true);
         document.removeEventListener('mousedown', onPointerDown, true);
@@ -169,6 +188,44 @@ export function createSendModeControl(React) {
       })
     );
 
+    const menuNode = open &&
+      popoverPos &&
+      h(
+        'div',
+        {
+          ref: menuRef,
+          role: 'menu',
+          'aria-label': copy.header,
+          'data-shine-composer-popover': 'send-mode',
+          className: 'shine-send-mode-menu',
+          style: popoverPos,
+        },
+        h('div', { className: 'shine-send-mode-header' }, copy.header),
+        ...copy.options.map((opt) => {
+          const active = Boolean(useCtrlEnter) === opt.value;
+          return h(
+            'button',
+            {
+              key: String(opt.value),
+              type: 'button',
+              role: 'menuitemradio',
+              'aria-checked': active ? 'true' : 'false',
+              'data-send-mode-option': opt.value ? 'ctrl-enter' : 'enter',
+              className: `shine-send-mode-item${active ? ' is-active' : ''}`,
+              onMouseDown: (e) => e.preventDefault(),
+              onClick: () => selectMode(opt.value),
+            },
+            h(
+              'span',
+              { className: 'shine-send-mode-item-text' },
+              h('span', { className: 'shine-send-mode-item-title' }, opt.title),
+              h('span', { className: 'shine-send-mode-item-desc' }, opt.desc)
+            ),
+            active ? checkIcon : h('span', { className: 'shine-send-mode-check-spacer' })
+          );
+        })
+      );
+
     return h(
       'div',
       { 'data-shine-send-mode-wrap': 'true', className: 'shine-send-mode-wrap' },
@@ -191,43 +248,9 @@ export function createSendModeControl(React) {
         h('span', { className: 'shine-send-mode-badge' }, copy.badge),
         chevronIcon
       ),
-      open &&
-        popoverPos &&
-        h(
-          'div',
-          {
-            ref: menuRef,
-            role: 'menu',
-            'aria-label': copy.header,
-            'data-shine-composer-popover': 'send-mode',
-            className: 'shine-send-mode-menu',
-            style: popoverPos,
-          },
-          h('div', { className: 'shine-send-mode-header' }, copy.header),
-          ...copy.options.map((opt) => {
-            const active = Boolean(useCtrlEnter) === opt.value;
-            return h(
-              'button',
-              {
-                key: String(opt.value),
-                type: 'button',
-                role: 'menuitemradio',
-                'aria-checked': active ? 'true' : 'false',
-                'data-send-mode-option': opt.value ? 'ctrl-enter' : 'enter',
-                className: `shine-send-mode-item${active ? ' is-active' : ''}`,
-                onMouseDown: (e) => e.preventDefault(),
-                onClick: () => selectMode(opt.value),
-              },
-              h(
-                'span',
-                { className: 'shine-send-mode-item-text' },
-                h('span', { className: 'shine-send-mode-item-title' }, opt.title),
-                h('span', { className: 'shine-send-mode-item-desc' }, opt.desc)
-              ),
-              active ? checkIcon : h('span', { className: 'shine-send-mode-check-spacer' })
-            );
-          })
-        )
+      menuNode && (typeof createPortal === 'function' && typeof document !== 'undefined' && document.body
+        ? createPortal(menuNode, document.body)
+        : menuNode)
     );
   };
 }

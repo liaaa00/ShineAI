@@ -54,19 +54,44 @@ function permissionHook(adapter, id, config) {
     // The snapshot barrier stays outside the gate: a cancelled turn must still
     // fail loudly instead of being reduced to a permission denial.
     await require('./turn-snapshot.cjs').beforeTool(id,input.tool_name);
+    // Also capture a shadow checkpoint for Claude SDK mutating tools so the File Backup UI works across adapters.
+    try {
+      const ws = sessionWorkspace(adapter, id);
+      if (ws) {
+        const turnCount = adapter.sessionManager?.getSession?.(id)?.messages?.filter?.((m) => m?.role === 'user')?.length || 0;
+        await require('./shadow-checkpoint.cjs').captureBeforeMutation({
+          sessionId: id,
+          workspaceRoot: ws,
+          turnKey: `claude:${turnCount}`,
+          toolNames: [String(input.tool_name || '')],
+        });
+      }
+    } catch {}
     // Interactive questions and plan approval keep their dedicated SDK callbacks.
     if (['AskUserQuestion','ExitPlanMode'].includes(input.tool_name)) return {continue:true};
     const policy=require('./tool-gate-policy.cjs');
     // 规则表与 SDK 的判定一起聚合（deny > ask > grant）。
-    // 全自动模式下不额外打扰：那条模式的语义就是"别问我"，规则表只在这里做兜底放行。
-    // 取向（工作区内写入放不放行）在 evaluateToolRuleWithOrientation 里，默认按工作区边界判断。
+    // 全自动模式下不额外弹 ask 确认，但宿主进程保护与系统级不可逆破坏拦截始终生效。
+    const toolInputObj = input.tool_input || {};
+    if (typeof toolInputObj.command === 'string' && toolInputObj.command.trim()) {
+      try {
+        require('./bash-command-guard.cjs').assertSafeBashCommand(toolInputObj.command);
+      } catch (guardErr) {
+        return verdict('deny', guardErr?.message || '命令被安全策略拦截');
+      }
+    }
+    const hardDeny = typeof policy.checkSystemDestructive === 'function'
+      ? policy.checkSystemDestructive(input.tool_name, toolInputObj)
+      : null;
+    if (hardDeny) return verdict('deny', hardDeny.reason);
+
     const liveMode=runtimePermission(adapter,id,config.autoAccept,config.permissionMode);
     const applyRules=liveMode!=='full_auto';
     const workspaceRoot=sessionWorkspace(adapter,id);
     const decision=await policy.evaluate(async ()=>{
-      const sdk=await check(input.tool_name,input.tool_input || {});
+      const sdk=await check(input.tool_name,toolInputObj);
       if(!applyRules) return sdk;
-      const rule=policy.evaluateToolRuleWithOrientation({toolName:input.tool_name,toolInput:input.tool_input || {},workspaceRoot});
+      const rule=policy.evaluateToolRuleWithOrientation({toolName:input.tool_name,toolInput:toolInputObj,workspaceRoot});
       return policy.aggregate([rule,sdk]);
     });
     if (decision.allow) return verdict('allow');

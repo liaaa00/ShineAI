@@ -194,6 +194,8 @@ function resolveSubagentRoleProfile(options = {}, context = {}) {
     if (!keepMcp && !canRecurse) {
       extraDisallowed.push(...MCP_EXEC_TOOLS);
     }
+    // Skip heavy in-process AgentMCPServer sidecar for OpenAI coders when no MCP/skills/recursion are needed.
+    skipOpenAiMcpBridge = !keepMcp && !keepSkills && !canRecurse;
   }
 
   const disallowedTools = uniqueMerge(existingDisallowed, extraDisallowed);

@@ -288,11 +288,9 @@ async function resolveSpawnRoute({
       : (parentPid && poolProviders.includes(parentPid) ? parentPid : poolProviders[0]);
     const ordered = [primaryPid, ...poolProviders.filter((pid) => pid !== primaryPid)];
 
-    const checked = await Promise.all(ordered.map(async (pid, idx) => ({ pid, idx, st: await checkUsable(pid) })));
-
-    // For fast-tier roles without an explicit provider/model, prefer a checked usable provider
-    // that exposes a fast-tier model (e.g. flash/mini/haiku/deepseek-chat) strictly within the pool.
-    if (modelTier === 'fast' && !explicitProvider && !cleanReqModel) {
+    const needsFastCrossCompare = modelTier === 'fast' && !explicitProvider && !cleanReqModel;
+    if (needsFastCrossCompare) {
+      const checked = await Promise.all(ordered.map(async (pid, idx) => ({ pid, idx, st: await checkUsable(pid) })));
       let bestFast = null;
       for (const entry of checked) {
         if (!entry.st.usable) continue;
@@ -318,31 +316,60 @@ async function resolveSpawnRoute({
           reason: isPrimary ? 'pool_primary_fast' : 'pool_fast_tier',
         };
       }
-    }
-
-    for (const { pid, idx, st } of checked) {
-      if (!st.usable) continue;
-      const isPrimary = idx === 0;
-      const candidateReqModel = isPrimary ? cleanReqModel : '';
-      const resolvedModel = pickModelForProvider({
-        requestedModel: candidateReqModel,
-        parentProviderId: parentPid,
-        parentModel: cleanParentModel,
-        providerId: pid,
-        providerDefaultModel: st.provider?.defaultModel,
-        providerAvailableModels: st.provider?.availableModels,
-        allowedAgentModels: pool.allowedAgentModels,
-        modelTier,
-        resolveProviderId: resolveId,
-      });
-      return {
-        ok: true,
-        providerId: pid,
-        model: resolvedModel,
-        fallbackToParent: false,
-        switchedFrom: isPrimary ? undefined : primaryPid,
-        reason: isPrimary ? 'pool_primary' : 'pool_alternate',
-      };
+      for (const { pid, idx, st } of checked) {
+        if (!st.usable) continue;
+        const isPrimary = idx === 0;
+        const candidateReqModel = isPrimary ? cleanReqModel : '';
+        const resolvedModel = pickModelForProvider({
+          requestedModel: candidateReqModel,
+          parentProviderId: parentPid,
+          parentModel: cleanParentModel,
+          providerId: pid,
+          providerDefaultModel: st.provider?.defaultModel,
+          providerAvailableModels: st.provider?.availableModels,
+          allowedAgentModels: pool.allowedAgentModels,
+          modelTier,
+          resolveProviderId: resolveId,
+        });
+        return {
+          ok: true,
+          providerId: pid,
+          model: resolvedModel,
+          fallbackToParent: false,
+          switchedFrom: isPrimary ? undefined : primaryPid,
+          reason: isPrimary ? 'pool_primary' : 'pool_alternate',
+        };
+      }
+    } else {
+      // Launch probes in parallel for fast failover, but await in priority order so a healthy
+      // primary returns immediately without waiting for slow/unreachable fallback providers.
+      const probes = ordered.map((pid) => Promise.resolve().then(() => checkUsable(pid)));
+      for (let idx = 0; idx < ordered.length; idx++) {
+        const pid = ordered[idx];
+        const st = await probes[idx];
+        if (!st.usable) continue;
+        const isPrimary = idx === 0;
+        const candidateReqModel = isPrimary ? cleanReqModel : '';
+        const resolvedModel = pickModelForProvider({
+          requestedModel: candidateReqModel,
+          parentProviderId: parentPid,
+          parentModel: cleanParentModel,
+          providerId: pid,
+          providerDefaultModel: st.provider?.defaultModel,
+          providerAvailableModels: st.provider?.availableModels,
+          allowedAgentModels: pool.allowedAgentModels,
+          modelTier,
+          resolveProviderId: resolveId,
+        });
+        return {
+          ok: true,
+          providerId: pid,
+          model: resolvedModel,
+          fallbackToParent: false,
+          switchedFrom: isPrimary ? undefined : primaryPid,
+          reason: isPrimary ? 'pool_primary' : 'pool_alternate',
+        };
+      }
     }
 
     // 3. No checked provider in the dispatch pool is usable -> fall back to main session.

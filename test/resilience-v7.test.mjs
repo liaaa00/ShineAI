@@ -145,6 +145,42 @@ test('Resilience v7 #3: Quiet multi-path ls probes (Screenshot 1) and self-heale
   assert.equal(isBenignSearchMiss(realLsErr), false);
   assert.equal(classifyOperationOutcome(realLsErr), 'failed');
 
+  // PowerShell exact replay: Shell.Application + Get-Command + Get-ChildItem ... -ErrorAction SilentlyContinue -> Exit code 1 with full stdout and zero stderr
+  const psProbe = {
+    toolUse: {
+      toolName: 'Bash',
+      toolInput: {
+        command: `$vid = 'E:\\DeskTop\\sample.mp4'; Write-Output '---TOOLS---'; Get-Command python, node -ErrorAction SilentlyContinue | Select-Object Name, Source; Get-ChildItem -Path 'C:\\Program Files', 'C:\\ProgramData' -Filter 'ffmpeg.exe' -Recurse -Depth 4 -ErrorAction SilentlyContinue | Select-Object -First 3 FullName`,
+      },
+    },
+    result: {
+      isError: true,
+      toolResult: 'Exit code 1\n大小 : 25.4 MB\n---TOOLS---\nName Source\npython.exe C:\\Python312\\python.exe\nnode.exe D:\\node.exe',
+    },
+  };
+  assert.equal(isBenignSearchMiss(psProbe), true);
+  assert.equal(classifyOperationOutcome(psProbe), 'benign_miss');
+
+  // PowerShell real error (without SilentlyContinue or with CategoryInfo / Exception / destructive pipe) MUST stay hard failure
+  const psRealErr = {
+    toolUse: { toolName: 'Bash', toolInput: { command: `Get-ChildItem 'Z:\\missing'` } },
+    result: { isError: true, toolResult: 'Exit code 1\nGet-ChildItem : Cannot find path\nCategoryInfo : ObjectNotFound' },
+  };
+  assert.equal(isBenignSearchMiss(psRealErr), false);
+  assert.equal(classifyOperationOutcome(psRealErr), 'failed');
+
+  const psDestructivePipe = {
+    toolUse: { toolName: 'Bash', toolInput: { command: `Get-ChildItem -Filter '*.tmp' -ErrorAction SilentlyContinue | Remove-Item` } },
+    result: { isError: true, toolResult: 'Exit code 1' },
+  };
+  assert.equal(isBenignSearchMiss(psDestructivePipe), false);
+  assert.equal(classifyOperationOutcome(psDestructivePipe), 'failed');
+
+  // Verify renderer v7 markers for benign badge & neutral output tone
+  const renSrc = fs.readFileSync(path.join(root, 'src/renderer/assets/index-0LVJEr5c.js'), 'utf8');
+  assert.ok(renSrc.includes('/* shine-resilience-v7-benign-badge */'));
+  assert.ok(renSrc.includes('/* shine-resilience-v7-benign-output-tone */'));
+
   // Screenshot 2 exact replay: Edit scene.js failed with not_found -> Read -> Edit scene.js succeeded with corrected old_string
   const editMiss = {
     toolUse: { toolName: 'Edit', toolInput: { file_path: 'C:\\proj\\scene.js', old_string: 'staleA', new_string: 'nextA' } },

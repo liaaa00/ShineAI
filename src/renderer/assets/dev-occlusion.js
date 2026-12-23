@@ -16,16 +16,20 @@ function hasOpaqueColor(value) {
   const rgba = v.match(/^rgba?\([^)]+[,/]\s*([\d.]+)\s*\)$/);
   return rgba ? Number.parseFloat(rgba[1]) > 0 : true;
 }
-function visible(element) {
+function visibleWithLayout(element) {
   const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
-  return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
+  const ok = rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
     rect.left < innerWidth && rect.top < innerHeight && style.display !== 'none' &&
     style.visibility === 'visible' && Number(style.opacity) > 0 && element.checkVisibility();
+  return ok ? { rect, style } : null;
+}
+function visible(element) {
+  return visibleWithLayout(element) !== null;
 }
 function isPanel(element) {
-  if (!visible(element)) return false;
-  const style = getComputedStyle(element);
-  const rect = element.getBoundingClientRect();
+  const layout = visibleWithLayout(element);
+  if (!layout) return false;
+  const { style, rect } = layout;
   if (element.parentElement === document.body && !['fixed', 'absolute'].includes(style.position)) return false;
   // Ignore full-screen dimming backdrops when an inner dialog or empty dismissal layer exists.
   if (rect.width >= innerWidth - 4 && rect.height >= innerHeight - 4 &&
@@ -208,7 +212,7 @@ function refresh() {
 }
 let scrollThrottleTimer = null;
 let lastPointerCheckAt = 0;
-const streamingBodySelector = '.wb-stream-body,.markdown-renderer__body,[data-shine-message-list],.monaco-editor';
+const streamingBodySelector = '.wb-stream-body,.markdown-renderer__body,[data-shine-transcript],[data-shine-message-list],.monaco-editor';
 const hoverCandidateSelector = '[data-workbench-goals],.cn-peek,[role="tooltip"],[data-shine-floating]';
 const ignoredRootSelector = '#dev-background,#dev-edition-banner,#shine-startup';
 const withoutDevVars = value => (value || '').replace(/--dev-(?:occlusion-(?:clip|z)|inline-(?:background|gradient))\s*:[^;]*;?/g, '').trim();
@@ -285,7 +289,7 @@ export function registerOcclusion() {
   onPointerMove = () => {
     if (document.documentElement.dataset.devMaterial !== 'on') return;
     const now = performance.now();
-    if (now - lastPointerCheckAt < 120) return;
+    if (now - lastPointerCheckAt < 220) return;
     lastPointerCheckAt = now;
     if (clipped.size > 0 || raised.size > 0 || document.querySelector(hoverCandidateSelector)) schedule();
   };

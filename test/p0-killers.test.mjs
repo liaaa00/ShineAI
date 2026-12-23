@@ -21,6 +21,7 @@ test('P0 killers patches are applied and idempotent across main and renderer', (
   assert.match(mainSrc, /shine-p0-edit-diag/);
   assert.match(mainSrc, /shine-p0-write-diag/);
   assert.match(mainSrc, /shine-p0-shadow-cp/);
+  assert.match(mainSrc, /shine-cp-v2-context/);
   assert.match(mainSrc, /shine-p0-repomap-def/);
   assert.match(renSrc, /shine-p0-checkpoints-ui/);
 });
@@ -132,12 +133,17 @@ test('P0-2 shadow-checkpoint snapshots, diffs, and restores with undoable safety
     fs.mkdirSync(path.join(ws, 'nested'), { recursive: true });
     fs.writeFileSync(path.join(ws, 'nested', 'new.js'), 'export const fresh = true;\n', 'utf8');
 
-    // Diff checkpoint
+    // Diff checkpoint (including per-file numstat details)
     const diffRes = await shadow.diffCheckpoint({ workspaceRoot: ws, checkpointId: cp1Id, userDataDir: cpDataDir });
     assert.equal(diffRes.ok, true);
     assert.ok(diffRes.modified.includes('app.js'));
     assert.ok(diffRes.deleted.includes('keep.txt'));
     assert.ok(diffRes.added.includes('nested/new.js'));
+    assert.ok(Array.isArray(diffRes.fileDetails) && diffRes.fileDetails.length === 3);
+    assert.ok(diffRes.fileDetails.some((f) => f.path === 'app.js' && f.status === 'M' && f.additions === 1 && f.deletions === 1));
+    assert.ok(diffRes.fileDetails.some((f) => f.path === 'nested/new.js' && f.status === 'A' && f.additions === 1));
+    assert.ok(diffRes.totalAdditions >= 2);
+    assert.ok(diffRes.totalDeletions >= 2);
 
     // Restore to Checkpoint 1 (with safety backup!)
     const restoreRes = await shadow.restoreCheckpoint({
@@ -180,6 +186,96 @@ test('P0-2 shadow-checkpoint snapshots, diffs, and restores with undoable safety
       toolNames: ['read_file', 'repo_map', 'grep'],
     });
     assert.equal(skipped, null);
+
+    // Target file extraction & file-aware Chinese label generation
+    const extracted = shadow.extractTargetFilesFromToolCalls([
+      {
+        name: 'apply_patch',
+        arguments: JSON.stringify({
+          patch: '*** Begin Patch\n*** Update File: src/textures.js\n*** Update File: src/particles.js\n*** Add File: src/ocean.js\n*** End Patch',
+        }),
+      },
+    ], ws);
+    assert.deepEqual(extracted, ['src/textures.js', 'src/particles.js', 'src/ocean.js']);
+    assert.equal(
+      shadow.buildAutoCheckpointLabel({ toolNames: ['apply_patch'], targetFiles: extracted }),
+      '修改 textures.js、particles.js 等 3 个文件前'
+    );
+    assert.equal(
+      shadow.buildAutoCheckpointLabel({ toolNames: ['write_file'], targetFiles: ['index.html'] }),
+      '写入 index.html 前'
+    );
+
+    // No-op deduplication + deleteCheckpoint + clearCheckpoints (preserving manual backups)
+    const manualRes = await shadow.createCheckpoint({
+      sessionId: 'sess-clean',
+      workspaceRoot: ws,
+      label: '稳定版本',
+      kind: 'manual',
+      userDataDir: cpDataDir,
+    });
+    assert.equal(manualRes.ok, true);
+
+    fs.writeFileSync(path.join(ws, 'app.js'), 'const v = 1000;\n', 'utf8');
+    const auto1 = await shadow.createCheckpoint({
+      sessionId: 'sess-clean',
+      workspaceRoot: ws,
+      toolName: 'apply_patch',
+      kind: 'auto',
+      label: '修改 app.js 前',
+      targetFiles: ['app.js'],
+      skipIfUnchanged: true,
+      userDataDir: cpDataDir,
+    });
+    assert.equal(auto1.ok, true);
+    assert.notEqual(auto1.deduplicated, true);
+
+    // Calling again with zero file changes deduplicates cleanly instead of creating a duplicate entry!
+    const autoDup = await shadow.createCheckpoint({
+      sessionId: 'sess-clean',
+      workspaceRoot: ws,
+      toolName: 'apply_patch',
+      kind: 'auto',
+      label: '修改 app.js 前',
+      targetFiles: ['app.js'],
+      skipIfUnchanged: true,
+      userDataDir: cpDataDir,
+    });
+    assert.equal(autoDup.ok, true);
+    assert.equal(autoDup.deduplicated, true);
+    assert.equal(autoDup.checkpoint.id, auto1.checkpoint.id);
+
+    // Delete single entry & clear auto entries while keeping manual backups
+    fs.writeFileSync(path.join(ws, 'app.js'), 'const v = 1001;\n', 'utf8');
+    const auto2 = await shadow.createCheckpoint({
+      sessionId: 'sess-clean',
+      workspaceRoot: ws,
+      toolName: 'edit_file',
+      kind: 'auto',
+      label: '修改 app.js 前',
+      skipIfUnchanged: true,
+      userDataDir: cpDataDir,
+    });
+    assert.equal(auto2.ok, true);
+
+    const delRes = await shadow.deleteCheckpoint({ workspaceRoot: ws, checkpointId: auto2.checkpoint.id, userDataDir: cpDataDir });
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.removedCount, 1);
+
+    const clearRes = await shadow.clearCheckpoints({
+      sessionId: 'sess-clean',
+      workspaceRoot: ws,
+      keepManual: true,
+      userDataDir: cpDataDir,
+    });
+    assert.equal(clearRes.ok, true);
+    assert.equal(clearRes.removedCount, 1);
+    const listedClean = await shadow.listCheckpoints({ sessionId: 'sess-clean', workspaceRoot: ws, userDataDir: cpDataDir });
+    assert.equal(listedClean.ok, true);
+    assert.equal(listedClean.workspaceName, 'project');
+    assert.equal(listedClean.checkpoints.length, 1);
+    assert.equal(listedClean.checkpoints[0].id, manualRes.checkpoint.id);
+    assert.equal(listedClean.checkpoints[0].kind, 'manual');
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }

@@ -51,14 +51,9 @@
 .shine-space-session-row [draggable] > div:last-child { width: 100%; }
 .shine-space-session-row .text-ui { font-size: 13px; line-height: 1.42; font-weight: 400; }
 
-/* 选中：浅蓝底 + 左侧蓝色短条 */
-.shine-space-session-row [draggable] > .absolute.w-1 {
-  top: 7px;
-  bottom: 7px;
-  height: auto;
-  width: 3px;
-  border-radius: 999px;
-  background-color: var(--color-accent-blue) !important;
+/* 选中态不再使用贴边竖条（改由统一胶囊底色 + 单颗状态圆点表达） */
+.shine-space-session-row [draggable] > .absolute.left-0 {
+  display: none !important;
 }
 .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 500; }
 
@@ -153,16 +148,15 @@ html:not([data-dev-material="on"]) [data-tour="session-list"] [data-appearance-s
   opacity: 1;
 }
 
-/* ---- 极简侧栏：柔和瓷白底、清晰选中态与克制对比度 ---- */
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] { --wbs-selected: var(--shine-bg-active-row, #eceef2); }
+/* ---- 极简侧栏：柔和瓷白底、清晰选中态与克制对比度（统一语义变量，避免硬编码色温漂移） ---- */
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) [data-tour="session-list"] { --wbs-selected: var(--ag-active-bg, var(--shine-bg-active-row, #ededf0)); }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable]:hover,
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: var(--shine-bg-hover, rgba(15, 23, 42, 0.045)) !important; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] > .absolute.w-1 { display: none; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header:hover { background-color: var(--shine-bg-hover, rgba(24, 24, 27, 0.042)) !important; }
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] { box-shadow: none !important; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 500; color: #1f2328; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: #475467; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: #1f2328; }
-:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: #667085; }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable][style*="background-color"] .text-ui { font-weight: 500; color: var(--color-text-primary); }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row .text-ui { color: var(--color-text-secondary); }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-header > button + button > div.flex-col > span:first-child { color: var(--color-text-primary); }
+:is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light) .shine-space-session-row [draggable] .ml-auto.text-tiny { color: var(--color-text-muted); }
 
 /* ---- 子 Agent 列表精简展示：去冗余前缀、弱化已完成标签、限高可滚动 ---- */
 .shine-subagent-tree {

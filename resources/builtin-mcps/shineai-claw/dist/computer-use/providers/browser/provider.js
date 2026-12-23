@@ -731,7 +731,15 @@ export class BrowserDomCdpProvider {
                 return false;
             return true;
         };
-        const selected = targets.find(matches) ??
+        const hasExplicitFilter = Boolean(queryTargetId || queryWebSocketDebuggerUrl || queryUrlIncludes || queryTitleIncludes);
+        const matched = targets.find(matches);
+        if (hasExplicitFilter && !matched) {
+            throw new CdpError('target_not_found', 'No attachable CDP page target matched the explicit target filter (refusing to fall back to an unrelated tab).', {
+                query: { targetId: queryTargetId, urlIncludes: queryUrlIncludes, titleIncludes: queryTitleIncludes },
+                availableTargets: targets.filter((t) => Boolean(t.webSocketDebuggerUrl) && !isAppOwnTargetUrl(t.url)).map((t) => ({ targetId: t.targetId, url: t.url, title: t.title })),
+            });
+        }
+        const selected = matched ??
             targets.find((target) => Boolean(target.webSocketDebuggerUrl) && !isAppOwnTargetUrl(target.url));
         if (!selected?.webSocketDebuggerUrl) {
             throw new CdpError('target_not_found', 'No attachable CDP page target matched the browser query.', { query });

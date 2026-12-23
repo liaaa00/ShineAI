@@ -5,6 +5,7 @@ const scope = 'html[data-dev-material="on"]';
 const excluded = ':not([data-appearance-surface]):not([data-shine-floating]):not([data-shine-composer-popover]):not(.shine-agent-list):not([role="menu"]):not([role="listbox"]):not([role="img"]):not([role="progressbar"]):not(.cn-dot):not(.cn-last):not(#dev-background):not(.dev-background-mask):not(.dev-background-content):not(.dev-preview-picture):not(.dev-preview-mask):not(#dev-edition-banner):not(img):not(video):not(canvas):not(svg)';
 let sheet, scheduled = false, headObserver = null, bodyObserver = null, onHeadLoad = null;
 const inline = new WeakMap();
+const sheetCache = new WeakMap();
 const mix = color => `color-mix(in srgb, ${color} calc(var(--dev-material-scale) * 100%), transparent)`;
 function matchingParen(text, start) {
   let depth = 1, quote = '';
@@ -111,8 +112,19 @@ function rebuild() {
   for (const source of document.styleSheets) {
     if (source.ownerNode === sheet || source.disabled) continue;
     try {
-      const body = renderRules(source.cssRules), media = source.media.mediaText;
-      output += media ? `@media ${media}{${body}}\n` : body;
+      const rules = source.cssRules;
+      const media = source.media.mediaText;
+      const ownerTextLen = source.ownerNode?.tagName === 'STYLE' ? (source.ownerNode.textContent?.length ?? -1) : -1;
+      const cached = sheetCache.get(source);
+      let chunk;
+      if (cached && cached.len === rules.length && cached.media === media && cached.ownerTextLen === ownerTextLen) {
+        chunk = cached.chunk;
+      } else {
+        const body = renderRules(rules);
+        chunk = media ? `@media ${media}{${body}}\n` : body;
+        sheetCache.set(source, { len: rules.length, media, ownerTextLen, chunk });
+      }
+      output += chunk;
     } catch { /* Cross-origin content cannot be inspected. */ }
   }
   if (sheet.textContent !== output) sheet.textContent = output;

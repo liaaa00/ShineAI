@@ -523,16 +523,47 @@ html:not([data-dev-material="on"]) [data-shine-desktop] [data-appearance-surface
   background: var(--color-bg-hover);
 }
 .shine-pet-trigger {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  cursor: pointer;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.shine-pet-trigger:hover,
+.shine-pet-trigger[aria-expanded="true"] {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  transform: translateY(-3px) scale(1.07);
+}
+.shine-pet-trigger:active {
+  transform: translateY(0) scale(0.96);
 }
 [data-shine-pet-avatar] {
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
+  width: 60px;
+  height: 60px;
   pointer-events: none;
+  filter: drop-shadow(0 6px 12px rgba(15, 23, 42, 0.22));
+  transition: filter 200ms ease;
+}
+.shine-pet-trigger:hover [data-shine-pet-avatar],
+.shine-pet-trigger[aria-expanded="true"] [data-shine-pet-avatar] {
+  filter: drop-shadow(0 9px 16px rgba(15, 23, 42, 0.28)) drop-shadow(0 0 8px rgba(163, 255, 18, 0.28));
+}
+html.dark [data-shine-pet-avatar] {
+  filter: drop-shadow(0 7px 14px rgba(0, 0, 0, 0.55));
+}
+html.dark .shine-pet-trigger:hover [data-shine-pet-avatar],
+html.dark .shine-pet-trigger[aria-expanded="true"] [data-shine-pet-avatar] {
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 10px rgba(163, 255, 18, 0.36));
 }
 
 /* Unified palette & quiet metadata pills: lightweight borderless surface like the v2 canvas header. */
@@ -876,13 +907,9 @@ div:has(> [data-shine-quick-open="true"]) {
   border-radius: var(--shine-radius-sm, 8px);
 }
 
-/* --- Custom Brand Iconography & Activity Rail / Title Bar Polish --- */
+/* --- Custom Brand Iconography & Activity Rail / Title Bar Polish (token-driven) --- */
 [data-shine-desktop] [data-tour="activity-bar"] button {
-  color: #5b6472;
-}
-
-.dark [data-shine-desktop] [data-tour="activity-bar"] button {
-  color: #8f98a7;
+  color: var(--color-text-secondary);
 }
 
 [data-shine-desktop] [data-tour="activity-bar"] button:hover {
@@ -905,15 +932,11 @@ div:has(> [data-shine-quick-open="true"]) {
   height: 30px;
   padding-inline: 10px;
   gap: 6px;
-  border-radius: 8px;
+  border-radius: var(--shine-r-ctrl, 8px);
   font-size: 13px;
   font-weight: 500;
-  color: #4f5968;
+  color: var(--color-text-secondary);
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-
-.dark [data-shine-desktop] [data-shine-titlebar] .shine-title-entry {
-  color: #9ba3b0;
 }
 
 [data-shine-desktop] [data-shine-titlebar] .shine-title-entry:hover {
@@ -936,16 +959,12 @@ div:has(> [data-shine-quick-open="true"]) {
 }
 
 [data-shine-desktop] [data-shine-titlebar] .shine-title-icon-hub {
-  color: #475569;
-}
-
-.dark [data-shine-desktop] [data-shine-titlebar] .shine-title-icon-hub {
-  color: #94a3b8;
+  color: var(--color-text-secondary);
 }
 
 [data-shine-desktop] [data-shine-titlebar] .shine-title-entry.is-active .shine-title-icon-hub,
 [data-shine-desktop] [data-shine-titlebar] .shine-title-icon-hub.is-active {
-  color: var(--shine-accent);
+  color: var(--color-text-primary);
 }
 
 /* --- Enhanced Split Pane ("副栏") Toggle, Divider, Empty Picker & Handoff Toolbar --- */
@@ -1395,19 +1414,13 @@ div:has(> [data-shine-quick-open="true"]) {
   }
 
   [data-shine-browser-toolbar="true"] > button[aria-label]:not([data-shine-browser-cdp-badge]) {
-    order: 1;
     height: 28px !important;
     width: 28px !important;
   }
 
   [data-shine-browser-toolbar="true"] > [data-shine-browser-form="true"] {
-    order: 1;
-    flex: 1 1 200px !important;
+    flex: 1 1 160px !important;
     min-width: 0 !important;
-  }
-
-  [data-shine-browser-toolbar="true"] > [data-shine-browser-ai-send="true"] {
-    order: 2;
   }
 
   [data-shine-browser-toolbar="true"] > button[title*="收藏"],
@@ -1416,14 +1429,11 @@ div:has(> [data-shine-quick-open="true"]) {
   [data-shine-browser-toolbar="true"] > button[title*="History"],
   [data-shine-browser-toolbar="true"] > button[title*="书签"],
   [data-shine-browser-toolbar="true"] > button[title*="Bookmarks"] {
-    order: 2;
     height: 28px !important;
     width: 28px !important;
   }
 
   [data-shine-browser-toolbar="true"] > [data-shine-browser-cdp-badge="true"] {
-    order: 2;
-    margin-left: auto;
     height: 26px !important;
     font-size: 11.5px !important;
     padding-inline: 7px !important;

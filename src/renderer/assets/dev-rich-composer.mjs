@@ -374,10 +374,25 @@ export function createRichComposerEditor(React) {
 
     React.useEffect(() => {
       if (typeof document === 'undefined') return;
-      const onSelChange = () => rememberSelectionIfInside();
+      const onSelChange = () => {
+        if (document.activeElement !== editorRef.current) return;
+        rememberSelectionIfInside();
+      };
       document.addEventListener('selectionchange', onSelChange);
       return () => document.removeEventListener('selectionchange', onSelChange);
     }, [rememberSelectionIfInside]);
+
+    const undoStackRef = React.useRef([]);
+    const redoStackRef = React.useRef([]);
+    const MAX_UNDO_ENTRIES = 60;
+    const pushUndoSnapshot = React.useCallback((textSnapshot, selStart, selEnd) => {
+      const stack = undoStackRef.current;
+      const top = stack[stack.length - 1];
+      if (top && top.value === textSnapshot) return;
+      stack.push({ value: textSnapshot, start: selStart, end: selEnd ?? selStart });
+      if (stack.length > MAX_UNDO_ENTRIES) stack.shift();
+      redoStackRef.current.length = 0;
+    }, []);
 
     const emitValue = React.useCallback((nextValue, caretStart, caretEnd) => {
       lastValueRef.current = nextValue;
@@ -395,6 +410,7 @@ export function createRichComposerEditor(React) {
     const handleRemoveChip = React.useCallback((start, end) => {
       if (disabled) return;
       const cur = String(lastValueRef.current ?? valueRef.current ?? '');
+      pushUndoSnapshot(cur, start, end);
       const before = cur.slice(0, start);
       const after = cur.slice(end);
       const trimAfter = before.endsWith(' ') && after.startsWith(' ') ? after.slice(1) : after;
@@ -406,7 +422,7 @@ export function createRichComposerEditor(React) {
         applySelection(before.length, before.length);
       }
       emitValue(next, before.length, before.length);
-    }, [disabled, applySelection, emitValue]);
+    }, [disabled, applySelection, emitValue, pushUndoSnapshot]);
 
     React.useLayoutEffect(() => {
       const el = editorRef.current;
@@ -491,7 +507,10 @@ export function createRichComposerEditor(React) {
     const handleInput = React.useCallback(e => {
       const el = editorRef.current;
       if (!el) return;
+      const prevVal = String(lastValueRef.current ?? '');
+      const prevSel = lastSelectionRef.current || { start: prevVal.length, end: prevVal.length };
       const serialized = serializeEditorDom(el);
+      if (serialized !== prevVal) pushUndoSnapshot(prevVal, prevSel.start, prevSel.end);
       lastValueRef.current = serialized;
       const sel = readSelection();
       if (typeof onChange === 'function') {
@@ -501,19 +520,39 @@ export function createRichComposerEditor(React) {
           nativeEvent: e?.nativeEvent || { isComposing: composingRef.current },
         });
       }
-    }, [onChange, readSelection]);
+    }, [onChange, readSelection, pushUndoSnapshot]);
 
     const handleKeyDownInternal = React.useCallback(e => {
       if (typeof onKeyDown === 'function') onKeyDown(e);
       if (e.defaultPrevented || disabled || composingRef.current || e.nativeEvent?.isComposing) return;
       const el = editorRef.current;
       if (!el) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+      if (mod && !e.altKey && (lowerKey === 'z' || (lowerKey === 'y' && !e.shiftKey))) {
+        const isRedo = (lowerKey === 'y' && !e.shiftKey) || (lowerKey === 'z' && e.shiftKey);
+        const srcStack = isRedo ? redoStackRef.current : undoStackRef.current;
+        const dstStack = isRedo ? undoStackRef.current : redoStackRef.current;
+        if (srcStack.length > 0) {
+          e.preventDefault();
+          const cur = serializeEditorDom(el);
+          const curSel = readSelection();
+          dstStack.push({ value: cur, start: curSel.start, end: curSel.end });
+          if (dstStack.length > MAX_UNDO_ENTRIES) dstStack.shift();
+          const entry = srcStack.pop();
+          renderTokensIntoDom(el, entry.value, handleRemoveChip);
+          applySelection(Math.min(entry.start, entry.value.length), Math.min(entry.end, entry.value.length));
+          emitValue(entry.value, Math.min(entry.start, entry.value.length), Math.min(entry.end, entry.value.length));
+          return;
+        }
+      }
       if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         // Handles both Shift+Enter and bare Enter when parent onKeyDown chose newline
         // (e.g. Ctrl+Enter send mode) instead of preventDefault()-ing to send.
         e.preventDefault();
         const { start, end } = readSelection();
         const cur = serializeEditorDom(el);
+        pushUndoSnapshot(cur, start, end);
         const next = cur.slice(0, start) + '\n' + cur.slice(end);
         renderTokensIntoDom(el, next, handleRemoveChip);
         applySelection(start + 1, start + 1);
@@ -525,6 +564,7 @@ export function createRichComposerEditor(React) {
         if (start !== end) {
           e.preventDefault();
           const cur = serializeEditorDom(el);
+          pushUndoSnapshot(cur, start, end);
           const next = cur.slice(0, start) + cur.slice(end);
           renderTokensIntoDom(el, next, handleRemoveChip);
           applySelection(start, start);
@@ -540,26 +580,28 @@ export function createRichComposerEditor(React) {
           handleRemoveChip(hit.start, hit.end);
         }
       }
-    }, [onKeyDown, disabled, readSelection, handleRemoveChip, applySelection, emitValue]);
+    }, [onKeyDown, disabled, readSelection, handleRemoveChip, applySelection, emitValue, pushUndoSnapshot]);
 
     const handlePasteInternal = React.useCallback(e => {
       if (typeof onPaste === 'function') onPaste(e);
       if (e.defaultPrevented || disabled) return;
       const items = Array.from(e.clipboardData?.items || []);
       if (items.some(i => i.type.startsWith('image/') || i.kind === 'file')) return;
-      const plain = e.clipboardData?.getData('text/plain');
-      if (typeof plain !== 'string' || !plain) return;
+      const rawPlain = e.clipboardData?.getData('text/plain');
+      if (typeof rawPlain !== 'string' || !rawPlain) return;
+      const plain = rawPlain.replace(/\r\n?/g, '\n');
       e.preventDefault();
       const el = editorRef.current;
       if (!el) return;
       const { start, end } = readSelection();
       const cur = serializeEditorDom(el);
+      pushUndoSnapshot(cur, start, end);
       const next = cur.slice(0, start) + plain + cur.slice(end);
       const caret = start + plain.length;
       renderTokensIntoDom(el, next, handleRemoveChip);
       applySelection(caret, caret);
       emitValue(next, caret, caret);
-    }, [onPaste, disabled, readSelection, handleRemoveChip, applySelection, emitValue]);
+    }, [onPaste, disabled, readSelection, handleRemoveChip, applySelection, emitValue, pushUndoSnapshot]);
 
     const handleCopyOrCut = React.useCallback(e => {
       const { start, end } = readSelection();
@@ -570,13 +612,14 @@ export function createRichComposerEditor(React) {
         e.preventDefault();
         e.clipboardData.setData('text/plain', selected);
         if (e.type === 'cut' && !disabled) {
+          pushUndoSnapshot(cur, start, end);
           const next = cur.slice(0, start) + cur.slice(end);
           renderTokensIntoDom(editorRef.current, next, handleRemoveChip);
           applySelection(start, start);
           emitValue(next, start, start);
         }
       }
-    }, [readSelection, disabled, handleRemoveChip, applySelection, emitValue]);
+    }, [readSelection, disabled, handleRemoveChip, applySelection, emitValue, pushUndoSnapshot]);
 
     const handleCompStart = React.useCallback(e => {
       composingRef.current = true;

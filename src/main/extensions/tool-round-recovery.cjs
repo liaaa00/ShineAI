@@ -245,10 +245,18 @@ class ToolRoundRecovery {
       cleared.push(key);
     }
     if (cleared.length > 0 && this.doomLoop) {
+      const isBashCallKey = (ck) => {
+        const prefix = String(ck || '').split('::')[0].toLowerCase();
+        return BASH_TOOL_NAMES.has(prefix);
+      };
       for (const ck of [...this.doomLoop.blockedCallKeys]) {
-        if (cleared.some((pk) => ck.startsWith('bash::') && pk.startsWith('bash:')) || cleared.some((pk) => pk.includes('browser_') && ck.includes('browser_'))) {
+        if (
+          cleared.some((pk) => isBashCallKey(ck) && (pk === 'bash' || pk.startsWith('bash:'))) ||
+          cleared.some((pk) => pk.includes('browser_') && ck.includes('browser_'))
+        ) {
           this.doomLoop.blockedCallKeys.delete(ck);
           this.doomLoop.warnedCallRounds.delete(ck);
+          this.doomLoop.preBlockHitsByKey?.delete(ck);
         }
       }
     }

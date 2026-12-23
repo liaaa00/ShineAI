@@ -189,3 +189,67 @@ test('check reuses verified cached installer on restart and installScript launch
   assert.doesNotMatch(script, /'\/S'/, 'installer should launch visibly instead of hidden silent mode');
   assert.match(script, /Where-Object \{ \$_\.Path -eq 'E:\\AI\\ShineAI\\ShineAI\.exe' \}/);
 });
+test('background checkAndAutoDownload silently fetches, verifies, prunes old cache, respects toggle, and hides network errors', async t => {
+  const f = await fixture(t);
+  // Seed a stale older download directory to confirm pruning keeps only the active verified package
+  const staleDir = path.join(f.directory, 'download-stale-old');
+  await fs.mkdir(staleDir, { recursive: true });
+  await fs.writeFile(path.join(staleDir, 'ShineAI-1.0.6-windows-x64-setup.exe'), 'old');
+
+  const res = await f.updater.checkAndAutoDownload({ silent: true });
+  assert.equal(res.success, true);
+  assert.equal(f.updater.getState().status, 'downloaded');
+  assert.equal(f.updater.getState().installReady, true);
+  assert.equal(f.updater.getState().latestVersion, '1.0.8');
+  assert.equal(f.launches(), 0);
+  const dirsAfter = (await fs.readdir(f.directory)).filter(name => name.startsWith('download-'));
+  assert.equal(dirsAfter.length, 1, 'stale download-* directory must be pruned after verified download');
+
+  // Subsequent offline silent check must NOT clobber the already-ready downloaded update into an error state
+  const offlineUpdater = await fixture(t, { cacheDir: f.directory }, { fetch: async () => new Response('', { status: 503 }) });
+  // Prime offlineUpdater with ready state from cache via normal check first, then go offline
+  let failNetwork = false;
+  const flaky = await fixture(t, { cacheDir: f.directory }, {
+    fetch: async (url, options) => {
+      if (failNetwork) return new Response('', { status: 503 });
+      if (url.includes('api.github.com')) return new Response(JSON.stringify([release()]));
+      if (url.endsWith('.sha256')) return new Response(`${digest}  ${release().assets[0].name}\n`);
+      return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
+    }
+  });
+  await flaky.updater.checkAndAutoDownload({ silent: true });
+  assert.equal(flaky.updater.getState().status, 'downloaded');
+  failNetwork = true;
+  const offlineTick = await flaky.updater.checkAndAutoDownload({ silent: true });
+  assert.equal(offlineTick.success, false);
+  assert.equal(flaky.updater.getState().status, 'downloaded', 'offline silent check must preserve downloaded state');
+  assert.equal(flaky.updater.getState().installReady, true);
+  assert.equal(offlineUpdater.updater.getState().status, 'idle');
+  await offlineUpdater.updater.checkAndAutoDownload({ silent: true });
+  assert.equal(offlineUpdater.updater.getState().status, 'idle', 'offline silent check from idle must stay quietly idle');
+
+  // Disabling auto-update persists across restarts and skips background downloads
+  await f.updater.setAutoUpdateEnabled(false);
+  assert.equal(f.updater.getState().autoUpdateEnabled, false);
+  const restarted = await fixture(t, { cacheDir: f.directory });
+  assert.equal(restarted.updater.getState().autoUpdateEnabled, false);
+  const skipped = await restarted.updater.checkAndAutoDownload({ silent: true });
+  assert.equal(skipped.skipped, 'disabled');
+  assert.equal(restarted.calls.length, 0);
+
+  // Unpackaged dev runtime never schedules or runs background downloads
+  const dev = await fixture(t, { packaged: false });
+  assert.equal(dev.updater.startAutoCheck({ initialDelayMs: 5, intervalMs: 0 }), false);
+  const devSkipped = await dev.updater.checkAndAutoDownload({ silent: true });
+  assert.equal(devSkipped.skipped, 'unsupported');
+  assert.equal(dev.calls.length, 0);
+
+  // Titlebar pill visibility logic
+  const { shouldShowTitlebarUpdatePill } = await import('../src/renderer/assets/dev-installer-update.mjs');
+  assert.equal(shouldShowTitlebarUpdatePill({ status: 'idle', canInstall: true, installReady: false }), false);
+  assert.equal(shouldShowTitlebarUpdatePill({ status: 'downloading', canInstall: true, installReady: false }), false);
+  assert.equal(shouldShowTitlebarUpdatePill({ status: 'downloaded', canInstall: false, installReady: true }), false);
+  assert.equal(shouldShowTitlebarUpdatePill({ status: 'downloaded', canInstall: true, installReady: true }), true);
+  assert.equal(shouldShowTitlebarUpdatePill({ status: 'error', canInstall: true, installReady: true }), true);
+  assert.equal(shouldShowTitlebarUpdatePill({ status: 'installing', canInstall: true, installReady: true }), true);
+});

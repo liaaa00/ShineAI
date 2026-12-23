@@ -42,6 +42,13 @@ export function patchP0KillersMain(source) {
       '/* shine-p0-shadow-cp */',
       'AgentLoop auto-captures shadow Git checkpoint before mutating tool batches',
     ],
+    // P0-2b: Enrich shadow checkpoint hook with genuine user-turn key and toolCalls for file-aware labels
+    [
+      '/* shine-p0-shadow-cp */try{const __wsRoot=this["toolExecutor"]?.["workspacePath"];if(__wsRoot&&Array.isArray(a0h)&&a0h.length>0){const __turnKey=String(this["contextManager"]?.["getMessages"]?.()?.filter(__m=>"user"===__m?.["role"])?.length||0);await require("./extensions/shadow-checkpoint.cjs").captureBeforeMutation({\'sessionId\':this["sessionId"],\'workspaceRoot\':__wsRoot,\'turnKey\':__turnKey,\'toolNames\':a0h.map(__tc=>__tc?.["function"]?.["name"]||\'\')});}}catch{}',
+      '/* shine-p0-shadow-cp *//* shine-cp-v2-context */try{const __wsRoot=this["toolExecutor"]?.["workspacePath"];if(__wsRoot&&Array.isArray(a0h)&&a0h.length>0){const __msgs=this["contextManager"]?.["getMessages"]?.()||[];let __uCnt=0x0,__uSig=\'\';for(const __m of __msgs){if("user"!==__m?.["role"])continue;const __raw=\'string\'===typeof __m?.["content"]?__m["content"]:Array.isArray(__m?.["content"])?__m["content"].map(__p=>\'string\'===typeof __p?__p:(__p?.["text"]||\'\')).join(\' \'):\'\';const __txt=__raw.trim();if(!__txt||/^\\[(SYSTEM|TOOL|AUTO|REMINDER)/i.test(__txt))continue;__uCnt++;__uSig=__txt.slice(0x0,0x30);}const __turnKey=__uCnt+\':\'+__uSig;await require("./extensions/shadow-checkpoint.cjs").captureBeforeMutation({\'sessionId\':this["sessionId"],\'workspaceRoot\':__wsRoot,\'turnKey\':__turnKey,\'toolNames\':a0h.map(__tc=>__tc?.["function"]?.["name"]||\'\'),\'toolCalls\':a0h.map(__tc=>({\'name\':__tc?.["function"]?.["name"]||\'\',\'arguments\':\'string\'===typeof __tc?.["function"]?.["arguments"]?__tc["function"]["arguments"].slice(0x0,0xfa0):\'\'}))});}}catch{}',
+      '/* shine-cp-v2-context */',
+      'AgentLoop passes genuine user-turn signature and toolCalls to shadow-checkpoint',
+    ],
     // P0-3a: Register `repo_map` in builtin tool list `I2e`
     [
       'const I2e=["read_file","write_file","edit_file","apply_patch",\'bash\',"glob","grep","view_image","update_plan","ask_user_question"]/* shine-view-image-list *//* shine-harness-v3-apply-patch-list */',

@@ -37,12 +37,13 @@ test('brand icons render distinct custom SVG primitives with active duotone styl
   }
 });
 
-test('pickSecondaryCandidates excludes primary, secondary, terminated, and prototype sessions while prioritizing active ones', () => {
+test('pickSecondaryCandidates excludes primary, secondary, terminated, prototype, and side-ask sessions while prioritizing active ones', () => {
   const sessions = [
     { id: 'primary', status: 'running', lastActiveAt: '2026-11-27T10:00:00Z' },
     { id: 'sec', status: 'idle', lastActiveAt: '2026-11-27T10:05:00Z' },
     { id: 'dead', status: 'terminated', lastActiveAt: '2026-11-27T10:10:00Z' },
     { id: 'proto', status: 'idle', proto: true, lastActiveAt: '2026-11-27T10:11:00Z' },
+    { id: 'side-a', status: 'idle', config: { metadata: { sideAsk: true, sideAskParentSessionId: 'primary' } }, lastActiveAt: '2026-11-27T10:15:00Z' },
     { id: 'done', status: 'completed', lastActiveAt: '2026-11-27T10:12:00Z' },
     { id: 'run', status: 'running', lastActiveAt: '2026-11-27T09:00:00Z' },
     { id: 'wait', status: 'waiting_input', lastActiveAt: '2026-11-27T09:30:00Z' },

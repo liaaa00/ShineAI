@@ -32,12 +32,13 @@ test('the in-progress turn shows every step instead of a light collapse', () => 
   );
 });
 
-test('each action renders directly without a duplicate summary or a group toggle', () => {
+test('each action renders directly without a duplicate summary or a whole-group toggle, while collapsing large search batches', () => {
   const group = bundle.slice(bundle.indexOf('const ToolOperationGroup ='),bundle.indexOf('ToolOperationGroup.displayName'));
   assert.match(group, /"data-shine-tool-flow": true/);
   assert.match(group, /"data-shine-tool-steps": true/);
-  assert.match(group, /annotatedOperations\.map\(\(operation\) => .*ToolUseCard/);
-  assert.doesNotMatch(group, /setExpanded|wb-tool-line|summaryLabel2|activeDurationSecs|"button"/);
+  assert.match(group, /groupConsecutiveSearchRuns\(annotatedOperations\)/);
+  assert.match(group, /ToolUseCard\$1/);
+  assert.doesNotMatch(group, /\bsetExpanded\b|wb-tool-line|summaryLabel2|activeDurationSecs/);
   assert.match(css, /\.wb-tool-row \.shine-tool-error\s*\{[^}]*accent-red/);
 });
 

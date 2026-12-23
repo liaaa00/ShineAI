@@ -68,7 +68,15 @@ function canonicalArgsKey(toolName, rawArgs) {
 
 function extractTargetFile(rawArgs) {
   const parsed = parseArgsSafe(rawArgs);
-  const raw = parsed?.file_path ?? parsed?.filePath ?? parsed?.path ?? '';
+  let raw = parsed?.file_path ?? parsed?.filePath ?? parsed?.path ?? '';
+  if (!raw && typeof parsed?.patch === 'string') {
+    const m = parsed.patch.match(/^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s*(.+)$/m);
+    if (m?.[1]) raw = m[1].trim();
+  }
+  if (!raw && typeof rawArgs === 'string') {
+    const m = rawArgs.match(/\*\*\*\s+(?:Add|Update|Delete)\s+File:\s*([^\r\n\\"]+)/);
+    if (m?.[1]) raw = m[1].trim();
+  }
   if (typeof raw !== 'string' || !raw.trim()) return '';
   return process.platform === 'win32'
     ? raw.trim().replace(/\\/g, '/').toLowerCase()
@@ -109,6 +117,7 @@ class DoomLoopGuard {
     this.rounds = []; // Array of { roundIndex, entries: [...] }
     this.warnedCallRounds = new Map(); // callKey -> count of distinct rounds warned
     this.blockedCallKeys = new Set();
+    this.preBlockHitsByKey = new Map();
     this.editFailStreakByFile = new Map();
     this.oscillationWarns = 0;
   }
@@ -143,6 +152,17 @@ class DoomLoopGuard {
       const isError = Boolean(item.isError);
       const callId = item.toolCall?.id || '';
 
+      if (isError && resultText.startsWith('[DOOM-LOOP GUARD] Blocked repeated identical call')) {
+        const key = canonicalArgsKey(toolName, rawArgs);
+        const hits = (this.preBlockHitsByKey.get(key) || 0) + 1;
+        this.preBlockHitsByKey.set(key, hits);
+        if (hits >= 2) {
+          shouldStop = true;
+          reason = `检测到死循环：工具 "${resolveDisplayName(toolName, rawArgs) || toolName}" 在被拦截后仍反复使用相同参数重试`;
+        }
+        continue;
+      }
+
       if (isError && (isPermissionDenialText(resultText) || isSoftFailure(resultText))) {
         continue;
       }
@@ -160,7 +180,7 @@ class DoomLoopGuard {
     }
 
     if (roundEntries.length === 0) {
-      return { hints, shouldStop: false, reason: '' };
+      return { hints, shouldStop, reason };
     }
 
     this.roundIndex += 1;
@@ -175,6 +195,9 @@ class DoomLoopGuard {
       }
       for (const k of [...this.warnedCallRounds.keys()]) {
         if (k.includes(file)) this.warnedCallRounds.delete(k);
+      }
+      for (const k of [...this.preBlockHitsByKey.keys()]) {
+        if (k.includes(file)) this.preBlockHitsByKey.delete(k);
       }
     }
 

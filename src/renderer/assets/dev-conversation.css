@@ -47,13 +47,13 @@
   margin-top: 14px !important;
 }
 
-/* 用户气泡：高辨识 18px 圆角（右下 0px 保留对话气泡辨识度）、轻微描边确保壁纸模式下也清晰 */
+/* 用户气泡：现代利落微收圆角（16px 16px 6px 16px）与克制最大宽度，壁纸模式下保持清晰轮廓 */
 [data-shine-transcript] [data-message-id] > .wb-user-bubble {
   position: relative;
-  max-width: min(80%, 640px);
-  padding: 11px 16px !important;
+  max-width: min(76%, 580px);
+  padding: 10px 15px !important;
   border: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.06));
-  border-radius: 18px 18px 0 18px;
+  border-radius: 16px 16px 6px 16px;
   background: var(--wbc-bubble, var(--shine-thread-bubble)) !important;
   color: var(--wbc-text, var(--color-text-primary));
   font-size: var(--wbr-body-size);

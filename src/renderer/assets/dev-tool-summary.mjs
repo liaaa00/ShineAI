@@ -14,6 +14,7 @@ const TOOL_SPECS = [
   { aliases: ['append_to_file', 'append-to-file', 'NotebookWrite'], category: 'file_append', group: 'modify', action: '追加内容到', noObject: '追加文件内容', fields: FILE_FIELDS },
   { aliases: ['delete_files', 'delete_file', 'delete-files', 'remove_file', 'shineai_delete_file', 'spectrai_delete_file'], category: 'file_delete', group: 'modify', action: '删除', noObject: '删除文件', fields: ['target_file', 'filePath', 'file_path', 'path', 'file'] },
   { aliases: ['list_dir', 'LS', 'list-dir', 'list_files', 'list-files', 'list_directory'], category: 'dir_list', group: 'read', action: '查看文件列表', noObject: '查看文件列表', fields: ['target_directory', 'root', 'path'] },
+  { aliases: ['repo_map', 'RepoMap', 'repo-map'], category: 'repo_map', group: 'read', action: '扫描代码结构', noObject: '扫描代码结构', fields: ['subdir', 'focus_files'] },
   { aliases: ['search_file', 'Glob', 'search-file', 'search_files', 'find', 'find_files'], category: 'file_search', group: 'search', action: '搜索文件', noObject: '搜索相关文件', fields: ['pattern', 'query', 'key', 'directory'] },
   { aliases: ['search_content', 'Grep', 'search-content', 'rg', 'search', 'search_file_content', 'RgSearchContent'], category: 'content_search', group: 'search', action: '搜索代码', noObject: '搜索相关代码', fields: ['pattern', 'query', 'key', 'directory'] },
   { aliases: ['codebase_search', 'CodebaseSearch', 'RAG_search'], category: 'codebase_search', group: 'search', action: '检索代码库', noObject: '检索代码库', fields: ['query'] },
@@ -40,12 +41,19 @@ const GROUP_VERB = { read: '查看文件', search: '定位代码', research: '�
 export const FALLBACK_SUMMARY = '处理相关步骤';
 
 const UNKNOWN = { category: 'unknown', group: 'other', action: '执行操作', noObject: '执行其他操作', fields: [] };
+const MCP_CALL_SPEC = TOOL_SPECS.find(s => s.category === 'mcp_call') || UNKNOWN;
+const TOOL_SPEC_BY_ALIAS = new Map();
+for (const spec of TOOL_SPECS) {
+  for (const alias of spec.aliases) {
+    TOOL_SPEC_BY_ALIAS.set(alias.toLowerCase(), spec);
+  }
+}
 const normalize = value => String(value || '').split('__').pop().trim().toLowerCase();
 function findSpec(toolName) {
   const name = normalize(toolName);
   if (!name) return UNKNOWN;
-  if (String(toolName).startsWith('mcp__')) return TOOL_SPECS.find(s => s.category === 'mcp_call');
-  return TOOL_SPECS.find(spec => spec.aliases.some(alias => alias.toLowerCase() === name)) || UNKNOWN;
+  if (String(toolName).startsWith('mcp__')) return MCP_CALL_SPEC;
+  return TOOL_SPEC_BY_ALIAS.get(name) || UNKNOWN;
 }
 
 export const toolCategory = name => findSpec(name).category;
@@ -119,12 +127,40 @@ function operationInput(op) {
   opInputCache.set(op, { raw, parsed });
   return parsed;
 }
+const OP_KEY_FIELDS = [
+  'file_path', 'filePath', 'path', 'target_file', 'notebook_path',
+  'command', 'cmd', 'pattern', 'query', 'url', 'server_id', 'serverName',
+  'tool_name', 'toolName', 'name', 'skill', 'directory', 'root', 'uri',
+];
 function operationInputKey(op) {
   if (!op || typeof op !== 'object') return '';
   const input = operationInput(op);
   const cached = opInputKeyCache.get(op);
   if (cached && cached.input === input) return cached.key;
-  const key = Object.keys(input).length ? JSON.stringify(input) : '';
+  const keys = Object.keys(input);
+  let key = '';
+  if (keys.length) {
+    const parts = [];
+    for (const f of OP_KEY_FIELDS) {
+      const v = input[f];
+      if (v !== undefined && v !== null && v !== '') {
+        const s = typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
+        if (s) parts.push(`${f}=${s.length > 256 ? s.slice(0, 256) : s}`);
+      }
+    }
+    if (parts.length) {
+      key = parts.join('\x1f');
+    } else {
+      // Fallback for custom small inputs without serializing huge file bodies.
+      const compact = {};
+      for (const k of keys.slice(0, 8)) {
+        const v = input[k];
+        if (typeof v === 'string') compact[k] = v.length > 256 ? v.slice(0, 256) : v;
+        else if (typeof v === 'number' || typeof v === 'boolean') compact[k] = v;
+      }
+      key = Object.keys(compact).length ? JSON.stringify(compact) : '';
+    }
+  }
   opInputKeyCache.set(op, { input, key });
   return key;
 }
@@ -182,27 +218,29 @@ function trailingShellSegment(command) {
   return '';
 }
 const SEARCH_CLI_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*(?:(?:env|command)\s+)*(?:(?:["']?(?:[^"'\\/\s]*[\\/])?)?(?:rg|grep|egrep|fgrep|ag|ack|findstr|select-string|sls)(?:\.exe)?\b|git(?:\.exe)?\s+grep\b)/i;
-const EXISTENCE_PROBE_CLI_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*(?:(?:env|command)\s+)*(?:(?:["']?(?:[^"'\\/\s]*[\\/])?)?(?:ls|which|where|stat|test|type)(?:\.exe)?\b|command\s+-v\b)/i;
-const SILENCED_STDERR_RE = /2>\s*(?:\/dev\/null|\$null|nul\b)/i;
+const EXISTENCE_PROBE_CLI_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*(?:(?:env|command)\s+)*(?:(?:["']?(?:[^"'\\/\s]*[\\/])?)?(?:ls|dir|gci|get-childitem|get-command|gcm|get-item|gi|resolve-path|test-path|which|where|stat|test|type)(?:\.exe)?\b|command\s+-v\b)/i;
+const SILENCED_STDERR_RE = /2>\s*(?:\/dev\/null|\$null|nul\b)|-(?:ErrorAction|ea)(?:\s+|:)(?:SilentlyContinue|Ignore|0)\b/i;
+const DESTRUCTIVE_PIPE_RE = /\|\s*(?:remove-item|rm|del|erase|ri|set-content|out-file|xargs)\b/i;
 const REAL_SEARCH_ERR_RE = /(?:No such file or directory|cannot find the path|not recognized|command not found|Permission denied|Access is denied|os error|regex parse error|unrecognized|unknown flag|invalid option|Exit code (?!1(?:\D|$))\d+|exited with code (?!1(?:\D|$))\d+|exit status (?!1(?:\D|$))\d+|SyntaxError|fatal:|Segmentation fault)/i;
-const REAL_PROBE_ERR_RE = /(?:not recognized|command not found|Permission denied|Access is denied|unrecognized|unknown flag|invalid option|SyntaxError|fatal:|Segmentation fault)/i;
+const REAL_PROBE_ERR_RE = /(?:not recognized|command not found|Permission denied|Access is denied|unrecognized|unknown flag|invalid option|SyntaxError|ParserError|CommandNotFoundException|CategoryInfo|FullyQualifiedErrorId|fatal:|Segmentation fault)/i;
 const EXIT_CODE_ONE_RE = /^(?:(?:Command\s+)?exited with code 1|Exit code 1(?:\s*\(no output\))?)\.?$/i;
 const EXIT_CODE_PROBE_RE = /^(?:(?:Command\s+)?exited with code [12]|Exit code [12])(?:\s*\(no output\))?\.?$/i;
 
 function isBenignExistenceProbe(command, text) {
   const cmd = String(command || '').trim();
-  if (!cmd || !SILENCED_STDERR_RE.test(cmd)) return false;
+  if (!cmd) return false;
   const tail = trailingShellSegment(cmd);
   if (!tail || !EXISTENCE_PROBE_CLI_RE.test(tail)) return false;
+  if (!SILENCED_STDERR_RE.test(tail) || DESTRUCTIVE_PIPE_RE.test(tail)) return false;
   if (REAL_PROBE_ERR_RE.test(text)) return false;
   if (!text) return true;
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   if (!lines.length) return true;
-  // First line may be "Exit code 2" (or exit line at end) followed by paths found by earlier probe segments.
+  // First line may be "Exit code 1/2" (or exit line at end) followed by paths/info found by probe segments.
   const hasProbeExit = lines.some(l => EXIT_CODE_PROBE_RE.test(l));
   const nonExitLines = lines.filter(l => !EXIT_CODE_PROBE_RE.test(l));
   if (!hasProbeExit) return false;
-  return nonExitLines.every(l => !/(?:error:|exception|cannot access|no such file)/i.test(l));
+  return nonExitLines.every(l => !/(?:error:|exception|cannot access|no such file|categoryinfo|fullyqualifiederrorid)/i.test(l));
 }
 
 /**
@@ -268,13 +306,35 @@ export function summarizeToolSegment(operations) {
   const counts = new Map();
   let failed = 0;
   let softFailed = 0;
+  // Single backward pass builds latest-success indices so recovery check stays O(N).
+  const lastOkByToolKey = new Map();
+  const lastOkEditTarget = new Map();
+  for (let i = list.length - 1; i >= 0; i--) {
+    const later = list[i];
+    if (!later || !operationHasResult(later) || operationFailed(later) || later.result?.isDelta) continue;
+    const tool = operationName(later);
+    const key = operationInputKey(later);
+    if (tool && key) {
+      const tk = `${tool}\x00${key}`;
+      if (!lastOkByToolKey.has(tk)) lastOkByToolKey.set(tk, i);
+    }
+    const editTarget = normalizedEditTarget(later);
+    if (editTarget && !lastOkEditTarget.has(editTarget)) lastOkEditTarget.set(editTarget, i);
+  }
   for (let i = 0; i < list.length; i++) {
     const op = list[i];
-    const group = findSpec(operationName(op)).group;
+    const tool = operationName(op);
+    const group = findSpec(tool).group;
     counts.set(group, (counts.get(group) || 0) + 1);
-    const outcome = classifyOperationOutcome(op, i, list);
-    if (outcome === 'failed') failed++;
-    else if (outcome === 'benign_miss' || outcome === 'recovered') softFailed++;
+    if (!operationFailed(op)) continue;
+    if (isBenignSearchMiss(op)) { softFailed++; continue; }
+    const key = operationInputKey(op);
+    const editTarget = normalizedEditTarget(op);
+    const isEditMismatch = Boolean(editTarget && EDIT_MISMATCH_RE.test(operationResultText(op)));
+    const recoveredByKey = Boolean(tool && key && (lastOkByToolKey.get(`${tool}\x00${key}`) ?? -1) > i);
+    const recoveredByEdit = Boolean(isEditMismatch && (lastOkEditTarget.get(editTarget) ?? -1) > i);
+    if (recoveredByKey || recoveredByEdit) softFailed++;
+    else failed++;
   }
   let group = 'other', best = 0;
   for (const [key, count] of counts) if (count > best) { group = key; best = count; }
@@ -473,11 +533,82 @@ export function stepLabel(tool, input, zh = true, {fileLink = false, fallback = 
     return action + (typeof target === 'string' ? ' ' + basename(target) : '');
   }
   if (category === 'web_fetch') return say('读取网页','Read web page');
-  if (category === 'file_search') return say('搜索文件','Find files');
-  if (category === 'content_search') return say('搜索文件内容','Search file contents');
+  if (category === 'file_search') {
+    const rawPat = typeof args.pattern === 'string' ? args.pattern.trim() : (typeof args.query === 'string' ? args.query.trim() : '');
+    const pat = rawPat ? (rawPat.length > 36 ? `${rawPat.slice(0, 35)}…` : rawPat) : '';
+    return pat ? `${say('搜索文件', 'Find files')} ${pat}` : say('搜索文件', 'Find files');
+  }
+  if (category === 'content_search') {
+    const rawPat = typeof args.pattern === 'string' ? args.pattern.trim() : (typeof args.query === 'string' ? args.query.trim() : '');
+    const pat = rawPat ? (rawPat.length > 32 ? `${rawPat.slice(0, 31)}…` : rawPat) : '';
+    return pat ? `${say('搜索内容', 'Search content')} ${pat}` : say('搜索文件内容', 'Search file contents');
+  }
   if (category === 'dir_list') return say('查看目录内容','List directory');
+  if (category === 'repo_map') {
+    const sub = typeof args.subdir === 'string' ? args.subdir.trim() : '';
+    return sub ? `${say('扫描代码结构', 'Scan code structure')} ${basename(sub)}` : say('扫描代码结构', 'Scan code structure');
+  }
   if (category !== 'unknown' && zh) return findSpec(name).noObject;
   return fallback || say('调用工具','Run tool');
+}
+
+/**
+ * Collapses long contiguous runs (>= minCollapse) of completed, non-failing
+ * read-only file/content searches (e.g. 33 parallel `glob` extension probes)
+ * into one expandable batch item so the conversation stays scannable.
+ */
+export function groupConsecutiveSearchRuns(operations = [], { minCollapse = 4 } = {}) {
+  const list = Array.isArray(operations) ? operations : [];
+  const items = [];
+  let i = 0;
+  while (i < list.length) {
+    const op = list[i];
+    const name = operationName(op);
+    const cat = toolCategory(name);
+    const collapsible = (cat === 'file_search' || cat === 'content_search')
+      && op?.outcomeStatus !== 'failed'
+      && Boolean(op?.result);
+    if (!collapsible) {
+      items.push({ type: 'single', operation: op });
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < list.length) {
+      const nextOp = list[j];
+      const nextCat = toolCategory(operationName(nextOp));
+      if (nextCat !== cat || nextOp?.outcomeStatus === 'failed' || !nextOp?.result) break;
+      j += 1;
+    }
+    const runLen = j - i;
+    if (runLen >= minCollapse) {
+      const run = list.slice(i, j);
+      const patterns = [];
+      const seen = new Set();
+      for (const item of run) {
+        const inp = operationInput(item);
+        const pat = typeof inp?.pattern === 'string' ? inp.pattern.trim() : (typeof inp?.query === 'string' ? inp.query.trim() : '');
+        if (pat && !seen.has(pat)) {
+          seen.add(pat);
+          if (patterns.length < 4) patterns.push(pat.length > 22 ? `${pat.slice(0, 21)}…` : pat);
+        }
+      }
+      items.push({
+        type: 'search_batch',
+        id: `search-batch-${run[0]?.id || i}`,
+        category: cat,
+        count: runLen,
+        patterns,
+        operations: run,
+      });
+    } else {
+      for (let k = i; k < j; k += 1) {
+        items.push({ type: 'single', operation: list[k] });
+      }
+    }
+    i = j;
+  }
+  return items;
 }
 
 export function stepFailureLabel(text, zh = true) {

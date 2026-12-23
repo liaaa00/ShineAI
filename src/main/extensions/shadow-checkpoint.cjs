@@ -83,7 +83,25 @@ const SHADOW_EXCLUDE_RULES = [
 ];
 
 const workspaceLocks = new Map(); // workspaceKey -> Promise chain
-const capturedTurnKeys = new Set(); // bounded turn dedupe cache
+const capturedTurnKeys = new Map(); // `${sessionId}::${turnKey}` -> timestampMs
+const lastAutoCaptureBySession = new Map(); // sessionId -> { ts, turnKey }
+const commitFilesCache = new Map(); // `${gitDir}::${headHash}` -> Map<hash, string[]>
+const AUTO_SAME_TURN_COOLDOWN_MS = 5 * 60 * 1000; // within the same long turn, snapshot at most once every 5 min
+const AUTO_MIN_INTERVAL_MS = 15 * 1000; // prevent rapid-fire burst backups across synthetic turns
+const TOOL_ACTION_LABELS = {
+  apply_patch: '批量改代码',
+  edit_file: '编辑文件',
+  Edit: '编辑文件',
+  shineai_edit_file: '编辑文件',
+  write_file: '写入文件',
+  Write: '写入文件',
+  shineai_write_file: '写入文件',
+  shineai_create_file: '新建文件',
+  shineai_delete_file: '删除文件',
+  bash: '执行命令',
+  Bash: '执行命令',
+  fileChange: '修改文件',
+};
 let configuredUserDataDir = '';
 let broadcastHook = null;
 let gitAvailableCache = undefined;
@@ -174,10 +192,15 @@ function execGit(args, options = {}) {
 }
 
 async function isGitAvailable() {
-  if (gitAvailableCache !== undefined) return gitAvailableCache;
-  const res = await execGit(['--version'], { timeout: 3000 });
-  gitAvailableCache = res.ok;
-  return gitAvailableCache;
+  if (gitAvailableCache === true) return true;
+  const res = await execGit(['--version'], { timeout: 10000 });
+  if (res.ok) {
+    gitAvailableCache = true;
+    return true;
+  }
+  // Never poison the cache on a transient timeout; only cache hard ENOENT.
+  if (res.code === 'ENOENT') gitAvailableCache = false;
+  return false;
 }
 
 function shadowGitArgs(gitDir, workspaceRoot, extraArgs) {
@@ -237,18 +260,26 @@ function readManifest(manifestPath) {
   return { version: 1, checkpoints: [] };
 }
 
-function writeManifest(manifestPath, manifest) {
+let trimPruneCounter = 0;
+
+function writeManifest(manifestPath, manifest, gitDir = '') {
+  const list = Array.isArray(manifest.checkpoints) ? manifest.checkpoints : [];
+  const evicted = list.length > MAX_CHECKPOINTS_PER_WORKSPACE;
   const trimmed = {
     version: 1,
     workspaceRoot: manifest.workspaceRoot || '',
     updatedAt: new Date().toISOString(),
-    checkpoints: Array.isArray(manifest.checkpoints)
-      ? manifest.checkpoints.slice(-MAX_CHECKPOINTS_PER_WORKSPACE)
-      : [],
+    checkpoints: list.slice(-MAX_CHECKPOINTS_PER_WORKSPACE),
   };
   const tmp = `${manifestPath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(trimmed, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, manifestPath);
+  if (evicted && gitDir) {
+    trimPruneCounter += 1;
+    if (trimPruneCounter % 10 === 0) {
+      execGit(['--git-dir', gitDir, 'gc', '--auto'], { timeout: 10000 }).catch(() => {});
+    }
+  }
 }
 
 const SKIP_SCAN_DIRS = new Set([
@@ -257,15 +288,17 @@ const SKIP_SCAN_DIRS = new Set([
 ]);
 
 async function excludeOversizedUntracked(gitDir, workspaceRoot) {
-  // Fast in-process scan (avoids spawning an extra git.exe on every checkpoint)
+  // Async in-process scan (avoids blocking the Electron main thread or spawning an extra git.exe).
+  const fsp = fs.promises;
   const oversized = [];
   const queue = [''];
   let visited = 0;
-  while (queue.length > 0 && visited < 4000) {
+  const deadline = Date.now() + 1500;
+  while (queue.length > 0 && visited < 4000 && Date.now() < deadline) {
     const relDir = queue.shift();
     const absDir = relDir ? path.join(workspaceRoot, relDir) : workspaceRoot;
     let entries;
-    try { entries = fs.readdirSync(absDir, { withFileTypes: true }); } catch { continue; }
+    try { entries = await fsp.readdir(absDir, { withFileTypes: true }); } catch { continue; }
     for (const ent of entries) {
       visited += 1;
       if (ent.isDirectory()) {
@@ -274,19 +307,20 @@ async function excludeOversizedUntracked(gitDir, workspaceRoot) {
       } else if (ent.isFile()) {
         const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
         try {
-          const st = fs.statSync(path.join(absDir, ent.name));
+          const st = await fsp.stat(path.join(absDir, ent.name));
           if (st.size > MAX_TRACKED_FILE_BYTES) oversized.push(rel);
         } catch {}
       }
+      if (visited >= 4000 || Date.now() >= deadline) break;
     }
   }
   if (oversized.length > 0) {
     const excludeFile = path.join(gitDir, 'info', 'exclude');
     let cur = '';
-    try { cur = fs.readFileSync(excludeFile, 'utf8'); } catch {}
+    try { cur = await fsp.readFile(excludeFile, 'utf8'); } catch {}
     const additions = oversized.filter((p) => !cur.includes(`\n/${p}\n`));
     if (additions.length > 0) {
-      fs.appendFileSync(excludeFile, `\n${additions.map((p) => `/${p}`).join('\n')}\n`, 'utf8');
+      await fsp.appendFile(excludeFile, `\n${additions.map((p) => `/${p}`).join('\n')}\n`, 'utf8');
     }
   }
 }
@@ -323,6 +357,297 @@ async function hasHeadCommit(gitDir) {
   return res.ok ? res.stdout.trim() : '';
 }
 
+function normalizeRelFilePath(rawPath, workspaceRoot) {
+  if (typeof rawPath !== 'string') return '';
+  const trimmed = rawPath.trim().replace(/^["'`]+|["'`]+$/g, '');
+  if (!trimmed) return '';
+  const cleaned = trimmed.replace(/\\/g, '/');
+  if (workspaceRoot) {
+    try {
+      const abs = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(workspaceRoot, trimmed);
+      const rel = path.relative(workspaceRoot, abs).replace(/\\/g, '/');
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
+    } catch {}
+  }
+  return cleaned.replace(/^\.\//, '');
+}
+
+function extractTargetFilesFromToolCalls(toolCalls = [], workspaceRoot = '') {
+  const seen = new Set();
+  const files = [];
+  const pushFile = (raw) => {
+    const norm = normalizeRelFilePath(raw, workspaceRoot);
+    if (!norm || seen.has(norm)) return;
+    seen.add(norm);
+    if (files.length < 8) files.push(norm);
+  };
+
+  for (const tc of Array.isArray(toolCalls) ? toolCalls : []) {
+    if (!tc) continue;
+    const name = String(tc.name || tc.function?.name || '').trim();
+    if (!isMutatingToolName(name)) continue;
+    const rawArgs = tc.arguments ?? tc.function?.arguments ?? tc.input ?? '';
+    let parsed = null;
+    if (rawArgs && typeof rawArgs === 'object') {
+      parsed = rawArgs;
+    } else if (typeof rawArgs === 'string' && rawArgs.trim()) {
+      try { parsed = JSON.parse(rawArgs); } catch {}
+    }
+
+    const patchText = typeof parsed?.patch === 'string'
+      ? parsed.patch
+      : (name === 'apply_patch' && typeof rawArgs === 'string' ? rawArgs : '');
+    if (patchText) {
+      const re = /^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(.+)$/gm;
+      let m;
+      while ((m = re.exec(patchText)) !== null) {
+        pushFile(m[1]);
+      }
+      // Also support Move to:
+      const moveRe = /^\*\*\*\s+Move\s+to:\s*(.+)$/gm;
+      while ((m = moveRe.exec(patchText)) !== null) {
+        pushFile(m[1]);
+      }
+    }
+
+    if (parsed && typeof parsed === 'object') {
+      for (const key of ['file_path', 'path', 'filePath', 'target_file', 'targetPath', 'filename']) {
+        if (typeof parsed[key] === 'string') pushFile(parsed[key]);
+      }
+      if (Array.isArray(parsed.files)) {
+        for (const f of parsed.files) {
+          if (typeof f === 'string') pushFile(f);
+          else if (f && typeof f.path === 'string') pushFile(f.path);
+        }
+      }
+    }
+  }
+  return files;
+}
+
+function extractCommandPreviewFromToolCalls(toolCalls = []) {
+  for (const tc of Array.isArray(toolCalls) ? toolCalls : []) {
+    const name = String(tc?.name || tc?.function?.name || '').trim();
+    if (name !== 'bash' && name !== 'Bash') continue;
+    const rawArgs = tc?.arguments ?? tc?.function?.arguments ?? tc?.input ?? '';
+    let cmd = '';
+    if (rawArgs && typeof rawArgs === 'object') {
+      cmd = String(rawArgs.command || rawArgs.cmd || '');
+    } else if (typeof rawArgs === 'string' && rawArgs.trim()) {
+      try {
+        const parsed = JSON.parse(rawArgs);
+        cmd = String(parsed?.command || parsed?.cmd || '');
+      } catch {}
+    }
+    const firstLine = cmd.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#')) || '';
+    if (!firstLine) continue;
+    // Strip leading cd ... && prefix to surface the actual action
+    const stripped = firstLine.replace(/^cd\s+[^&;]+&&\s*/i, '').trim();
+    const compact = stripped.replace(/\s+/g, ' ');
+    return compact.length > 30 ? `${compact.slice(0, 29)}…` : compact;
+  }
+  return '';
+}
+
+function buildAutoCheckpointLabel({ toolNames = [], targetFiles = [], commandPreview = '' } = {}) {
+  const mutating = (Array.isArray(toolNames) ? toolNames : []).filter(isMutatingToolName);
+  const primaryTool = mutating[0] || '';
+
+  if (Array.isArray(targetFiles) && targetFiles.length > 0) {
+    const basenames = [];
+    const seenBase = new Set();
+    for (const f of targetFiles) {
+      const b = path.basename(String(f || '').replace(/\\/g, '/'));
+      if (b && !seenBase.has(b)) {
+        seenBase.add(b);
+        basenames.push(b);
+      }
+    }
+    const verb = (primaryTool === 'write_file' || primaryTool === 'Write' || primaryTool === 'shineai_write_file' || primaryTool === 'shineai_create_file')
+      ? '写入'
+      : primaryTool === 'shineai_delete_file'
+        ? '删除'
+        : '修改';
+    if (basenames.length === 1) return `${verb} ${basenames[0]} 前`;
+    if (basenames.length === 2) return `${verb} ${basenames[0]}、${basenames[1]} 前`;
+    if (basenames.length > 2) return `${verb} ${basenames[0]}、${basenames[1]} 等 ${targetFiles.length} 个文件前`;
+  }
+
+  if ((primaryTool === 'bash' || primaryTool === 'Bash') && commandPreview) {
+    return `执行 ${commandPreview} 前`;
+  }
+
+  const action = TOOL_ACTION_LABELS[primaryTool] || '修改工作区';
+  return `${action}前`;
+}
+
+function inferCheckpointKind(cp) {
+  if (!cp) return 'auto';
+  if (cp.kind === 'manual' || cp.kind === 'auto' || cp.kind === 'safety') return cp.kind;
+  if (cp.isSafetyBackup) return 'safety';
+  if (cp.toolName) return 'auto';
+  if (/^自动(备份|快照)/.test(String(cp.label || ''))) return 'auto';
+  return 'manual';
+}
+
+async function listCommitChangedFiles(gitDir, commitHash, isFirstCommit = false) {
+  if (!gitDir || !commitHash) return [];
+  const args = isFirstCommit
+    ? ['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', commitHash]
+    : ['--git-dir', gitDir, 'diff-tree', '--no-commit-id', '--name-only', '-r', commitHash];
+  const res = await execGit(args, { timeout: 5000 });
+  if (!res.ok) return [];
+  return res.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 8);
+}
+
+async function loadCommitFilesMap(gitDir, limit = 80) {
+  const headHash = readHeadHashFast(gitDir);
+  if (!gitDir || !headHash) return new Map();
+  const cacheKey = `${gitDir}::${headHash}`;
+  const cached = commitFilesCache.get(cacheKey);
+  if (cached) return cached;
+  const map = new Map();
+  const res = await execGit(['--git-dir', gitDir, 'log', '--name-only', '--format=COMMIT:%H', '-n', String(limit)], { timeout: 6000 });
+  if (!res.ok) return map;
+  let cur = '';
+  for (const rawLine of res.stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('COMMIT:')) {
+      cur = line.slice(7).trim();
+      if (cur && !map.has(cur)) map.set(cur, []);
+      continue;
+    }
+    if (cur) {
+      const arr = map.get(cur);
+      if (arr && arr.length < 8) arr.push(line);
+    }
+  }
+  if (commitFilesCache.size > 32) {
+    const first = commitFilesCache.keys().next().value;
+    if (first !== undefined) commitFilesCache.delete(first);
+  }
+  commitFilesCache.set(cacheKey, map);
+  return map;
+}
+
+async function createCheckpointUnlocked({
+  sessionId = '',
+  normRoot,
+  label = '',
+  turnIndex = 0,
+  toolName = '',
+  messageId = '',
+  isSafetyBackup = false,
+  kind = '',
+  targetFiles = [],
+  skipIfUnchanged = false,
+  silent = false,
+  userDataDir,
+}) {
+  const { gitDir, manifestPath } = await ensureShadowRepo(normRoot, userDataDir);
+  await excludeOversizedUntracked(gitDir, normRoot);
+
+  const addRes = await execGit(shadowGitArgs(gitDir, normRoot, ['add', '-A']));
+  if (!addRes.ok) {
+    return { ok: false, error: `影子暂存失败: ${addRes.error}` };
+  }
+
+  const headHash = readHeadHashFast(gitDir);
+  let commitHash = headHash;
+  let changedCount = 0;
+  let isFirstCommit = false;
+
+  if (!headHash) {
+    isFirstCommit = true;
+    const commitRes = await execGit(
+      shadowGitArgs(gitDir, normRoot, [
+        'commit',
+        '--allow-empty',
+        '--no-gpg-sign',
+        '-m',
+        label || 'Initial checkpoint',
+      ])
+    );
+    if (!commitRes.ok) {
+      return { ok: false, error: `影子快照提交失败: ${commitRes.error}` };
+    }
+    commitHash = await hasHeadCommit(gitDir);
+  } else {
+    const commitRes = await execGit(
+      shadowGitArgs(gitDir, normRoot, [
+        'commit',
+        '--no-gpg-sign',
+        '-m',
+        label || 'Workspace checkpoint',
+      ])
+    );
+    if (commitRes.ok) {
+      commitHash = await hasHeadCommit(gitDir);
+      const m = commitRes.stdout.match(/(\d+)\s+files?\s+changed/i);
+      changedCount = m ? Number(m[1]) : 1;
+    } else {
+      const out = `${commitRes.stdout}\n${commitRes.stderr}`.toLowerCase();
+      if (!out.includes('nothing to commit') && !out.includes('nothing added to commit')) {
+        return { ok: false, error: `影子快照提交失败: ${commitRes.error}` };
+      }
+      commitHash = headHash;
+      changedCount = 0;
+    }
+  }
+
+  const manifest = readManifest(manifestPath);
+
+  // Deduplicate no-op auto-checkpoints pointing to the exact same commit state.
+  if (skipIfUnchanged && !isFirstCommit && changedCount === 0 && commitHash) {
+    const sid = String(sessionId || '');
+    for (let i = manifest.checkpoints.length - 1; i >= 0; i -= 1) {
+      const prev = manifest.checkpoints[i];
+      if (!prev) continue;
+      if (sid && prev.sessionId && prev.sessionId !== sid) continue;
+      if (prev.commitHash === commitHash) {
+        return { ok: true, checkpoint: prev, deduplicated: true };
+      }
+      break;
+    }
+  }
+
+  const cleanTargets = Array.isArray(targetFiles)
+    ? targetFiles.map((f) => normalizeRelFilePath(f, normRoot)).filter(Boolean).slice(0, 8)
+    : [];
+  const files = (isFirstCommit || changedCount > 0)
+    ? await listCommitChangedFiles(gitDir, commitHash, isFirstCommit)
+    : [];
+  const resolvedKind = kind || (isSafetyBackup ? 'safety' : (toolName ? 'auto' : 'manual'));
+
+  const id = `cp-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+  const entry = {
+    id,
+    sessionId: String(sessionId || ''),
+    commitHash,
+    createdAt: new Date().toISOString(),
+    label: String(label || (toolName ? buildAutoCheckpointLabel({ toolNames: [toolName], targetFiles: cleanTargets }) : '手动备份')).slice(0, 120),
+    kind: resolvedKind,
+    turnIndex: Number.isFinite(turnIndex) ? turnIndex : 0,
+    toolName: String(toolName || ''),
+    messageId: String(messageId || ''),
+    isSafetyBackup: Boolean(isSafetyBackup),
+    changedCount,
+    ...(cleanTargets.length > 0 ? { targetFiles: cleanTargets } : {}),
+    files,
+  };
+
+  manifest.workspaceRoot = normRoot;
+  manifest.checkpoints.push(entry);
+  writeManifest(manifestPath, manifest, gitDir);
+
+  if (!silent && typeof broadcastHook === 'function') {
+    try { broadcastHook({ sessionId: entry.sessionId, workspaceRoot: normRoot, latest: entry }); } catch {}
+  }
+
+  return { ok: true, checkpoint: entry };
+}
+
 /**
  * Captures a snapshot of `workspaceRoot` into the isolated shadow Git repo.
  */
@@ -334,6 +659,9 @@ async function createCheckpoint({
   toolName = '',
   messageId = '',
   isSafetyBackup = false,
+  kind = '',
+  targetFiles = [],
+  skipIfUnchanged = false,
   userDataDir,
 } = {}) {
   const normRoot = normalizeWorkspaceRoot(workspaceRoot);
@@ -344,93 +672,77 @@ async function createCheckpoint({
     return { ok: false, error: '系统未检测到 git，无法创建影子检查点。' };
   }
 
-  return withWorkspaceLock(workspaceHash(normRoot), async () => {
-    const { gitDir, manifestPath } = await ensureShadowRepo(normRoot, userDataDir);
-    await excludeOversizedUntracked(gitDir, normRoot);
-
-    const addRes = await execGit(shadowGitArgs(gitDir, normRoot, ['add', '-A']));
-    if (!addRes.ok) {
-      return { ok: false, error: `影子暂存失败: ${addRes.error}` };
-    }
-
-    const headHash = readHeadHashFast(gitDir);
-    let commitHash = headHash;
-    let changedCount = 0;
-
-    if (!headHash) {
-      const commitRes = await execGit(
-        shadowGitArgs(gitDir, normRoot, [
-          'commit',
-          '--allow-empty',
-          '--no-gpg-sign',
-          '-m',
-          label || 'Initial checkpoint',
-        ])
-      );
-      if (!commitRes.ok) {
-        return { ok: false, error: `影子快照提交失败: ${commitRes.error}` };
-      }
-      commitHash = await hasHeadCommit(gitDir);
-    } else {
-      const commitRes = await execGit(
-        shadowGitArgs(gitDir, normRoot, [
-          'commit',
-          '--no-gpg-sign',
-          '-m',
-          label || 'Workspace checkpoint',
-        ])
-      );
-      if (commitRes.ok) {
-        commitHash = await hasHeadCommit(gitDir);
-        const m = commitRes.stdout.match(/(\d+)\s+files?\s+changed/i);
-        changedCount = m ? Number(m[1]) : 1;
-      } else {
-        const out = `${commitRes.stdout}\n${commitRes.stderr}`.toLowerCase();
-        if (!out.includes('nothing to commit') && !out.includes('nothing added to commit')) {
-          return { ok: false, error: `影子快照提交失败: ${commitRes.error}` };
-        }
-        commitHash = headHash;
-        changedCount = 0;
-      }
-    }
-
-    const id = `cp-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
-    const entry = {
-      id,
-      sessionId: String(sessionId || ''),
-      commitHash,
-      createdAt: new Date().toISOString(),
-      label: String(label || (toolName ? `${toolName} 修改前` : '工作区快照')).slice(0, 120),
-      turnIndex: Number.isFinite(turnIndex) ? turnIndex : 0,
-      toolName: String(toolName || ''),
-      messageId: String(messageId || ''),
-      isSafetyBackup: Boolean(isSafetyBackup),
-      changedCount,
-    };
-
-    const manifest = readManifest(manifestPath);
-    manifest.workspaceRoot = normRoot;
-    manifest.checkpoints.push(entry);
-    writeManifest(manifestPath, manifest);
-
-    if (typeof broadcastHook === 'function') {
-      try { broadcastHook({ sessionId: entry.sessionId, workspaceRoot: normRoot, latest: entry }); } catch {}
-    }
-
-    return { ok: true, checkpoint: entry };
-  });
+  return withWorkspaceLock(workspaceHash(normRoot), () => createCheckpointUnlocked({
+    sessionId,
+    normRoot,
+    label,
+    turnIndex,
+    toolName,
+    messageId,
+    isSafetyBackup,
+    kind,
+    targetFiles,
+    skipIfUnchanged,
+    userDataDir,
+  }));
 }
 
 async function listCheckpoints({ sessionId = '', workspaceRoot, userDataDir } = {}) {
   const normRoot = normalizeWorkspaceRoot(workspaceRoot);
-  if (!normRoot) return { ok: true, checkpoints: [] };
-  const { manifestPath } = getShadowPaths(normRoot, userDataDir);
+  if (!normRoot) return { ok: true, checkpoints: [], workspaceRoot: '', workspaceName: '' };
+  const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
   const manifest = readManifest(manifestPath);
   const all = manifest.checkpoints || [];
   const filtered = sessionId
     ? all.filter((cp) => !cp.sessionId || cp.sessionId === sessionId)
     : all;
-  return { ok: true, checkpoints: [...filtered].reverse() };
+
+  // Lazily enrich legacy entries missing changed-file summaries in one batched git log call.
+  const needsEnrich = filtered.some((cp) => !Array.isArray(cp.files) && !Array.isArray(cp.targetFiles) && cp.commitHash);
+  let commitFilesMap = null;
+  if (needsEnrich && (await isGitAvailable())) {
+    commitFilesMap = await loadCommitFilesMap(gitDir, Math.max(60, all.length + 10));
+  }
+
+  const enriched = [...filtered].reverse().map((cp) => {
+    const kind = inferCheckpointKind(cp);
+    const files = Array.isArray(cp.files)
+      ? cp.files
+      : (commitFilesMap && cp.commitHash ? (commitFilesMap.get(cp.commitHash) || []) : []);
+    return {
+      ...cp,
+      kind,
+      ...(files.length > 0 ? { files } : {}),
+    };
+  });
+
+  return {
+    ok: true,
+    workspaceRoot: normRoot,
+    workspaceName: path.basename(normRoot),
+    checkpoints: enriched,
+  };
+}
+
+function countFileLinesSafe(absPath) {
+  try {
+    const st = fs.statSync(absPath);
+    if (!st.isFile() || st.size > 256 * 1024) return null;
+    const buf = fs.readFileSync(absPath);
+    // Treat files containing NUL bytes as binary.
+    for (let i = 0; i < Math.min(buf.length, 4096); i += 1) {
+      if (buf[i] === 0) return { binary: true, lines: null };
+    }
+    if (buf.length === 0) return { binary: false, lines: 0 };
+    let lines = 1;
+    for (let i = 0; i < buf.length; i += 1) {
+      if (buf[i] === 10) lines += 1;
+    }
+    if (buf[buf.length - 1] === 10) lines -= 1;
+    return { binary: false, lines };
+  } catch {
+    return null;
+  }
 }
 
 async function diffCheckpoint({ workspaceRoot, checkpointId, userDataDir } = {}) {
@@ -453,16 +765,34 @@ async function diffCheckpoint({ workspaceRoot, checkpointId, userDataDir } = {})
       return { ok: false, error: '未找到指定检查点。' };
     }
 
-    const diffRes = await execGit(
-      shadowGitArgs(gitDir, normRoot, ['diff', '--name-status', cp.commitHash])
-    );
-    const untrackedRes = await execGit(
-      shadowGitArgs(gitDir, normRoot, ['ls-files', '--others', '--exclude-standard'])
-    );
+    const [diffRes, numstatRes, untrackedRes] = await Promise.all([
+      execGit(shadowGitArgs(gitDir, normRoot, ['diff', '--name-status', cp.commitHash])),
+      execGit(shadowGitArgs(gitDir, normRoot, ['diff', '--numstat', cp.commitHash])),
+      execGit(shadowGitArgs(gitDir, normRoot, ['ls-files', '--others', '--exclude-standard'])),
+    ]);
+
+    const numstatByFile = new Map();
+    if (numstatRes.ok) {
+      for (const line of numstatRes.stdout.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const parts = line.split('\t');
+        if (parts.length < 3) continue;
+        const file = parts[parts.length - 1];
+        const isBinary = parts[0] === '-' || parts[1] === '-';
+        numstatByFile.set(file, {
+          additions: isBinary ? null : (Number.parseInt(parts[0], 10) || 0),
+          deletions: isBinary ? null : (Number.parseInt(parts[1], 10) || 0),
+          binary: isBinary,
+        });
+      }
+    }
 
     const modified = [];
     const added = [];
     const deleted = [];
+    const fileDetails = [];
+    let totalAdditions = 0;
+    let totalDeletions = 0;
 
     if (diffRes.ok) {
       for (const line of diffRes.stdout.split(/\r?\n/)) {
@@ -471,16 +801,47 @@ async function diffCheckpoint({ workspaceRoot, checkpointId, userDataDir } = {})
         const status = (parts[0] || '').trim();
         const file = parts[parts.length - 1];
         if (!file) continue;
-        if (status.startsWith('D')) deleted.push(file);
-        else if (status.startsWith('A')) added.push(file);
-        else modified.push(file);
+        let code = 'M';
+        if (status.startsWith('D')) {
+          deleted.push(file);
+          code = 'D';
+        } else if (status.startsWith('A')) {
+          added.push(file);
+          code = 'A';
+        } else {
+          modified.push(file);
+          code = 'M';
+        }
+        const stat = numstatByFile.get(file);
+        const additions = stat ? stat.additions : null;
+        const deletions = stat ? stat.deletions : null;
+        if (typeof additions === 'number') totalAdditions += additions;
+        if (typeof deletions === 'number') totalDeletions += deletions;
+        fileDetails.push({
+          path: file,
+          status: code,
+          additions,
+          deletions,
+          binary: Boolean(stat?.binary),
+        });
       }
     }
 
     if (untrackedRes.ok) {
       const seen = new Set([...added, ...modified]);
       for (const file of untrackedRes.stdout.split(/\r?\n/).filter(Boolean)) {
-        if (!seen.has(file)) added.push(file);
+        if (seen.has(file)) continue;
+        added.push(file);
+        const info = countFileLinesSafe(path.resolve(normRoot, file));
+        const additions = info && !info.binary ? info.lines : null;
+        if (typeof additions === 'number') totalAdditions += additions;
+        fileDetails.push({
+          path: file,
+          status: 'A',
+          additions,
+          deletions: 0,
+          binary: Boolean(info?.binary),
+        });
       }
     }
 
@@ -490,7 +851,94 @@ async function diffCheckpoint({ workspaceRoot, checkpointId, userDataDir } = {})
       modified,
       added,
       deleted,
+      fileDetails,
+      totalAdditions,
+      totalDeletions,
       totalChanged: modified.length + added.length + deleted.length,
+    };
+  });
+}
+
+async function deleteCheckpoint({ workspaceRoot, checkpointId, userDataDir } = {}) {
+  const normRoot = normalizeWorkspaceRoot(workspaceRoot);
+  if (!normRoot) {
+    return { ok: false, error: '无效的工作目录。' };
+  }
+  if (!CHECKPOINT_ID_RE.test(String(checkpointId || ''))) {
+    return { ok: false, error: '无效的检查点 ID。' };
+  }
+
+  return withWorkspaceLock(workspaceHash(normRoot), async () => {
+    const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
+    const manifest = readManifest(manifestPath);
+    const before = manifest.checkpoints.length;
+    const target = manifest.checkpoints.find((c) => c.id === checkpointId);
+    if (!target) {
+      return { ok: false, error: '未找到指定备份记录。' };
+    }
+    manifest.checkpoints = manifest.checkpoints.filter((c) => c.id !== checkpointId);
+    writeManifest(manifestPath, manifest, gitDir);
+
+    if (typeof broadcastHook === 'function') {
+      try { broadcastHook({ sessionId: target.sessionId || '', workspaceRoot: normRoot, deletedId: checkpointId }); } catch {}
+    }
+
+    return {
+      ok: true,
+      deletedId: checkpointId,
+      removedCount: before - manifest.checkpoints.length,
+      remaining: manifest.checkpoints.length,
+    };
+  });
+}
+
+async function clearCheckpoints({
+  sessionId = '',
+  workspaceRoot,
+  keepManual = true,
+  keepLatest = 0,
+  userDataDir,
+} = {}) {
+  const normRoot = normalizeWorkspaceRoot(workspaceRoot);
+  if (!normRoot) {
+    return { ok: false, error: '无效的工作目录。' };
+  }
+
+  return withWorkspaceLock(workspaceHash(normRoot), async () => {
+    const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
+    const manifest = readManifest(manifestPath);
+    const all = Array.isArray(manifest.checkpoints) ? manifest.checkpoints : [];
+    const sid = String(sessionId || '');
+    const keepN = Number.isFinite(keepLatest) && keepLatest > 0 ? Math.floor(keepLatest) : 0;
+
+    // Identify removable entries within scope (chronological order -> newest at end).
+    const removableIndexes = [];
+    for (let i = 0; i < all.length; i += 1) {
+      const cp = all[i];
+      if (!cp) continue;
+      if (sid && cp.sessionId && cp.sessionId !== sid) continue;
+      const kind = inferCheckpointKind(cp);
+      if (keepManual !== false && kind === 'manual') continue;
+      removableIndexes.push(i);
+    }
+
+    const toDropCount = Math.max(0, removableIndexes.length - keepN);
+    const dropSet = new Set(removableIndexes.slice(0, toDropCount));
+    if (dropSet.size === 0) {
+      return { ok: true, removedCount: 0, remaining: all.length };
+    }
+
+    manifest.checkpoints = all.filter((_, idx) => !dropSet.has(idx));
+    writeManifest(manifestPath, manifest, gitDir);
+
+    if (typeof broadcastHook === 'function') {
+      try { broadcastHook({ sessionId: sid, workspaceRoot: normRoot, cleared: dropSet.size }); } catch {}
+    }
+
+    return {
+      ok: true,
+      removedCount: dropSet.size,
+      remaining: manifest.checkpoints.length,
     };
   });
 }
@@ -534,38 +982,41 @@ async function restoreCheckpoint({
     return { ok: false, error: '系统未检测到 git。' };
   }
 
-  let safetyCheckpointId = null;
-  if (createSafetyBackup) {
-    const backup = await createCheckpoint({
-      sessionId,
-      workspaceRoot: normRoot,
-      label: '回滚前自动安全备份',
-      isSafetyBackup: true,
-      userDataDir,
-    });
-    if (backup.ok && backup.checkpoint) {
-      safetyCheckpointId = backup.checkpoint.id;
-    }
-  }
-
   return withWorkspaceLock(workspaceHash(normRoot), async () => {
     const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
     const manifest = readManifest(manifestPath);
+    // Resolve target checkpoint BEFORE taking safety backup so manifest trimming
+    // at MAX_CHECKPOINTS_PER_WORKSPACE can never evict the target being restored.
     const cp = (manifest.checkpoints || []).find((c) => c.id === checkpointId);
     if (!cp || !cp.commitHash) {
       return { ok: false, error: '未找到指定检查点。' };
     }
 
-    // Collect files that existed at target checkpoint
-    const targetTreeRes = await execGit(['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', '-z', cp.commitHash]);
+    let safetyCheckpointId = null;
+    if (createSafetyBackup) {
+      const backup = await createCheckpointUnlocked({
+        sessionId,
+        normRoot,
+        label: '还原前自动安全备份',
+        isSafetyBackup: true,
+        silent: true,
+        userDataDir,
+      });
+      if (backup.ok && backup.checkpoint) {
+        safetyCheckpointId = backup.checkpoint.id;
+      }
+    }
+
+    // Collect target tree files + current workspace files in parallel to minimize git spawn latency.
+    const [targetTreeRes, currentTrackedRes, currentUntrackedRes] = await Promise.all([
+      execGit(['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', '-z', cp.commitHash]),
+      execGit(shadowGitArgs(gitDir, normRoot, ['ls-files', '-z'])),
+      execGit(shadowGitArgs(gitDir, normRoot, ['ls-files', '--others', '--exclude-standard', '-z'])),
+    ]);
     if (!targetTreeRes.ok) {
       return { ok: false, error: `无法读取检查点快照树: ${targetTreeRes.error}` };
     }
     const targetFiles = new Set(targetTreeRes.stdout.split('\0').filter(Boolean));
-
-    // Collect files currently tracked in shadow HEAD + non-ignored untracked files
-    const currentTrackedRes = await execGit(shadowGitArgs(gitDir, normRoot, ['ls-files', '-z']));
-    const currentUntrackedRes = await execGit(shadowGitArgs(gitDir, normRoot, ['ls-files', '--others', '--exclude-standard', '-z']));
     const currentFiles = new Set([
       ...(currentTrackedRes.ok ? currentTrackedRes.stdout.split('\0').filter(Boolean) : []),
       ...(currentUntrackedRes.ok ? currentUntrackedRes.stdout.split('\0').filter(Boolean) : []),
@@ -623,28 +1074,80 @@ function isMutatingToolName(name) {
 
 /**
  * Called automatically by AgentLoop right before executing a batch containing any mutating tool.
- * Captures at most ONE checkpoint per `(sessionId, turnKey)` so multi-round batches stay fast.
+ * Captures at most ONE checkpoint per genuine user turn (or once every 5 minutes during a long
+ * autonomous turn), skips unchanged no-op commits, and generates a clear file-aware Chinese label.
  */
-async function captureBeforeMutation({ sessionId, workspaceRoot, turnKey, toolNames = [] } = {}) {
+async function captureBeforeMutation({
+  sessionId,
+  workspaceRoot,
+  turnKey,
+  toolNames = [],
+  toolCalls = [],
+  userDataDir,
+} = {}) {
   if (!workspaceRoot) return null;
-  const mutating = (Array.isArray(toolNames) ? toolNames : []).filter(isMutatingToolName);
+  const effectiveNames = Array.isArray(toolNames) && toolNames.length > 0
+    ? toolNames
+    : (Array.isArray(toolCalls) ? toolCalls.map((tc) => tc?.name || tc?.function?.name || '') : []);
+  const mutating = effectiveNames.filter(isMutatingToolName);
   if (mutating.length === 0) return null;
 
-  const dedupeKey = `${sessionId || 'anon'}::${turnKey || '0'}`;
-  if (capturedTurnKeys.has(dedupeKey)) return null;
-  capturedTurnKeys.add(dedupeKey);
-  if (capturedTurnKeys.size > 512) {
-    const first = capturedTurnKeys.values().next().value;
-    if (first !== undefined) capturedTurnKeys.delete(first);
+  const now = Date.now();
+  const sid = String(sessionId || 'anon');
+  const normTurnKey = String(turnKey || '0');
+  const dedupeKey = `${sid}::${normTurnKey}`;
+
+  const lastForTurn = capturedTurnKeys.get(dedupeKey);
+  if (lastForTurn && (now - lastForTurn) < AUTO_SAME_TURN_COOLDOWN_MS) {
+    return null;
+  }
+  const lastForSession = lastAutoCaptureBySession.get(sid);
+  if (lastForSession && lastForSession.turnKey === normTurnKey && (now - lastForSession.ts) < AUTO_SAME_TURN_COOLDOWN_MS) {
+    return null;
+  }
+  if (lastForSession && (now - lastForSession.ts) < AUTO_MIN_INTERVAL_MS && lastForSession.turnKey !== normTurnKey) {
+    // Allow immediate capture on a genuine new user turn, only guard sub-second bursts when turnKey looks numeric/synthetic.
+    if (/^\d+$/.test(normTurnKey) && /^\d+$/.test(lastForSession.turnKey)) {
+      return null;
+    }
   }
 
+  capturedTurnKeys.set(dedupeKey, now);
+  lastAutoCaptureBySession.set(sid, { ts: now, turnKey: normTurnKey });
+  if (capturedTurnKeys.size > 512) {
+    const first = capturedTurnKeys.keys().next().value;
+    if (first !== undefined) capturedTurnKeys.delete(first);
+  }
+  if (lastAutoCaptureBySession.size > 256) {
+    const first = lastAutoCaptureBySession.keys().next().value;
+    if (first !== undefined) lastAutoCaptureBySession.delete(first);
+  }
+
+  const targetFiles = extractTargetFilesFromToolCalls(toolCalls, normalizeWorkspaceRoot(workspaceRoot));
+  const commandPreview = extractCommandPreviewFromToolCalls(toolCalls);
+  const label = buildAutoCheckpointLabel({ toolNames: mutating, targetFiles, commandPreview });
+
   try {
-    return await createCheckpoint({
-      sessionId,
-      workspaceRoot,
-      toolName: mutating[0],
-      label: `自动快照 (${mutating[0]} 修改前)`,
-    });
+    const budgetMs = 3500;
+    let timer;
+    const result = await Promise.race([
+      createCheckpoint({
+        sessionId,
+        workspaceRoot,
+        toolName: mutating[0],
+        kind: 'auto',
+        label,
+        targetFiles,
+        skipIfUnchanged: true,
+        userDataDir,
+      }),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ ok: false, timedOut: true }), budgetMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+    clearTimeout(timer);
+    return result;
   } catch {
     return null;
   }
@@ -681,7 +1184,8 @@ function registerShadowCheckpoints({ ipcMain, BrowserWindow, config, enforceTrus
     return createCheckpoint({
       sessionId: params?.sessionId,
       workspaceRoot: params?.workspaceRoot,
-      label: params?.label || '手动快照',
+      label: String(params?.label || '').trim() || '手动备份',
+      kind: 'manual',
       userDataDir: configuredUserDataDir,
     });
   });
@@ -705,6 +1209,26 @@ function registerShadowCheckpoints({ ipcMain, BrowserWindow, config, enforceTrus
       userDataDir: configuredUserDataDir,
     });
   });
+
+  ipcMain.handle('dev:checkpoint:delete', async (event, params = {}) => {
+    guard(event);
+    return deleteCheckpoint({
+      workspaceRoot: params?.workspaceRoot,
+      checkpointId: params?.checkpointId,
+      userDataDir: configuredUserDataDir,
+    });
+  });
+
+  ipcMain.handle('dev:checkpoint:clear', async (event, params = {}) => {
+    guard(event);
+    return clearCheckpoints({
+      sessionId: params?.sessionId,
+      workspaceRoot: params?.workspaceRoot,
+      keepManual: params?.keepManual !== false,
+      keepLatest: params?.keepLatest,
+      userDataDir: configuredUserDataDir,
+    });
+  });
 }
 
 module.exports = {
@@ -712,10 +1236,14 @@ module.exports = {
   getCheckpointsRoot,
   normalizeWorkspaceRoot,
   isMutatingToolName,
+  extractTargetFilesFromToolCalls,
+  buildAutoCheckpointLabel,
   createCheckpoint,
   listCheckpoints,
   diffCheckpoint,
   restoreCheckpoint,
+  deleteCheckpoint,
+  clearCheckpoints,
   captureBeforeMutation,
   registerShadowCheckpoints,
 };

@@ -146,6 +146,7 @@ class ClaudeSseRepairProxy {
   constructor(options = {}) {
     this.logger = options.logger || console;
     this.keepaliveMs = Number.isFinite(options.keepaliveMs) ? options.keepaliveMs : 10000;
+    this.upstreamIdleTimeoutMs = Number.isFinite(options.upstreamIdleTimeoutMs) ? options.upstreamIdleTimeoutMs : 180000;
     this.homeDir = options.homeDir !== undefined ? options.homeDir : os.homedir();
     this.processEnv = options.processEnv !== undefined ? options.processEnv : process.env;
     this.server = null;
@@ -376,9 +377,16 @@ class ClaudeSseRepairProxy {
           delete passthroughHeaders['transfer-encoding'];
           delete passthroughHeaders['connection'];
           res.writeHead(upRes.statusCode || 200, passthroughHeaders);
+          let passthroughEnded = false;
+          upRes.on('end', () => { passthroughEnded = true; });
           upRes.on('error', (err) => {
             this.logger?.warn?.(`[ClaudeSseProxy] Upstream passthrough error: ${err?.message || err}`);
-            if (!res.writableEnded) res.end();
+            if (!res.destroyed) res.destroy(err);
+          });
+          upRes.on('close', () => {
+            if (!passthroughEnded && !upRes.complete && !res.writableEnded && !res.destroyed) {
+              res.destroy(new Error('Upstream passthrough closed prematurely'));
+            }
           });
           upRes.pipe(res);
           return;
@@ -425,12 +433,42 @@ class ClaudeSseRepairProxy {
         const decoder = new TextDecoder();
         let textBuffer = '';
         let lastWriteAt = Date.now();
+        let lastUpstreamDataAt = Date.now();
+        let upstreamEndedCleanly = false;
+        let failedDownstream = false;
         let keepaliveTimer = null;
+        let idleTimer = null;
+
+        const clearTimers = () => {
+          if (keepaliveTimer) {
+            clearInterval(keepaliveTimer);
+            keepaliveTimer = null;
+          }
+          if (idleTimer) {
+            clearInterval(idleTimer);
+            idleTimer = null;
+          }
+        };
+
+        const abortDownstream = (err) => {
+          if (failedDownstream || res.writableEnded || res.destroyed) return;
+          failedDownstream = true;
+          clearTimers();
+          res.removeListener('close', onClientClose);
+          if (sourceStream !== upRes) {
+            try { sourceStream.destroy(); } catch {}
+          }
+          try { upRes.destroy(); } catch {}
+          try { upReq.destroy(); } catch {}
+          // Destroy downstream socket instead of calling res.end() cleanly so the
+          // Claude SDK detects the truncated stream and triggers its retry handler.
+          res.destroy(err instanceof Error ? err : new Error(String(err || 'Upstream SSE connection interrupted')));
+        };
 
         if (this.keepaliveMs > 0) {
           keepaliveTimer = setInterval(() => {
             if (res.writableEnded || res.destroyed) {
-              clearInterval(keepaliveTimer);
+              clearTimers();
               return;
             }
             if (repairer.hasOpenBufferedToolBlock() && Date.now() - lastWriteAt >= this.keepaliveMs) {
@@ -441,12 +479,21 @@ class ClaudeSseRepairProxy {
           if (typeof keepaliveTimer.unref === 'function') keepaliveTimer.unref();
         }
 
-        const clearKeepalive = () => {
-          if (keepaliveTimer) {
-            clearInterval(keepaliveTimer);
-            keepaliveTimer = null;
-          }
-        };
+        if (this.upstreamIdleTimeoutMs > 0) {
+          const checkEvery = Math.max(250, Math.min(15000, Math.floor(this.upstreamIdleTimeoutMs / 3)));
+          idleTimer = setInterval(() => {
+            if (res.writableEnded || res.destroyed || upstreamEndedCleanly) {
+              clearTimers();
+              return;
+            }
+            if (Date.now() - lastUpstreamDataAt >= this.upstreamIdleTimeoutMs) {
+              const timeoutErr = new Error(`Upstream SSE stream idle timeout after ${this.upstreamIdleTimeoutMs}ms`);
+              this.logger?.warn?.(`[ClaudeSseProxy] ${timeoutErr.message}`);
+              abortDownstream(timeoutErr);
+            }
+          }, checkEvery);
+          if (typeof idleTimer.unref === 'function') idleTimer.unref();
+        }
 
         const emitText = (txt) => {
           if (!txt || res.writableEnded || res.destroyed) return;
@@ -477,7 +524,7 @@ class ClaudeSseRepairProxy {
 
         const onClientClose = () => {
           if (!res.writableEnded) {
-            clearKeepalive();
+            clearTimers();
             if (sourceStream !== upRes) {
               try { sourceStream.destroy(); } catch {}
             }
@@ -487,11 +534,21 @@ class ClaudeSseRepairProxy {
         res.once('close', onClientClose);
 
         sourceStream.on('data', (chunk) => {
+          lastUpstreamDataAt = Date.now();
           textBuffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
           drain();
         });
         sourceStream.on('end', () => {
-          clearKeepalive();
+          clearTimers();
+          if (failedDownstream) return;
+          // If the underlying HTTP response aborted mid-stream before EOF, never
+          // flush truncated buffered tool blocks as a clean end of stream.
+          if (upRes.aborted || upRes.complete === false) {
+            this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE stream ended prematurely (incomplete HTTP response)');
+            abortDownstream(new Error('Upstream SSE stream ended prematurely'));
+            return;
+          }
+          upstreamEndedCleanly = true;
           res.removeListener('close', onClientClose);
           textBuffer += decoder.decode().replace(/\r\n/g, '\n');
           drain();
@@ -500,17 +557,33 @@ class ClaudeSseRepairProxy {
           if (!res.writableEnded) res.end();
         });
         sourceStream.on('error', (err) => {
-          clearKeepalive();
-          res.removeListener('close', onClientClose);
           this.logger?.warn?.(`[ClaudeSseProxy] Upstream SSE stream error: ${err?.message || err}`);
-          if (!res.writableEnded) res.end();
+          abortDownstream(err);
+        });
+        upRes.on('aborted', () => {
+          if (!upstreamEndedCleanly) {
+            this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE response aborted before EOF');
+            abortDownstream(new Error('Upstream SSE response aborted'));
+          }
+        });
+        upRes.on('close', () => {
+          if (!upstreamEndedCleanly && !upRes.complete) {
+            this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE response closed prematurely');
+            abortDownstream(new Error('Upstream SSE response closed prematurely'));
+          }
         });
       }
     );
 
+    if (this.upstreamIdleTimeoutMs > 0) {
+      upReq.setTimeout(this.upstreamIdleTimeoutMs, () => {
+        upReq.destroy(new Error(`Upstream relay request timed out after ${this.upstreamIdleTimeoutMs}ms`));
+      });
+    }
+
     upReq.on('error', (err) => {
       if (res.headersSent) {
-        if (!res.writableEnded) res.end();
+        if (!res.writableEnded && !res.destroyed) res.destroy(err);
         return;
       }
       res.writeHead(502, { 'content-type': 'application/json' });

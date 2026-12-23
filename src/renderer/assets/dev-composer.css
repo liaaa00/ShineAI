@@ -210,10 +210,10 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
 
 [data-shine-composer] [data-composer-toolbar] {
   flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-end;
+  gap: 6px;
   margin-bottom: 0;
-  padding: 6px 0 0;
+  padding: 8px 0 0;
   min-width: 0;
   max-width: 100%;
 }
@@ -221,24 +221,27 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
 [data-composer-toolbar] [data-composer-tools] {
   display: flex;
   flex: 1 1 0%;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  gap: 2px;
+  overflow: visible;
+  gap: 1px;
+  row-gap: 4px;
+  margin-left: -4px;
+  padding-bottom: 2px;
 }
 
 /* Icon-only attach button keeps the single-row toolbar compact and scannable. */
 [data-composer-toolbar] button[data-testid="composer-attach-file"] {
   box-sizing: border-box;
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
   padding: 0;
   justify-content: center;
   border: 1px solid transparent !important;
-  border-radius: 8px;
+  border-radius: 7px;
   background-color: transparent !important;
   color: var(--color-text-secondary) !important;
   transition: background-color 120ms ease, color 120ms ease;
@@ -255,11 +258,11 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
   button[class*="rounded-lg"][class*="text-caption"]:not([data-dir-access]):not([data-shine-session-mode-menu]):not([aria-label^="记忆"]):not([aria-label^="Memory"])
 ):not([class*="accent-red"]) {
   box-sizing: border-box;
-  height: 28px;
-  min-height: 28px;
-  padding: 0 7px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 5px;
   border: 1px solid transparent !important;
-  border-radius: 8px;
+  border-radius: 7px;
   background-color: transparent !important;
   color: var(--color-text-secondary) !important;
   font-size: 12px;
@@ -270,10 +273,10 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
 /* Anchored soft pill for active model switcher in crisp sans-serif. */
 [data-composer-toolbar] [data-composer-tools] button[data-shine-model-menu] {
   font-family: var(--shine-font-sans) !important;
-  font-size: 12.5px;
-  font-weight: 550;
-  padding: 0 8px;
-  max-width: 175px;
+  font-size: 12px;
+  font-weight: 540;
+  padding: 0 7px;
+  max-width: 152px;
   background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent) !important;
   color: var(--color-text-primary) !important;
 }
@@ -295,14 +298,15 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
   box-sizing: border-box;
   height: 26px;
   min-height: 26px;
-  padding: 0 6px;
+  padding: 0 5.5px;
+  gap: 3.5px;
   border: 1px solid transparent !important;
   border-radius: 7px;
   background-color: transparent !important;
   color: var(--color-text-muted) !important;
   font-size: 11.5px;
-  font-weight: 450;
-  opacity: 0.62;
+  font-weight: 480;
+  opacity: 0.72;
   transition: opacity 140ms ease, background-color 120ms ease, color 120ms ease;
 }
 
@@ -364,16 +368,16 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
 }
 
 /* Keep the '+' trigger visually balanced with the ghost toolbar row. */
-[data-composer-toolbar] [data-composer-tools] > div:first-child > button.w-7.h-7 {
-  width: 28px;
-  height: 28px;
+[data-composer-toolbar] [data-composer-tools] > div:first-of-type > button.w-7.h-7 {
+  width: 26px;
+  height: 26px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 7px;
   color: var(--color-text-secondary);
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-[data-composer-toolbar] [data-composer-tools] > div:first-child > button.w-7.h-7:hover:not(:disabled) {
+[data-composer-toolbar] [data-composer-tools] > div:first-of-type > button.w-7.h-7:hover:not(:disabled) {
   background-color: var(--shine-bg-hover, var(--color-bg-hover));
   color: var(--color-text-primary);
 }
@@ -768,12 +772,12 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
 [data-shine-composer] [data-shine-collaboration-chip] {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 26px;
-  padding: 0 7px;
+  padding: 0 5.5px;
   border-radius: 7px;
   font-size: 11.5px;
-  font-weight: 450;
+  font-weight: 480;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
@@ -781,7 +785,7 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
   border: 1px solid transparent;
   background: transparent;
   color: var(--color-text-muted);
-  opacity: 0.62;
+  opacity: 0.72;
   transition: opacity 140ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
@@ -835,9 +839,9 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  height: 28px;
-  min-width: 28px;
-  padding: 0 6px !important;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 4px !important;
   border-radius: 9999px;
   border: 1px solid transparent;
   background: transparent;
@@ -885,9 +889,9 @@ button.shine-inline-pill--bubble.shine-inline-pill--image:hover {
 .shine-send-mode-menu {
   padding: 6px;
   border-radius: 12px;
-  border: 1px solid var(--shine-border-popover, var(--color-border));
-  background: var(--shine-bg-elevated, var(--color-bg-secondary));
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  border: 1px solid var(--shine-border-subtle, var(--color-border));
+  background: var(--shine-bg-surface, var(--color-bg-secondary));
+  box-shadow: var(--shine-shadow-popover, 0 10px 28px rgba(15, 23, 42, 0.14));
 }
 
 .dark .shine-send-mode-menu {

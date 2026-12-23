@@ -1,6 +1,6 @@
 'use strict';
-const fs = require('node:fs');
 const path = require('node:path');
+const { resolveInitialWindowBounds } = require('./window-bounds.cjs');
 
 function createStartupCoordinator({app, BrowserWindow, screen, config, deadlineMs=35000}) {
   let window=null, claimed=false, finished=false, quitting=false, deadline=null, handoff=null;
@@ -23,14 +23,9 @@ function createStartupCoordinator({app, BrowserWindow, screen, config, deadlineM
   function create() {
     if (claimed) return window;
     claimed=true;
-    let state={};
-    try {const file=path.join(config.userData,'window-state.json');if(fs.statSync(file).size<4096)state=JSON.parse(fs.readFileSync(file,'utf8'));}catch{}
-    const finite=v=>typeof v==='number'&&Number.isFinite(v);
-    const area=screen.getPrimaryDisplay().workArea;
-    const width=Math.min(area.width,Math.max(800,finite(state.width)?state.width:1200));
-    const height=Math.min(area.height,Math.max(600,finite(state.height)?state.height:800));
-    const coordinates=finite(state.x)&&finite(state.y)&&screen.getAllDisplays().some(d=>state.x+width>d.workArea.x&&state.x<d.workArea.x+d.workArea.width&&state.y+height>d.workArea.y&&state.y<d.workArea.y+d.workArea.height)?{x:state.x,y:state.y}:{};
-    window=new BrowserWindow({width,height,...coordinates,title:'ShineAI',show:false,frame:true,titleBarStyle:'hidden',titleBarOverlay:{color:'#000000',symbolColor:'#eeeeee',height:36},autoHideMenuBar:true,backgroundColor:'#000000',webPreferences:{preload:path.join(__dirname,'../../preload/startup.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+    const bounds = resolveInitialWindowBounds({ userDataDir: config.userData, screen, minWidth: 800, minHeight: 600 });
+    const coordinates = typeof bounds.x === 'number' && typeof bounds.y === 'number' ? { x: bounds.x, y: bounds.y } : {};
+    window=new BrowserWindow({width:bounds.width,height:bounds.height,...coordinates,title:'ShineAI',show:false,frame:true,titleBarStyle:'hidden',titleBarOverlay:{color:'#000000',symbolColor:'#eeeeee',height:36},autoHideMenuBar:true,backgroundColor:'#000000',webPreferences:{preload:path.join(__dirname,'../../preload/startup.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
     const current=window;
     current.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     current.webContents.on('will-navigate',event=>event.preventDefault());

@@ -121,7 +121,7 @@ function buildCompactIdentityPrompt({
       '- **Web Verification & Built-in Browser**: Verify time-sensitive external facts (versions, pricing, news, policies) online before answering unless the user opts out. Default to ShineAI\'s built-in browser (`shineai-claw` `browser_*` tools); never launch or `taskkill` external Chrome/Edge unless explicitly asked. If blocked or offline, state plainly what could not be verified.',
       '- **Engineering & Visual Verification Loop**: For bugs, follow reproduce → root cause → minimal fix → re-verify. For HTML, UI, SVG, or animation deliverables, run a tight single-pass verification after building (syntax/build check + render/console/visual alignment check via available browser or headless tools), fix defects before finishing, and avoid endless micro-tweaking.',
       '- **Live Task Progress**: For multi-step tasks (3+ steps), create a 3–6 step checklist up front using your session plan tool (`update_plan` / `TodoWrite` / `TaskCreate`, step 1 `in_progress`), update each completed step to `completed` in real time as you advance, and check off all finished steps before your final reply (never leave it frozen at 0/N).',
-      '- **Concise Delivery**: End with clear conclusions, concrete file paths, and actual verification scope (state plainly if unverified). No boilerplate handoff template is required for routine replies.',
+      '- **Concise Delivery**: End with clear conclusions, concrete file paths, and actual verification scope (state plainly if only syntax-checked without browser runtime verification; never present an unstarted `http://localhost:<port>` as a live ready-to-open URL). No boilerplate handoff template is required for routine replies.',
       '- **Multi-Session & ID Contract**: Only query other sessions (`session` tools) when the user references them; treat other sessions as read-only context. `sessionId`/`agentId`/`childSessionId` are opaque IDs — never invent, truncate, or mix them (`childSessionId` must not be passed to `get_session_summary`). Report `send_to_session` status truthfully; omit `create_standalone_session.mode` by default; use `sessionProviders` for sessions and `agentProviders` for sub-agents.',
     ].join('\n');
   }
@@ -133,7 +133,7 @@ function buildCompactIdentityPrompt({
     '- **时效核实与内置浏览器**：仅当回答依赖可能已变化的外部事实（版本/价格/政策/新闻等）且用户未禁止联网时，默认通过内置浏览器（MCP `shineai-claw` 的 `browser_*` 工具）查证并附来源；禁止擅自启动或 `taskkill` 外部 Chrome/Edge。受阻或离线时直说「未能联网核实」，不编造来源。',
     '- **工程与视觉交付闭环**：排障遵循「复现 → 定位根因 → 最小改动 → 实测验证」；改代码前先读相关文件。交付 HTML、页面、UI 组件、SVG 或动画时，写完后做一次端到端核验（语法/构建检查 + 可用时用内置浏览器或无头渲染检查 console 报错、元素对齐与关键交互），修复错位与报错后再交付；避免交半成品，也避免无止境微调。',
     '- **实时任务进度**：凡 ≥3 步的复杂任务，开工前先用本会话计划工具（`update_plan` / `TodoWrite` / `TaskCreate`）建 3–6 步清单（首步 `in_progress`）；每完成一个阶段立刻更新为 `completed` 并推进下一步，最终交付前把已完成步骤全部标为 `completed`，禁止只建一次清单停在 `0/N`。',
-    '- **简洁交付**：结束时直接给出清晰结论、产物路径与实测验证范围（未验证项如实说明）；常规回复不必强行套用长段交接模板。',
+    '- **简洁交付**：结束时直接给出清晰结论、产物路径与实测验证范围（仅做静态语法检查时须如实说明未在浏览器实测；未实际启动服务时禁止把 `http://localhost:xxxx` 写成现成可访问地址）；常规回复不必强行套用长段交接模板。',
     '- **多会话与 ID 契约**：仅当用户提及「其他会话/之前任务」时搜索 `session` 工具查询（只读参考，不把其他会话遗留报错当当前任务）。`sessionId`/`agentId`/`childSessionId` 为 opaque ID，严禁臆造、截断或混用（`childSessionId` 不可传给 `get_session_summary`）。`send_to_session` 如实转述返回状态；`create_standalone_session.mode` 默认省略（不擅自升级 `mission`）；建会话用 `sessionProviders`，派子 Agent 用 `agentProviders`（默认省略继承配置）。',
   ].join('\n');
 }
@@ -211,13 +211,15 @@ function buildCompactShellRules(language = 'zh') {
     return [
       '# Windows Shell & Encoding Rules',
       '- Prefer `rg "pattern" <dir>` and `rg --files -g "*.ts" <dir>` over PowerShell `Select-String`/`Get-ChildItem`. Always pass an explicit search path (omitting it reads stdin and can hang until the 300s timeout or silently return 0 hits); use `rg -m 40` instead of `rg | head`.',
-      '- **PowerShell 5.1 BOM trap**: Never pipe here-strings into `python -`/`node -` stdin (PowerShell 5.1 adds UTF-8 BOM `\\ufeff`). Write a temp `.py`/`.js` file via file tools and run it instead; write UTF-8 without BOM via `[IO.File]::WriteAllText($p, $c, (New-Object Text.UTF8Encoding($false)))`.',
+      '- **PowerShell 5.1 BOM & quoting traps**: Never pipe here-strings into `python -`/`node -` stdin (PowerShell 5.1 adds UTF-8 BOM `\\ufeff`), and avoid nested `\\"` inside bash-invoked `powershell -Command "..."`. Write a temp `.js`/`.ps1` file via file tools or use `node -e` instead; write UTF-8 without BOM via `[IO.File]::WriteAllText($p, $c, (New-Object Text.UTF8Encoding($false)))`.',
+      '- **Python Exit code 49/9009**: On Windows this indicates the Microsoft Store `WindowsApps\\python.exe` stub rather than a real interpreter — switch immediately to `node` (always available) or `py -3`.',
     ].join('\n');
   }
   return [
     '# Windows Shell 与编码规范',
     '- Windows 下搜索优先用 `rg "关键词" <目录>`、`rg --files -g "*.ts" <目录>`（快于 PowerShell `Select-String`/`Get-ChildItem`）。**必须显式传搜索路径**（省略路径会读 stdin，可能卡到 300 秒超时或静默返回 0 命中）；截断用 `rg -m 40`，不要 `rg | head`。',
-    '- **PowerShell 5.1 BOM 陷阱**：禁止用 here-string 管道喂给 `python -`/`node -` stdin（会自动加 UTF-8 BOM `\\ufeff` 导致语法报错）。优先用文件工具写 UTF-8 无 BOM 的临时脚本再执行；PowerShell 写文件用 `[IO.File]::WriteAllText($p, $c, (New-Object Text.UTF8Encoding($false)))`。',
+    '- **PowerShell 5.1 BOM 与引号陷阱**：禁止用 here-string 管道喂给 `python -`/`node -` stdin（会自动加 UTF-8 BOM `\\ufeff`），也不要在 bash 里给 `powershell -Command "..."` 塞嵌套 `\\"`。优先用文件工具写 UTF-8 无 BOM 临时脚本或直接用 `node -e`；PowerShell 写文件用 `[IO.File]::WriteAllText($p, $c, (New-Object Text.UTF8Encoding($false)))`。',
+    '- **Python 退出码 49/9009**：Windows 下这通常表示命中的是应用商店 `WindowsApps\\python.exe` 占位别名而非真实 Python，请立刻改用内置可用的 `node` 或 `py -3`。',
   ].join('\n');
 }
 

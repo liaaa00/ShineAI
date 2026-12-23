@@ -39,13 +39,38 @@ function splitShellSegments(command) {
       continue;
     }
     if (inDouble) {
-      if (ch === '\\') escaped = true;
-      else if (ch === '"') inDouble = false;
+      if (ch === '\\') {
+        const nextCh = text[i + 1] || '';
+        // Only treat backslash as escape for `\"` or `\\` inside double quotes when not
+        // closing a Windows path like `"C:\dir\" ; cmd` (backslash before quote followed by separator/EOL).
+        if (nextCh === '\\') {
+          cur += '\\\\';
+          i += 1;
+          continue;
+        }
+        if (nextCh === '"') {
+          const after = text[i + 2] || '';
+          const looksLikeWindowsPath = /[a-zA-Z]:\\|\\\\/.test(cur);
+          if (looksLikeWindowsPath && (!after || /[\s;&|\r\n]/.test(after))) {
+            cur += ch;
+            continue;
+          }
+          escaped = true;
+          cur += ch;
+          continue;
+        }
+      } else if (ch === '"') {
+        inDouble = false;
+      }
       cur += ch;
       continue;
     }
     if (ch === '\\') {
-      escaped = true;
+      const nextCh = text[i + 1] || '';
+      // Never let a Windows path's trailing backslash swallow a command separator (`;`, `&`, `|`, newline).
+      if (nextCh && !/[;&|\r\n]/.test(nextCh)) {
+        escaped = true;
+      }
       cur += ch;
       continue;
     }
@@ -198,13 +223,15 @@ function findCommandTokenIndex(tokens) {
   return -1;
 }
 
+const POWER_COMMANDS = new Set([
+  'shutdown', 'shutdown.exe', 'reboot', 'reboot.exe', 'halt', 'halt.exe',
+  'poweroff', 'poweroff.exe', 'restart-computer', 'stop-computer',
+]);
+
 function checkSegment(segment, hostPids) {
   const normalized = segment.toLowerCase().replace(/\s+/g, ' ');
   if (/\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/\s*$/.test(normalized) || /(?:^|\s)format(?:\.com)?\s+[a-z]:(?:\s|$)/i.test(normalized)) {
     throw new Error(DESTRUCTIVE_FS_ERROR);
-  }
-  if (/(?:^|\s)(?:shutdown|reboot)(?:\.exe)?(?:\s|$)/i.test(normalized)) {
-    throw new Error(POWER_ERROR);
   }
 
   const tokens = tokenizeSegment(segment);
@@ -213,6 +240,10 @@ function checkSegment(segment, hostPids) {
 
   const cmdBase = tokens[cmdIdx].replace(/\\/g, '/').split('/').pop().toLowerCase();
   const args = tokens.slice(cmdIdx + 1);
+
+  if (POWER_COMMANDS.has(cmdBase)) {
+    throw new Error(POWER_ERROR);
+  }
 
   if (cmdBase === 'taskkill' || cmdBase === 'taskkill.exe') {
     for (let i = 0; i < args.length; i++) {
@@ -267,11 +298,44 @@ function checkSegment(segment, hostPids) {
     return;
   }
 
-  if (cmdBase === 'stop-process' || cmdBase === 'powershell' || cmdBase === 'powershell.exe' || cmdBase === 'pwsh' || cmdBase === 'pwsh.exe') {
-    if (/stop-process\b/i.test(segment)) {
-      if (/-name\s+['"]?[^'"\s;]*(?:shineai|electron)/i.test(segment)) throw new Error(HOST_KILL_ERROR);
-      const idMatch = segment.match(/-id\s+(\d+)/i);
-      if (idMatch && hostPids.has(Number(idMatch[1]))) throw new Error(HOST_KILL_ERROR);
+  if (cmdBase === 'stop-process' || cmdBase === 'spps' || cmdBase === 'powershell' || cmdBase === 'powershell.exe' || cmdBase === 'pwsh' || cmdBase === 'pwsh.exe') {
+    if (cmdBase === 'stop-process' || cmdBase === 'spps') {
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        const lower = a.toLowerCase();
+        if (lower === '-name' || lower === '-processname') {
+          const target = args[i + 1] || '';
+          if (/(?:shineai|electron)/i.test(target)) throw new Error(HOST_KILL_ERROR);
+          i += 1;
+          continue;
+        }
+        if (lower === '-id') {
+          const pid = Number(args[i + 1]);
+          if (Number.isInteger(pid) && hostPids.has(pid)) throw new Error(HOST_KILL_ERROR);
+          i += 1;
+          continue;
+        }
+        if (a.startsWith('-')) continue;
+        // Positional argument: Stop-Process 10616 or spps shineai
+        for (const part of a.split(',')) {
+          const trimmed = part.trim();
+          if (/^\d+$/.test(trimmed)) {
+            if (hostPids.has(Number(trimmed))) throw new Error(HOST_KILL_ERROR);
+          } else if (/(?:shineai|electron)/i.test(trimmed)) {
+            throw new Error(HOST_KILL_ERROR);
+          }
+        }
+      }
+      return;
+    }
+    if (/(?:stop-process|spps)\b/i.test(segment)) {
+      if (/(?:-(?:name|processname)\s+|(?:stop-process|spps)\s+)['"]?[^'"\s;]*(?:shineai|electron)/i.test(segment)) {
+        throw new Error(HOST_KILL_ERROR);
+      }
+      const idMatches = segment.matchAll(/(?:-id\s+|(?:stop-process|spps)\s+)(\d+)/gi);
+      for (const m of idMatches) {
+        if (hostPids.has(Number(m[1]))) throw new Error(HOST_KILL_ERROR);
+      }
     }
   }
 }

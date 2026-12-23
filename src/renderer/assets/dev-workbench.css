@@ -92,15 +92,15 @@
   box-shadow: var(--shine-shadow-popover) !important;
 }
 
-/* 2. Canvas surface elevation & quiet micro-dot grid (non-wallpaper themes only) */
+/* 2. Canvas surface elevation & quiet micro-dot grid (token-driven across all themes) */
 html:not([data-dev-material="on"]) .workbench-canvas .react-flow {
-  --xy-background-color: #181a1f;
-  background-color: #181a1f;
+  --xy-background-color: var(--shine-bg-canvas, var(--color-bg-primary));
+  background-color: var(--shine-bg-canvas, var(--color-bg-primary));
 }
 
 :is(html.theme-light, html.theme-ayu-light, html.theme-solarized-light):not([data-dev-material="on"]) .workbench-canvas .react-flow {
-  --xy-background-color: #fafbfd;
-  background-color: #fafbfd;
+  --xy-background-color: var(--shine-bg-canvas, var(--color-bg-primary));
+  background-color: var(--shine-bg-canvas, var(--color-bg-primary));
 }
 
 .workbench-canvas .react-flow__background pattern circle {
@@ -212,12 +212,7 @@ html:not([data-dev-material="on"]) .workbench-canvas .cn-peek {
 }
 
 html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-onboarding="empty"] {
-  background-image: radial-gradient(
-    ellipse 540px 220px at 50% 16%,
-    rgba(251, 191, 36, 0.055) 0%,
-    rgba(56, 189, 248, 0.032) 48%,
-    transparent 74%
-  );
+  background-image: none;
 }
 
 .workbench-canvas [data-canvas-onboarding="empty"] > div {
@@ -239,7 +234,7 @@ html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-onboarding="em
 }
 
 .workbench-canvas [data-onboarding-starter] {
-  border-radius: 13px !important;
+  border-radius: var(--shine-r-card, 12px) !important;
   padding: 12px 13px !important;
   background-color: var(--shine-bg-surface, var(--color-bg-primary)) !important;
   border: 1px solid var(--shine-border-hairline, rgba(15, 23, 42, 0.07)) !important;
@@ -250,19 +245,20 @@ html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-onboarding="em
 
 .workbench-canvas [data-onboarding-starter]:hover {
   transform: translateY(-1px);
-  border-color: var(--shine-accent-edge, rgba(37, 99, 235, 0.28)) !important;
+  border-color: var(--shine-border-composer, var(--color-border)) !important;
   box-shadow: var(--shine-shadow-composer, 0 6px 20px -6px rgba(15, 23, 42, 0.08));
 }
 
 .workbench-canvas [data-onboarding-starter] > span:first-child {
-  border-radius: 9px !important;
-  background-color: var(--shine-pill-bg, rgba(15, 23, 42, 0.045)) !important;
+  border-radius: var(--shine-r-ctrl, 8px) !important;
+  background-color: var(--ag-tonal-bg, var(--shine-pill-bg, rgba(15, 23, 42, 0.045))) !important;
+  color: var(--color-text-primary) !important;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
 .workbench-canvas [data-onboarding-starter]:hover > span:first-child {
-  background-color: var(--shine-accent-soft, rgba(37, 99, 235, 0.09)) !important;
-  color: var(--shine-accent, var(--color-accent-blue)) !important;
+  background-color: var(--ag-active-bg, var(--shine-bg-hover)) !important;
+  color: var(--color-text-primary) !important;
 }
 
 .workbench-canvas [data-canvas-hint] {
@@ -297,7 +293,7 @@ html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-onboarding="em
 
 /* Keep wallpaper transparency intact by scoping solid dock backgrounds to non-wallpaper mode. */
 html:not([data-dev-material="on"]) .workbench-canvas [data-canvas-dock="open"] {
-  border-radius: 20px !important;
+  border-radius: var(--shine-r-composer, 18px) !important;
   background-color: var(--shine-bg-surface, var(--color-bg-primary)) !important;
   border: 1px solid var(--shine-border-composer, rgba(15, 23, 42, 0.11));
   --tw-ring-shadow: 0 0 #0000 !important;

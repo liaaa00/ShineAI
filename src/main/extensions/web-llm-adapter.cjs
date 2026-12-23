@@ -7,8 +7,14 @@ const { validateConversationUrl } = require('./web-llm-target.cjs');
 const webTools = require('./web-llm-tools.cjs');
 const { createDialogApprovals } = require('./web-llm-approval.cjs');
 const { sanitizeWebLlmSystemPrompt } = require('./system-prompt-hygiene.cjs');
+const webControls = require('./web-llm-controls.cjs');
 
 const MAX_TOOL_ROUNDS = 25;
+let activeAdapterInstance = null;
+
+function getActiveWebLlmAdapter() {
+  return activeAdapterInstance;
+}
 
 /**
  * First-class provider adapter backed by locally configured Web LLM browser sites.
@@ -30,6 +36,28 @@ class WebLlmAdapter extends EventEmitter {
     this.getRuntime = options.getRuntime || (() => require('./upstream108.cjs').getWebLlmRuntime());
     this.createToolRuntime = options.createToolRuntime || webTools.createToolRuntime;
     this.approvals = options.approvals === undefined ? createDialogApprovals() : options.approvals;
+    if (!options.ephemeral) activeAdapterInstance = this;
+  }
+
+  getSessionWebControls(sessionId) {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    return {
+      siteId: String(session.config?.model || '').trim(),
+      subModel: session.webSubModel,
+      thinkingEffort: session.webThinkingEffort,
+      conversationUrl: session.conversationUrl || '',
+      busy: session.status === 'running',
+    };
+  }
+
+  setSessionWebControls(sessionId, { subModel, thinkingEffort } = {}) {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    if (subModel !== undefined) session.webSubModel = webControls.normalizeSubModel(subModel);
+    if (thinkingEffort !== undefined) session.webThinkingEffort = webControls.normalizeThinkingEffort(thinkingEffort);
+    session.appliedWebControlKey = '';
+    return true;
   }
 
   // Declaring a permission handler marks this adapter as write-gated, so the
@@ -60,7 +88,7 @@ class WebLlmAdapter extends EventEmitter {
 
   /** Local tool bridge for this session, or null when it is unavailable or switched off. */
   buildTools(session, runtime, store) {
-    if (process.env.SHINEAI_WEB_LLM_TOOLS === '0' || session.config.webLlmTools === false) return null;
+    if (process.env.SHINEAI_WEB_LLM_TOOLS === '0' || session.config.webLlmTools === false || session.config.internal === true) return null;
     const root = String(session.config.workingDirectory || '').trim();
     if (!root) return null;
     try {
@@ -135,6 +163,9 @@ class WebLlmAdapter extends EventEmitter {
       messages: [],
       conversationUrl: /^https?:\/\//i.test(String(config.conversationUrl || '')) ? String(config.conversationUrl) : undefined,
       systemPromptSent: false,
+      webSubModel: config.webSubModel !== undefined ? webControls.normalizeSubModel(config.webSubModel) : undefined,
+      webThinkingEffort: config.webThinkingEffort !== undefined ? webControls.normalizeThinkingEffort(config.webThinkingEffort) : undefined,
+      appliedWebControlKey: '',
       turnGeneration: 0,
       abort: null,
       lastActivityAt: Date.now(),
@@ -235,6 +266,11 @@ class WebLlmAdapter extends EventEmitter {
           throw new Error('网页大模型没有返回会话链接，无法在同一对话里继续工具调用。');
         }
         session.lastActivityAt = Date.now();
+        const savedCtrl = webControls.getSiteControl(storePath, site.id);
+        const effSubModel = session.webSubModel !== undefined ? session.webSubModel : savedCtrl.subModel;
+        const effThinking = session.webThinkingEffort !== undefined ? session.webThinkingEffort : savedCtrl.thinkingEffort;
+        const ctrlKey = `${site.id}::${effSubModel}::${effThinking}`;
+        const shouldApplyControls = !session.config.internal && (round === 0 || session.appliedWebControlKey !== ctrlKey) && Boolean(effSubModel || effThinking);
         const result = await presets.askSite(site, {
           port,
           storePath,
@@ -243,10 +279,20 @@ class WebLlmAdapter extends EventEmitter {
           newChat: !session.conversationUrl,
           timeoutMs: 540_000,
           signal: controller.signal,
+          ...(shouldApplyControls ? { webSubModel: effSubModel, webThinkingEffort: effThinking } : {}),
         });
 
         if (!isCurrent()) return;
         session.lastActivityAt = Date.now();
+        if (shouldApplyControls) session.appliedWebControlKey = ctrlKey;
+        if (Array.isArray(result?.controlNotes) && result.controlNotes.length > 0) {
+          this.emit('event', {
+            sessionId,
+            type: 'activity',
+            timestamp: new Date().toISOString(),
+            data: { detail: result.controlNotes.join('；') },
+          });
+        }
 
         session.systemPromptSent = true;
         if (result?.conversationUrl) {
@@ -257,8 +303,34 @@ class WebLlmAdapter extends EventEmitter {
         const baseText = typeof result?.text === 'string' ? result.text : '';
         const parsed = tools ? tools.parse(baseText) : { calls: [], text: baseText };
         const shownText = tools ? parsed.text : baseText;
-        const replyText = result?.note
-          ? (shownText ? `${shownText}\n\n> ${result.note}` : `> ${result.note}`)
+        const rawNote = typeof result?.note === 'string' ? result.note.trim() : '';
+        const noteParts = rawNote
+          ? rawNote.split(/[；;]+/).map((part) => part.trim()).filter(Boolean)
+          : [];
+        const isTransportNote = (part) => /该站需要前台渲染|已临时切到浏览器面板前台|页面有变化，已自动改用新策略/.test(part);
+        const isRawTimeoutNote = (part) => /等待超时|conversation_url/.test(part);
+        const transportNotes = noteParts.filter(isTransportNote);
+        const userNotes = noteParts.filter((part) => !isTransportNote(part) && !isRawTimeoutNote(part));
+        if (transportNotes.length > 0) {
+          this.emit('event', {
+            sessionId,
+            type: 'activity',
+            timestamp: new Date().toISOString(),
+            data: { detail: transportNotes.join('；') },
+          });
+        }
+        if (result?.timedOut) {
+          userNotes.push(
+            shownText
+              ? '等待超时，以上是目前已生成的部分；可直接发送「继续」让它接着完成。'
+              : '网页大模型响应超时，暂未抽取到新回复；可检查内置浏览器面板状态后直接发送「继续」重试。'
+          );
+        }
+        const visibleNote = parsed.calls.length > 0 && !result?.timedOut
+          ? ''
+          : userNotes.join('；');
+        const replyText = visibleNote
+          ? (shownText ? `${shownText}\n\n> ${visibleNote}` : `> ${visibleNote}`)
           : shownText;
 
         if (!parsed.calls.length || replyText) {
@@ -414,6 +486,9 @@ class WebLlmAdapter extends EventEmitter {
       session.config.model = nextModel;
       session.conversationUrl = undefined;
       session.systemPromptSent = false;
+      session.webSubModel = undefined;
+      session.webThinkingEffort = undefined;
+      session.appliedWebControlKey = '';
     }
   }
 
@@ -422,4 +497,4 @@ class WebLlmAdapter extends EventEmitter {
   }
 }
 
-module.exports = { WebLlmAdapter };
+module.exports = { WebLlmAdapter, getActiveWebLlmAdapter };

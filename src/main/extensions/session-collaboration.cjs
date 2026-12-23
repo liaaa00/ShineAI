@@ -167,14 +167,26 @@ function modelInstruction(existing, options) {
   return [existing, options?.collaborationInstruction].filter(Boolean).join('\n\n') || undefined;
 }
 
+const MEMORY_TOOLS_PREFIX_RE = /^(?:\s*<memory-tools>[\s\S]*?<\/memory-tools>\s*(?:---+\s*)?)+/i;
+
 // Read-time compatibility for history written by older builds and provider replay.
 function cleanUserMessage(message) {
   if (message?.role !== 'user' || typeof message.content !== 'string') return message;
   let content = message.content;
   while (true) {
     const prefix = allTurnInstructions.find(text => content.startsWith(`${text}\n\n`));
-    if (!prefix) break;
-    content = content.slice(prefix.length + 2);
+    if (prefix) {
+      content = content.slice(prefix.length + 2);
+      continue;
+    }
+    if (MEMORY_TOOLS_PREFIX_RE.test(content)) {
+      const stripped = content.replace(MEMORY_TOOLS_PREFIX_RE, '').trimStart();
+      if (stripped !== content) {
+        content = stripped;
+        continue;
+      }
+    }
+    break;
   }
   return content === message.content ? message : { ...message, content };
 }

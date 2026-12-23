@@ -637,7 +637,7 @@ html:not(.theme-light):not(.theme-ayu-light):not(.theme-solarized-light) .wb-shi
   color: var(--wbc-text); font-size: calc(var(--font-size-base, 14px) * .96);
   line-height: 1.6; font-variant-numeric: tabular-nums;
 }
-html:not(.theme-light) :is(.sa-plan,.sa-product,.sa-summary) {
+html.dark :is(.sa-plan,.sa-product,.sa-summary) {
   --sa-green: #6cd6aa; --sa-blue: #8cb4ff; --sa-red: #ff929b;
 }
 .sa-plan, .sa-product {

@@ -17,6 +17,8 @@ const {
 const {
   syncWebLlmProvider: syncWebLlmProviderCore
 } = require('./web-llm-provider.cjs');
+const webControls = require('./web-llm-controls.cjs');
+const { getActiveWebLlmAdapter } = require('./web-llm-adapter.cjs');
 const MCP_ID = 'shineai-web-llm';
 let activeWebLlmRuntime = null;
 function getWebLlmRuntime() {
@@ -329,6 +331,225 @@ function register(deps, bridge) {
     return result;
   });
   handle('web-llm:pick', (_e, input) => web.pick(input?.siteId, input?.field));
+  const buildControlsPayload = (siteId, sessionId) => {
+    const store = presets.readStore(storePath) || {};
+    const sites = Array.isArray(store.sites) ? store.sites : [];
+    const adapter = getActiveWebLlmAdapter();
+    const sessionState = sessionId ? adapter?.getSessionWebControls?.(sessionId) : null;
+    const views = sites.map((site) => {
+      const override = sessionState && (!siteId || sessionState.siteId === site.id) && sessionState.siteId === site.id
+        ? { subModel: sessionState.subModel, thinkingEffort: sessionState.thinkingEffort }
+        : null;
+      return webControls.buildSiteControlView(storePath, site, override);
+    });
+    const reqId = String(siteId || sessionState?.siteId || '').trim().toLowerCase();
+    const current = reqId
+      ? (views.find((v) => v.siteId === reqId) || webControls.buildSiteControlView(storePath, reqId, sessionState))
+      : (views[0] || null);
+    return {
+      ok: true,
+      thinkingOptions: current?.thinkingOptions || webControls.THINKING_EFFORT_OPTIONS,
+      sites: views,
+      current,
+    };
+  };
+  const withExistingSiteTabs = async (port, site, preferredUrl, fn) => {
+    if (typeof presets.listCdpPages !== 'function' || typeof presets.connectCdpPage !== 'function') {
+      return { found: false, busy: false, result: null };
+    }
+    const tabCal = require('./web-llm-calibration.cjs');
+    const allTabs = await presets.listCdpPages(port).catch(() => []);
+    const sameHost = allTabs.filter((tab) => {
+      if (!tab?.webSocketDebuggerUrl || !tab?.url) return false;
+      try { return new URL(tab.url).host === site.host; } catch { return false; }
+    });
+    if (sameHost.length === 0) return { found: false, busy: false, result: null };
+    const idleTabs = sameHost.filter((tab) => !tabCal.activeWebLlmTabIds.has(String(tab.id)));
+    if (idleTabs.length === 0) return { found: true, busy: true, result: null };
+    const normUrl = (u) => {
+      try {
+        const p = new URL(String(u || ''));
+        return `${p.origin.toLowerCase()}${p.pathname.replace(/\/+$/, '') || '/'}${p.search}`;
+      } catch {
+        return '';
+      }
+    };
+    const prefNorm = preferredUrl ? normUrl(preferredUrl) : '';
+    const landingNorm = normUrl(site.url);
+    const ranked = [...idleTabs].sort((a, b) => {
+      const aNorm = normUrl(a.url);
+      const bNorm = normUrl(b.url);
+      const score = (n) => {
+        if (prefNorm && n === prefNorm) return 3;
+        if (n && n !== landingNorm) return 2;
+        return 1;
+      };
+      return score(bNorm) - score(aNorm);
+    });
+    for (const tab of ranked) {
+      tabCal.acquireWebLlmTab(tab.id);
+      let page;
+      try {
+        page = await presets.connectCdpPage(tab.webSocketDebuggerUrl);
+        const out = await fn({ page, tab });
+        if (out && out.__tryNextTab) continue;
+        return { found: true, busy: false, tabUrl: tab.url, result: out };
+      } catch {
+        // Try next candidate tab if this one closed or wasn't ready.
+      } finally {
+        try { page?.close?.(); } catch {}
+        tabCal.releaseWebLlmTab(tab.id);
+      }
+    }
+    return { found: true, busy: false, result: null };
+  };
+  handle('web-llm:get-controls', (_e, input) => buildControlsPayload(input?.siteId, input?.sessionId));
+  handle('web-llm:set-controls', async (_e, input) => {
+    const siteId = String(input?.siteId || '').trim();
+    if (!siteId) throw Error('缺少网页大模型站点 ID。');
+    const saved = webControls.saveSiteControl(storePath, siteId, {
+      ...(input?.subModel !== undefined ? { subModel: input.subModel } : {}),
+      ...(input?.thinkingEffort !== undefined ? { thinkingEffort: input.thinkingEffort } : {}),
+    });
+    const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : '';
+    const adapter = getActiveWebLlmAdapter();
+    const sessionState = sessionId ? adapter?.getSessionWebControls?.(sessionId) : null;
+    if (sessionId) {
+      adapter?.setSessionWebControls?.(sessionId, {
+        ...(input?.subModel !== undefined ? { subModel: saved.subModel } : {}),
+        ...(input?.thinkingEffort !== undefined ? { thinkingEffort: saved.thinkingEffort } : {}),
+      });
+    }
+    let liveSync = { attempted: false, synced: false, busy: false, notes: [] };
+    if (input?.skipLiveSync !== true && (saved.subModel || saved.thinkingEffort)) {
+      try {
+        const store = presets.readStore(storePath) || {};
+        const rawSite = (store.sites || []).find((s) => s && s.id === siteId.toLowerCase());
+        if (rawSite && !sessionState?.busy) {
+          const site = presets.withPresetDefaults(storePath, rawSite);
+          const port = await ensurePort();
+          const preferredUrl = sessionState?.siteId === site.id ? sessionState.conversationUrl : '';
+          const run = await withExistingSiteTabs(port, site, preferredUrl, async ({ page }) => {
+            const res = await webControls.applyPageControls(page, site, {
+              subModel: saved.subModel,
+              thinkingEffort: saved.thinkingEffort,
+              modelDetails: saved.modelDetails,
+            });
+            if (!res.modelMatched && !res.thinkingMatched && !res.currentModel) {
+              return { __tryNextTab: true };
+            }
+            return res;
+          });
+          if (run.busy) {
+            liveSync = { attempted: false, synced: false, busy: true, notes: ['网页正在生成回复，已保存并将在下轮生效'] };
+          } else if (run.found && run.result) {
+            const r = run.result;
+            if (r.currentModel || r.currentThinkingLevel) {
+              webControls.saveSiteControl(storePath, site.id, {
+                ...(r.currentModel ? { currentModel: r.currentModel } : {}),
+                ...(r.currentThinkingLevel ? { currentThinkingLevel: r.currentThinkingLevel } : {}),
+              });
+            }
+            liveSync = {
+              attempted: true,
+              synced: Boolean(r.modelMatched || r.thinkingMatched),
+              busy: false,
+              modelChanged: Boolean(r.modelChanged),
+              thinkingChanged: Boolean(r.thinkingChanged),
+              appliedModel: r.appliedModel || '',
+              appliedThinkingLevel: r.appliedThinkingLevel || '',
+              currentModel: r.currentModel || '',
+              currentThinkingLevel: r.currentThinkingLevel || '',
+              notes: Array.isArray(r.notes) ? r.notes : [],
+            };
+          }
+        }
+      } catch {
+        // Non-blocking: settings are still persisted and will apply before next send.
+      }
+    }
+    const payload = buildControlsPayload(siteId, sessionId);
+    broadcast('web-llm:controls-changed', { siteId: siteId.toLowerCase(), sessionId: sessionId || null, control: payload.current });
+    return {
+      ...payload,
+      liveSync,
+    };
+  });
+  handle('web-llm:inspect-controls', async (_e, input) => {
+    const siteId = String(input?.siteId || '').trim();
+    if (!siteId) throw Error('缺少网页大模型站点 ID。');
+    const store = presets.readStore(storePath) || {};
+    const rawSite = (store.sites || []).find((s) => s && s.id === siteId);
+    if (!rawSite) throw Error('找不到该网页大模型站点。');
+    const site = presets.withPresetDefaults(storePath, rawSite);
+    const port = await ensurePort();
+    if (typeof presets.withSitePage !== 'function') throw Error('浏览器页面驱动尚未就绪。');
+    const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : '';
+    const sessionState = sessionId ? getActiveWebLlmAdapter()?.getSessionWebControls?.(sessionId) : null;
+    const preferredUrl = sessionState?.siteId === site.id ? sessionState.conversationUrl : '';
+
+    let inspected = null;
+    const existing = await withExistingSiteTabs(port, site, preferredUrl, async ({ page }) => {
+      const res = await webControls.inspectPageControls(page, site);
+      if (!res.hasModelPicker && !res.hasThinkingToggle && res.models.length === 0) {
+        return { __tryNextTab: true };
+      }
+      return res;
+    });
+    if (existing.result) {
+      inspected = existing.result;
+    } else if (!existing.busy) {
+      inspected = await presets.withSitePage(port, site, undefined, async ({ page }) => {
+        const currentUrl = await page.url().catch(() => '');
+        let hostMatches = false;
+        try { hostMatches = new URL(currentUrl).host === site.host; } catch {}
+        if (!hostMatches) {
+          await page.send('Page.navigate', { url: site.url });
+        }
+        let latest = null;
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          latest = await webControls.inspectPageControls(page, site);
+          if (latest.hasModelPicker || latest.hasThinkingToggle || latest.models.length > 0) break;
+          await new Promise((r) => setTimeout(r, 600));
+        }
+        return latest;
+      });
+    } else {
+      throw Error('该站点标签页正在生成回复，请稍后再读取。');
+    }
+
+    const mergedDetected = inspected.models.length > 0
+      ? inspected.models
+      : (inspected.currentModel ? [inspected.currentModel] : []);
+    const prevSaved = webControls.getSiteControl(storePath, site.id);
+    let normalizedSavedSubModel = prevSaved.subModel;
+    if (normalizedSavedSubModel && Array.isArray(inspected.modelDetails)) {
+      const lowPrev = normalizedSavedSubModel.toLowerCase();
+      const matchedDetail = inspected.modelDetails.find((d) => d.subtitle && d.subtitle.toLowerCase() === lowPrev);
+      if (matchedDetail?.label) {
+        normalizedSavedSubModel = matchedDetail.label;
+      } else if (lowPrev === 'thinking level' || /code\s*&\s*complex/i.test(lowPrev)) {
+        normalizedSavedSubModel = '';
+      }
+    }
+    webControls.saveSiteControl(storePath, site.id, {
+      ...(normalizedSavedSubModel !== prevSaved.subModel ? { subModel: normalizedSavedSubModel } : {}),
+      detectedModels: mergedDetected,
+      modelDetails: inspected.modelDetails || [],
+      detectedThinkingLevels: inspected.thinkingLevels || [],
+      currentModel: inspected.currentModel || '',
+      currentThinkingLevel: inspected.currentThinkingLevel || '',
+      detectedAt: new Date().toISOString(),
+      hasThinkingToggle: inspected.hasThinkingToggle,
+      hasThinkingSubmenu: inspected.hasThinkingSubmenu,
+    });
+    const payload = buildControlsPayload(site.id, sessionId);
+    broadcast('web-llm:controls-changed', { siteId: site.id.toLowerCase(), sessionId: null, control: payload.current });
+    return {
+      ...payload,
+      inspected,
+    };
+  });
   handle('browser:cookies:import', (event, input) => importCookies(electron, event, input));
   handle('browser:page-context', async (_event, tabId) => {
     const manager = deps.browserWindowManager,

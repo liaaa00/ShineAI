@@ -1,6 +1,6 @@
 export interface InstallerUpdateState {
   status:'idle'|'checking'|'available'|'not-available'|'downloading'|'downloaded'|'verifying'|'installing'|'error';
-  currentVersion:string; enabled:boolean; isForcedUpgrade:false; canInstall:boolean; installReady:boolean;
+  currentVersion:string; enabled:boolean; isForcedUpgrade:false; autoUpdateEnabled?:boolean; canInstall:boolean; installReady:boolean;
   source:string; message:string; percent:number; latestVersion?:string|null; releaseNotes?:string;
   size?:number; transferred?:number; checkedAt?:string;
 }
@@ -11,6 +11,7 @@ export interface InstallerUpdateBridge {
     check():Promise<{success:boolean;error?:string;state:InstallerUpdateState}>;
     download():Promise<{success:boolean;error?:string;state:InstallerUpdateState}>;
     install():Promise<{success:boolean;error?:string;state:InstallerUpdateState}>;
+    setAutoUpdate(enabled:boolean):Promise<{success:boolean;error?:string;state:InstallerUpdateState}>;
     onChanged(callback:(state:InstallerUpdateState)=>void):()=>void;
   };
 }
@@ -134,6 +135,7 @@ declare global {
         get(sessionId:string):Promise<InputFlowState>;
         cancel(sessionId:string,inputId:string):Promise<{success:boolean;removed:boolean;text?:string;inputId?:string;reason?:string;error?:string}>;
         resolve(sessionId:string,inputId:string,action:'restore'|'dismiss'|'ack-draft'):Promise<{success:boolean;text?:string;inputId?:string;error?:string}>;
+        settle(sessionId:string):Promise<{success:boolean;settled?:number;error?:string}>;
         retry(sessionId:string,inputId:string):Promise<{success:boolean;error?:string}>;
         update(sessionId:string,inputId:string,text:string):Promise<{success:boolean;inputId?:string;previousInputId?:string;text?:string;error?:string}>;
         move(sessionId:string,inputId:string,direction:'up'|'down'):Promise<{success:boolean;inputId?:string;error?:string}>;
@@ -145,6 +147,15 @@ declare global {
         get(sessionId:string):Promise<{sessionId:string;active:boolean;attempt:number;maxAttempts:number;code:string|null;label:string|null;zhReason:string|null;enReason:string|null;retryAt:number|null;exhausted:boolean;version:number}|null>;
         continue(sessionId:string):Promise<{success:boolean;mode?:string;error?:string}>;
         onChanged(callback:(state:{sessionId:string;active:boolean;attempt:number;maxAttempts:number;code:string|null;label:string|null;zhReason:string|null;enReason:string|null;retryAt:number|null;exhausted:boolean;version:number})=>void):()=>void;
+      };
+      checkpoints: {
+        list(params:{workspaceRoot:string;sessionId?:string}):Promise<{ok:boolean;workspaceRoot?:string;workspaceName?:string;checkpoints?:Array<{id:string;sessionId?:string;label?:string;kind?:'auto'|'manual'|'safety';createdAt:string;commitHash?:string;isSafetyBackup?:boolean;changedCount?:number;targetFiles?:string[];files?:string[]}>;error?:string}>;
+        create(params:{sessionId?:string;workspaceRoot:string;label?:string}):Promise<{ok:boolean;checkpoint?:{id:string;label?:string;kind?:'auto'|'manual'|'safety';createdAt:string};deduplicated?:boolean;error?:string}>;
+        diff(params:{workspaceRoot:string;checkpointId:string}):Promise<{ok:boolean;modified?:string[];added?:string[];deleted?:string[];fileDetails?:Array<{path:string;status:'M'|'A'|'D';additions:number|null;deletions:number|null;binary?:boolean}>;totalAdditions?:number;totalDeletions?:number;totalChanged?:number;error?:string}>;
+        restore(params:{sessionId?:string;workspaceRoot:string;checkpointId:string;createSafetyBackup?:boolean}):Promise<{ok:boolean;restoredCount?:number;removedFiles?:string[];removedCount?:number;safetyCheckpointId?:string|null;error?:string}>;
+        delete(params:{workspaceRoot:string;checkpointId:string}):Promise<{ok:boolean;deletedId?:string;removedCount?:number;remaining?:number;error?:string}>;
+        clear(params:{sessionId?:string;workspaceRoot:string;keepManual?:boolean;keepLatest?:number}):Promise<{ok:boolean;removedCount?:number;remaining?:number;error?:string}>;
+        onUpdated(callback:(event:{workspaceRoot?:string;sessionId?:string})=>void):()=>void;
       };
       startup: {
         launchContext():Promise<{managed:boolean;openingWindow:boolean;pending:boolean}>;

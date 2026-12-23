@@ -1,6 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { registerTool } from '../../../tools/registry.js';
 import { ensureDebugBrowser } from './ensure-debug-browser.js';
 import { BrowserDomCdpProvider, looksLikeUrl } from './provider.js';
@@ -226,15 +226,15 @@ export function registerBrowserComputerUseTools() {
         const result = await provider.executeAction(action, readObject(args.target));
         return json(result);
     }, { title: 'Browser navigate', readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    registerTool('browser_screenshot', 'Browser Computer Use (ShineAI built-in browser by default — use browser_* for all web tasks): capture a background page screenshot via CDP Page.captureScreenshot. The response includes a saved file path — Read that PNG first, then operate. Do not use desktop screenshot, window_focus, or HID — this stays on the CDP page target even when the browser is in the background.', {
+    registerTool('browser_screenshot', 'Browser Computer Use (ShineAI built-in browser by default — use browser_* for all web tasks): capture a background page screenshot via CDP Page.captureScreenshot. The image is attached directly in this tool result (and also saved to disk) — inspect the attached image directly and do NOT re-open the saved file with Read/view_image. Do not use desktop screenshot, window_focus, or HID — this stays on the CDP page target even when the browser is in the background.', {
         type: 'object',
         properties: {
             connection: connectionSchema,
             target: targetSchema,
-            format: { type: 'string', enum: ['png', 'jpeg'], description: 'Image format. Defaults to png.' },
+            format: { type: 'string', enum: ['png', 'jpeg'], description: 'Image format. Defaults to png (auto-switches to jpeg if oversized).' },
             quality: { type: 'number', minimum: 1, maximum: 100, description: 'JPEG quality 1-100. Ignored unless format=jpeg.' },
             fullPage: { type: 'boolean', description: 'When true, Page.captureScreenshot uses captureBeyondViewport: true.' },
-            savePath: { type: 'string', description: 'File path to save screenshot. Default: temp shineai_browser_ss_yyyyMMdd_HHmmss_fff.png|.jpg.' },
+            savePath: { type: 'string', description: 'File path to save screenshot (must be inside the workspace or temp directory). Default: temp shineai_browser_ss_yyyyMMdd_HHmmss_fff.png|.jpg.' },
             /* shine-resilience-v4-screenshot-tool-timeout */
             timeoutMs: { type: 'number', description: 'CDP screenshot timeout in ms (5000-60000, default 20000).' },
             timeout: { type: 'number', description: 'Alias for timeoutMs.' },
@@ -242,12 +242,27 @@ export function registerBrowserComputerUseTools() {
         additionalProperties: false,
     }, async (args) => {
         const provider = await createProvider(args);
-        const result = await provider.captureScreenshot({
-            format: args.format === 'jpeg' ? 'jpeg' : 'png',
+        const requestedFormat = args.format === 'jpeg' ? 'jpeg' : (args.format === 'png' ? 'png' : undefined);
+        const shotOpts = {
+            format: requestedFormat ?? 'png',
             quality: typeof args.quality === 'number' ? args.quality : undefined,
             fullPage: args.fullPage === true,
             timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : (typeof args.timeout === 'number' ? args.timeout : undefined),
-        }, readObject(args.target));
+        };
+        const targetArg = readObject(args.target);
+        let result = await provider.captureScreenshot(shotOpts, targetArg);
+        // If caller did not force PNG and the capture exceeds 1.5 MB, re-capture as JPEG (q=82)
+        // to keep multimodal context size and latency fast.
+        if (!requestedFormat && result.mimeType === 'image/png' && Number(result.byteLength) > 1_500_000) {
+            try {
+                const compressed = await provider.captureScreenshot({ ...shotOpts, format: 'jpeg', quality: 82 }, targetArg);
+                if (compressed?.data && compressed.byteLength < result.byteLength) {
+                    result = compressed;
+                }
+            } catch {
+                // Fall back to original PNG if JPEG re-capture fails.
+            }
+        }
         const persisted = await persistBrowserScreenshot(result, typeof args.savePath === 'string' ? args.savePath : undefined);
         return {
             content: [
@@ -417,13 +432,78 @@ export function registerBrowserComputerUseTools() {
         return json(report);
     }, { title: 'Browser capability report', readOnlyHint: true, destructiveHint: false, idempotentHint: false });
 }
+async function realpathNearestAsync(targetPath) {
+    let cur = resolve(targetPath);
+    const suffix = [];
+    for (let depth = 0; depth < 64; depth += 1) {
+        try {
+            const real = await realpath(cur);
+            return suffix.length ? join(real, ...suffix.reverse()) : real;
+        }
+        catch {
+            const parent = dirname(cur);
+            if (parent === cur) return resolve(targetPath);
+            suffix.push(cur.slice(parent.length).replace(/^[\\/]+/, ''));
+            cur = parent;
+        }
+    }
+    return resolve(targetPath);
+}
+function isPathInsideRoot(candidate, rootDir) {
+    if (!candidate || !rootDir) return false;
+    const normCand = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+    const normRoot = process.platform === 'win32' ? rootDir.toLowerCase() : rootDir;
+    const rel = relative(normRoot, normCand);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+async function resolveAllowedScreenshotPath(rawSavePath) {
+    const absTarget = resolve(rawSavePath);
+    const realTarget = await realpathNearestAsync(absTarget);
+    const rawRoots = [
+        tmpdir(),
+        process.env.SHINEAI_WORKSPACE_ROOT,
+        process.env.SHINEAI_WORKING_DIRECTORY,
+        ...(String(process.env.SHINEAI_ALLOWED_ROOTS || '').split(process.platform === 'win32' ? ';' : ':')),
+        process.cwd(),
+    ].filter((r) => typeof r === 'string' && r.trim());
+    for (const root of rawRoots) {
+        const realRoot = await realpathNearestAsync(root.trim());
+        if (isPathInsideRoot(realTarget, realRoot)) {
+            return realTarget;
+        }
+    }
+    throw new Error(`Refused to save screenshot outside allowed workspace or temp directory: ${rawSavePath}`);
+}
+async function pruneTempScreenshots(dir, keep = 40) {
+    try {
+        const names = (await readdir(dir)).filter((n) => /^shineai_browser_ss_.*\.(?:png|jpe?g)$/i.test(n));
+        if (names.length <= keep) return;
+        const stats = await Promise.all(names.map(async (name) => {
+            const full = join(dir, name);
+            try {
+                const st = await stat(full);
+                return { full, mtimeMs: st.mtimeMs };
+            } catch {
+                return null;
+            }
+        }));
+        const valid = stats.filter(Boolean).sort((a, b) => b.mtimeMs - a.mtimeMs);
+        for (const old of valid.slice(keep)) {
+            await unlink(old.full).catch(() => {});
+        }
+    } catch {
+        // Best-effort cleanup only
+    }
+}
 export async function persistBrowserScreenshot(result, savePath, now = new Date()) {
     const ext = result.mimeType === 'image/jpeg' ? '.jpg' : '.png';
-    const absolutePath = savePath?.trim()
-        ? resolve(savePath.trim())
-        : join(tmpdir(), `shineai_browser_ss_${formatBrowserScreenshotStamp(now)}${ext}`);
+    const usingTemp = !savePath?.trim();
+    const absolutePath = usingTemp
+        ? join(tmpdir(), `shineai_browser_ss_${formatBrowserScreenshotStamp(now)}${ext}`)
+        : await resolveAllowedScreenshotPath(savePath.trim());
     await mkdir(dirname(absolutePath), { recursive: true });
     await writeFile(absolutePath, Buffer.from(result.data, 'base64'));
+    if (usingTemp) void pruneTempScreenshots(tmpdir(), 40);
     const meta = {
         ok: result.ok,
         provider: result.provider,
