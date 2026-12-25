@@ -10,7 +10,11 @@ if (!/^[a-f0-9]{40}$/.test(commit)) throw Error('Missing source commit');
 fs.mkdirSync('artifacts', { recursive: true });
 const notes = `ShineAI ${date} 桌面体验版。内部兼容版本 ${version}，源码提交：${commit}。
 
-本次更新（${version}）：全面升级 Agent 执行稳定性与任务进度体验——工具熔断按命令分桶且支持编辑/开新标签自动解冻；内置浏览器 CDP 截图与视口默认超时提升至 20s（最高 60s）；view_image 自动将超过 1.5MB 的截图压缩为高质量 JPEG；apply_patch 新增多 hunk 顺序消歧、空格容错与带行号上下文报错，并为 Claude Code 接入 PreToolUse 宽容 Edit 纠偏；中途只预告下一步却提前结束的会话可自动续跑（上限 2 次）；未配置生图/生视频时自动隐藏 relay-image / relay-video MCP 避免无效调用与假 405；打通 OpenAI / Codex / Claude Code（含 TaskCreate/TaskUpdate）实时任务进度更新；并清理后台失败双红标、原始 <tool_use_error> 标签及孤立省略号占位消息。
+本次更新（${version}）：
+- 手机远程控制（E2EE 端到端加密 · 多用户隔离）：在「设置 → 远程控制」提供开箱即用的极简手机遥控，采用 X25519 + ChaCha20-Poly1305 应用层加密（兼容 Electron 运行时）与每台电脑独立所有权凭证；手机端支持搜索历史会话、历史/已终止会话自动续跑、代码改动查看、语音输入与拍照传图，以及生成文件（HTML / 图片 / 文本）一键点击预览。
+- 目录访问权限全链路修复：统一「仅工作区 / 用户目录 / 完全访问」三档路径校验与提示词策略，完全访问与用户目录模式下可直接读写桌面、文档等非系统目录（仍保留系统关键目录黑名单保护），并支持会话内热切换同步与真实状态提示。
+- 原生视频与音频多模态附件支持：打通 OpenAI Chat Completions / Responses API（自动通过 `/v1/files` 上传大视频并在 400/过期时自动降级重传）以及 Codex CLI 本地代理视频桥接。
+- Agent 执行架构与交互体验升级：引入 Hashline 行锚点编辑、统一续跑与增量语义校验门控、防作弊护栏与轨迹经验复用、Codex 断连重连去重与异步缓存清理、rAF 流式渲染与 Markdown 分块缓存、以及支持断点续传的 Windows 后台自动更新。
 
 安装文件：Windows x64 安装程序；Mac M 系列 DMG / ZIP；Mac Intel ZIP。Mac 解压或打开 DMG 后，将 ShineAI.app 移至“应用程序”。
 

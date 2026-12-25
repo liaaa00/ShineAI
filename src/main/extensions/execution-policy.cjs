@@ -1,4 +1,9 @@
 'use strict';
+const { inspectToolCallGuardrails } = require('./quality-guardrails.cjs');
+const approvals = require('./approval-request.cjs');
+const policy = require('./tool-gate-policy.cjs');
+const turnSnapshot = require('./turn-snapshot.cjs');
+const bashCommandGuard = require('./bash-command-guard.cjs');
 const modes = new Set(['manual', 'balanced', 'full_auto']);
 function permission(config = {}) {
   const mode = modes.has(config.permissionMode) ? config.permissionMode : config.autoAccept === false ? 'manual' : 'full_auto';
@@ -24,13 +29,11 @@ function verdict(decision,reason) {
 // "ask" gets exactly one user-confirmation round through the approval channel.
 // A missing consumer, a timeout, a cancellation or a throw all come back as
 // deny: there is no path from ask to allow without an explicit reply.
-async function confirm(adapter,id,input,reason,workspaceRoot) {
+async function confirm(adapter,id,input,reason,workspaceRoot,scopeOptions) {
   try {
-    const approvals=require('./approval-request.cjs');
-    const policy=require('./tool-gate-policy.cjs');
     const toolName=String(input.tool_name||'');
     const toolInput=input.tool_input || {};
-    const highRisk=typeof policy.isHighRiskAsk==='function' && policy.isHighRiskAsk(toolName,toolInput,workspaceRoot);
+    const highRisk=typeof policy.isHighRiskAsk==='function' && policy.isHighRiskAsk(toolName,toolInput,workspaceRoot,scopeOptions);
     if (!highRisk && approvals.granted(id,toolName)) return verdict('allow');
     const answer=await approvals.emit(adapter,{sessionKey:id,toolName,toolInput,decision:'ask',reason});
     if (answer.decision==='allow-once'||answer.decision==='allow-session-tool') return verdict('allow');
@@ -48,12 +51,46 @@ function sessionWorkspace(adapter, id) {
     return '';
   }
 }
+function sessionDirectoryAccess(adapter, id, fallbackConfig = {}) {
+  try {
+    const session = adapter.sessionManager?.getSession?.(id);
+    const liveCfg = session?.config || adapter.sessionConfigs?.get?.(id) || fallbackConfig || {};
+    return {
+      directoryAccessMode: liveCfg.directoryAccessMode || fallbackConfig?.directoryAccessMode || 'workspace',
+      additionalDirectories: Array.isArray(liveCfg.additionalDirectories)
+        ? liveCfg.additionalDirectories
+        : (Array.isArray(fallbackConfig?.additionalDirectories) ? fallbackConfig.additionalDirectories : []),
+    };
+  } catch {
+    return {
+      directoryAccessMode: fallbackConfig?.directoryAccessMode || 'workspace',
+      additionalDirectories: Array.isArray(fallbackConfig?.additionalDirectories) ? fallbackConfig.additionalDirectories : [],
+    };
+  }
+}
+function latestSessionUserText(adapter, id) {
+  try {
+    const msgs = adapter.sessionManager?.getSession?.(id)?.messages;
+    if (!Array.isArray(msgs)) return '';
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const m = msgs[i];
+      if (!m || m.role !== 'user') continue;
+      const txt = typeof m.content === 'string'
+        ? m.content.trim()
+        : Array.isArray(m.content)
+          ? m.content.map((p) => (typeof p === 'string' ? p : (p?.text || ''))).join(' ').trim()
+          : '';
+      if (txt && !/^\[(SYSTEM|TOOL|AUTO|REMINDER|Persistent Task Plan)/i.test(txt)) return txt;
+    }
+  } catch {}
+  return '';
+}
 function permissionHook(adapter, id, config) {
   const check=adapter.createPermissionHandler(id,config.autoAccept,config.sessionMode,config.permissionMode,config.disallowedTools,config.planModeEnabled);
   return {matcher:'.*',hooks:[async input=>{
     // The snapshot barrier stays outside the gate: a cancelled turn must still
     // fail loudly instead of being reduced to a permission denial.
-    await require('./turn-snapshot.cjs').beforeTool(id,input.tool_name);
+    await turnSnapshot.beforeTool(id,input.tool_name);
     // Also capture a shadow checkpoint for Claude SDK mutating tools so the File Backup UI works across adapters.
     try {
       const ws = sessionWorkspace(adapter, id);
@@ -69,13 +106,12 @@ function permissionHook(adapter, id, config) {
     } catch {}
     // Interactive questions and plan approval keep their dedicated SDK callbacks.
     if (['AskUserQuestion','ExitPlanMode'].includes(input.tool_name)) return {continue:true};
-    const policy=require('./tool-gate-policy.cjs');
     // 规则表与 SDK 的判定一起聚合（deny > ask > grant）。
     // 全自动模式下不额外弹 ask 确认，但宿主进程保护与系统级不可逆破坏拦截始终生效。
     const toolInputObj = input.tool_input || {};
     if (typeof toolInputObj.command === 'string' && toolInputObj.command.trim()) {
       try {
-        require('./bash-command-guard.cjs').assertSafeBashCommand(toolInputObj.command);
+        bashCommandGuard.assertSafeBashCommand(toolInputObj.command);
       } catch (guardErr) {
         return verdict('deny', guardErr?.message || '命令被安全策略拦截');
       }
@@ -85,17 +121,39 @@ function permissionHook(adapter, id, config) {
       : null;
     if (hardDeny) return verdict('deny', hardDeny.reason);
 
+    // Unified anti-cheat & plan-mode quality guardrails (parity with OpenAI-API AgentLoop:
+    // blocks silent linter/tsconfig weakening, --no-verify bypass, unrequested git reset --hard,
+    // and mutating writes/commands while native Plan mode is enabled).
+    try {
+      const liveSess = adapter.sessionManager?.getSession?.(id);
+      const effPlanMode = Boolean(liveSess?.config?.planModeEnabled ?? config.planModeEnabled);
+      const guardrail = inspectToolCallGuardrails({
+        toolName: input.tool_name,
+        rawArgs: toolInputObj,
+        latestUserText: latestSessionUserText(adapter, id),
+        agentMode: effPlanMode ? 'plan' : 'code',
+      });
+      if (guardrail && guardrail.blocked) return verdict('deny', guardrail.message);
+    } catch {}
+
     const liveMode=runtimePermission(adapter,id,config.autoAccept,config.permissionMode);
     const applyRules=liveMode!=='full_auto';
     const workspaceRoot=sessionWorkspace(adapter,id);
-    const decision=await policy.evaluate(async ()=>{
+    const dirAccess=sessionDirectoryAccess(adapter,id,config);
+    const decision=await require('./tool-gate-policy.cjs').evaluate(async ()=>{
       const sdk=await check(input.tool_name,toolInputObj);
       if(!applyRules) return sdk;
-      const rule=policy.evaluateToolRuleWithOrientation({toolName:input.tool_name,toolInput:toolInputObj,workspaceRoot});
+      const rule=policy.evaluateToolRuleWithOrientation({
+        toolName:input.tool_name,
+        toolInput:toolInputObj,
+        workspaceRoot,
+        directoryAccessMode:dirAccess.directoryAccessMode,
+        additionalDirectories:dirAccess.additionalDirectories,
+      });
       return policy.aggregate([rule,sdk]);
     });
     if (decision.allow) return verdict('allow');
-    if (decision.decision==='ask') return confirm(adapter,id,input,decision.reason,workspaceRoot);
+    if (decision.decision==='ask') return confirm(adapter,id,input,decision.reason,workspaceRoot,dirAccess);
     return verdict('deny',decision.reason);
   }]};
 }

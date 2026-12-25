@@ -1947,6 +1947,21 @@ electron.contextBridge.exposeInMainWorld("shineAI", {
   util: {
     openExternal: (url) => electron.ipcRenderer.invoke(IPC.OPEN_EXTERNAL, url)
   },
+  // Self-hosted E2EE mobile remote control (opt-in, zero upstream cloud).
+  mobileRemote: {
+    getState: () => electron.ipcRenderer.invoke('dev:mobile-remote:state'),
+    saveConfig: (patch) => electron.ipcRenderer.invoke('dev:mobile-remote:save-config', patch),
+    testRelay: (relayUrl) => electron.ipcRenderer.invoke('dev:mobile-remote:test-relay', { relayUrl }),
+    startPairing: () => electron.ipcRenderer.invoke('dev:mobile-remote:start-pairing'),
+    cancelPairing: () => electron.ipcRenderer.invoke('dev:mobile-remote:cancel-pairing'),
+    revokeDevice: (deviceId) => electron.ipcRenderer.invoke('dev:mobile-remote:revoke-device', { deviceId }),
+    revokeAllDevices: () => electron.ipcRenderer.invoke('dev:mobile-remote:revoke-all'),
+    onChanged: (callback) => {
+      const listener = (_event, state) => callback(state);
+      electron.ipcRenderer.on('dev:mobile-remote:changed', listener);
+      return () => electron.ipcRenderer.removeListener('dev:mobile-remote:changed', listener);
+    }
+  },
   // Independent project installer updates; legacy hosted updater stays disabled.
   installerUpdate: {
     getState: () => electron.ipcRenderer.invoke('dev:installer-update:state'),

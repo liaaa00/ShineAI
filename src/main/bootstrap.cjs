@@ -54,6 +54,20 @@ app.setLoginItemSettings = () => {};
 installIpcPolicy(ipcMain, path.join(root, 'out/renderer'));
 installCloudIpcPolicy(ipcMain);
 installCloudNetworkPolicy(app);
+// Capture internal main-process session handlers so authenticated mobile remote clients
+// can auto-resume historical sessions and create/send through the exact desktop pipeline
+// without weakening renderer IPC source checks.
+const internalSessionHandlers = new Map();
+{
+  const captureChannels = new Set(['session:resume', 'session:create', 'session:send-message']);
+  const wrappedHandle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, handler) => {
+    if (captureChannels.has(channel) && typeof handler === 'function') {
+      internalSessionHandlers.set(channel, handler);
+    }
+    return wrappedHandle(channel, handler);
+  };
+}
 registerRuntimeInfo({ ipcMain, config });
 require('./extensions/installer-update.cjs').registerInstallerUpdate({ app, ipcMain, BrowserWindow: require('electron').BrowserWindow });
 require('./extensions/performance-diagnostics.cjs').registerPerformanceDiagnostics(ipcMain,config.userData);
@@ -89,17 +103,31 @@ if (!app.requestSingleInstanceLock()) { app.quit(); } else {
   // Connect a native confirmation fallback for tool-gate `ask` decisions in live
   // desktop sessions so Claude balanced/manual modes prompt the user instead of
   // failing immediately with "approval ui not connected".
+  const approvalChannel = require('./extensions/approval-request.cjs');
+  const mobileRemoteService = require('./extensions/remote-control.cjs').registerMobileRemote({
+    ipcMain,
+    BrowserWindow: require('electron').BrowserWindow,
+    powerSaveBlocker: require('electron').powerSaveBlocker,
+    config,
+    approvalChannel,
+    invokeSessionHandler: (channel, ...args) => {
+      const fn = internalSessionHandlers.get(channel);
+      return typeof fn === 'function' ? fn(null, ...args) : undefined;
+    },
+  });
   if (process.env.SHINEAI_DISABLE_APPROVAL_DIALOG !== '1') {
     try {
-      const approvalChannel = require('./extensions/approval-request.cjs');
       const { createDialogApprovals } = require('./extensions/web-llm-approval.cjs');
       const dialogApprovals = createDialogApprovals({ channel: approvalChannel });
-      approvalChannel.setConsumer((payload) => dialogApprovals.emit(null, payload));
+      approvalChannel.setConsumer(
+        mobileRemoteService.createCompositeApprovalConsumer((payload) => dialogApprovals.emit(null, payload))
+      );
     } catch {}
   }
   app.whenReady().then(() => pluginHost.startPluginHost({ app, ipc: ipcMain })).catch(error => console.warn('[plugins] host start failed:', error && error.message));
   app.on('will-quit', () => {
     pluginHost.stopPluginHost().catch(() => {});
+    try { mobileRemoteService.dispose(); } catch {}
     try { require('./extensions/approval-request.cjs').reset(); } catch {}
     try { require('./extensions/extension-registry.cjs').disposeAll(); } catch {}
     try { require('./extensions/claude-sse-proxy.cjs').closeSharedProxy().catch(() => {}); } catch {}

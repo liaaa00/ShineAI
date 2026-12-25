@@ -52,12 +52,33 @@ function extractLatestAssistantText(resultText, messages) {
   return '';
 }
 
+const LEAKED_TEXT_TOOL_CALL_RE = new RegExp(
+  [
+    '<tool_call\\b',
+    '<function_calls\\b',
+    '<invoke\\s+name=',
+    '\\{"(?:tool|tool_name|function|name)"\\s*:\\s*"(?:read_file|write_file|edit_file|apply_patch|bash|glob|grep|repo_map|update_plan|call_mcp_tool|spawn_agent|Read|Edit|Write|Bash)"',
+    '```(?:tool_call|tool_code|function_call)\\b',
+    '(?:^|\\n)\\s*(?:read_file|write_file|edit_file|apply_patch|bash|update_plan|call_mcp_tool)\\s*\\(\\s*\\{',
+  ].join('|'),
+  'i'
+);
+
 function isPrematureIntentOnlyStop(text, options = {}) {
   const { hadToolCalls = false } = options || {};
-  if (!hadToolCalls) return false;
-
   const trimmed = String(text || '').trim();
-  if (!trimmed || trimmed.length > MAX_INTENT_ONLY_CHARS) return false;
+  if (!trimmed) return false;
+
+  // Crush-style plain-text leaked tool-call detection (gives Claude SDK parity without new bundle anchors).
+  if (
+    (trimmed.length <= 2200 || /<tool_call\b|<function_calls\b|<invoke\s+name=/i.test(trimmed)) &&
+    LEAKED_TEXT_TOOL_CALL_RE.test(trimmed)
+  ) {
+    return true;
+  }
+
+  if (!hadToolCalls) return false;
+  if (trimmed.length > MAX_INTENT_ONLY_CHARS) return false;
 
   // Never intercept structured replies (code fences, tables, bullet lists, or links).
   if (/```|\n\s*(?:[-*+]|\d+\.)\s+|\|.+\||https?:\/\//i.test(trimmed)) return false;

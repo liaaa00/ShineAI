@@ -126,6 +126,33 @@ function sliceSpan(lineInfos, startLineIdx, lineCount) {
  * Finds a single unambiguous match for `oldString` inside `content` using a
  * strict-to-tolerant cascade and returns the exact byte/char span + replacement text.
  */
+const READ_FILE_PREFIX_RE = /^\s*(?:L?\d+#[23456789abcdefghjkmnpqrstuvwxyz]{2}|\d+)\s*\|\s?/i;
+
+/**
+ * Detect when a model accidentally copied `read_file` line-number / Hashline prefixes
+ * (e.g. `42#k9 | const x = 1;` or `42 | const x = 1;`) into `old_string` / `new_string`.
+ * Only strips when EVERY non-empty line carries the prefix, so Markdown pipe tables or
+ * bitwise `|` expressions are never corrupted.
+ */
+function stripReadFileLinePrefixes(text) {
+  if (typeof text !== 'string' || !text.includes('|')) return null;
+  const eol = detectLineEnding(text);
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  let nonEmpty = 0;
+  let matched = 0;
+  const stripped = lines.map((line) => {
+    if (!line.trim()) return line;
+    nonEmpty += 1;
+    if (READ_FILE_PREFIX_RE.test(line)) {
+      matched += 1;
+      return line.replace(READ_FILE_PREFIX_RE, '');
+    }
+    return line;
+  });
+  if (nonEmpty === 0 || matched !== nonEmpty) return null;
+  return stripped.join(eol);
+}
+
 function findUniqueReplacementMatch(content, oldString, newString, options = {}) {
   if (typeof content !== 'string' || typeof oldString !== 'string' || oldString.length === 0) {
     return { ok: false, reason: 'not_found', indices: [] };
@@ -375,6 +402,27 @@ function findUniqueReplacementMatch(content, oldString, newString, options = {})
       }
       if (anchorCandidates.length > 1) {
         return { ok: false, reason: 'multiple', stage: 'block_anchor', indices: anchorCandidates.map((h) => h.index), spans: anchorCandidates };
+      }
+    }
+  }
+
+  // Stage 7: Fallback when model accidentally copied `read_file` Hashline (`42#k9 | `)
+  // or line-number (`42 | `) prefixes into `old_string` (and optionally `new_string`).
+  if (!options._strippedHashlinePrefix) {
+    const strippedOld = stripReadFileLinePrefixes(oldString);
+    if (strippedOld !== null && strippedOld !== oldString && strippedOld.length > 0) {
+      const strippedNew = stripReadFileLinePrefixes(newString);
+      const retry = findUniqueReplacementMatch(
+        content,
+        strippedOld,
+        strippedNew !== null ? strippedNew : newString,
+        { ...options, _strippedHashlinePrefix: true }
+      );
+      if (retry.ok) {
+        return { ...retry, stage: 'hashline_prefix_strip' };
+      }
+      if (retry.reason === 'multiple') {
+        return { ...retry, stage: 'hashline_prefix_strip' };
       }
     }
   }
@@ -1045,6 +1093,7 @@ function createClaudeTolerantEditHook() {
 
 module.exports = {
   APPLY_PATCH_TOOL_DEF,
+  stripReadFileLinePrefixes,
   findUniqueReplacementMatch,
   parseCodexPatch,
   applyHunksToContent,

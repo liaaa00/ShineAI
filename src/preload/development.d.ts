@@ -5,6 +5,52 @@ export interface InstallerUpdateState {
   size?:number; transferred?:number; checkedAt?:string;
 }
 /** Additional methods on window.shineAI, independent of the removed hosted updater. */
+export interface MobileRemoteDevice {
+  deviceId: string;
+  deviceName: string;
+  pairedAt: string;
+  lastSeenAt: string;
+  online: boolean;
+  transport: 'relay' | 'lan' | null;
+}
+export interface MobileRemotePairing {
+  active: boolean;
+  pairCode: string;
+  expiresAt: number;
+  pairUrl: string;
+  qrDataUrl: string;
+}
+export interface MobileRemoteState {
+  enabled: boolean;
+  status: 'disabled' | 'connecting' | 'connected' | 'idle' | 'error';
+  lastError: string;
+  relayPreset: 'community' | 'custom';
+  defaultCommunityRelayUrl: string;
+  relayUrl: string;
+  relayToken: string;
+  hostId: string;
+  hostName: string;
+  keepAwake: boolean;
+  keepAwakeActive: boolean;
+  lanEnabled: boolean;
+  lanPort: number;
+  lanUrls: string[];
+  devices: MobileRemoteDevice[];
+  pairing: MobileRemotePairing | null;
+  pendingApprovalsCount: number;
+}
+export interface MobileRemoteBridge {
+  mobileRemote: {
+    getState(): Promise<MobileRemoteState>;
+    saveConfig(patch: Partial<Pick<MobileRemoteState, 'enabled' | 'relayPreset' | 'relayUrl' | 'relayToken' | 'hostName' | 'keepAwake' | 'lanEnabled' | 'lanPort'>>): Promise<{ success: boolean; error?: string; state: MobileRemoteState }>;
+    testRelay(relayUrl?: string): Promise<{ ok: boolean; latencyMs?: number; authMode?: 'open' | 'token'; multiUser?: boolean; hostsOnline?: number; phonesOnline?: number; error?: string }>;
+    startPairing(): Promise<{ success: boolean; error?: string; state: MobileRemoteState }>;
+    cancelPairing(): Promise<{ success: boolean; state: MobileRemoteState }>;
+    revokeDevice(deviceId: string): Promise<{ success: boolean; state: MobileRemoteState }>;
+    revokeAllDevices(): Promise<{ success: boolean; state: MobileRemoteState }>;
+    onChanged(callback: (state: MobileRemoteState) => void): () => void;
+  };
+}
 export interface InstallerUpdateBridge {
   installerUpdate: {
     getState():Promise<InstallerUpdateState>;

@@ -503,19 +503,252 @@ function commandAction(command, zh) {
   return say('执行命令','Run command');
 }
 
+const TOOL_DISCOVERY_TOOLS = new Set(['search_mcp_tools', 'toolsearch', 'tool_search']);
+const SKILL_DISCOVERY_TOOLS = new Set(['search_skills', 'skill_search']);
+const MCP_WRAPPER_TOOLS = new Set(['call_mcp_tool', 'mcp_call_tool', 'mcp_call', 'mcptool']);
+const IGNORED_MCP_SERVERS = new Set(['__builtin__', 'builtin', 'shineai-agent', 'shineai_agent', 'default']);
+
+const MCP_SUBTOOL_LABELS = new Map([
+  // Built-in browser (shineai-claw) & Playwright / Chrome DevTools MCP
+  ['browser_navigate', { zh: '打开网页', en: 'Open page', target: 'url' }],
+  ['navigate', { zh: '打开网页', en: 'Open page', target: 'url' }],
+  ['navigate_page', { zh: '打开网页', en: 'Open page', target: 'url' }],
+  ['goto', { zh: '打开网页', en: 'Open page', target: 'url' }],
+  ['open_url', { zh: '打开网页', en: 'Open page', target: 'url' }],
+  ['browser_new_tab', { zh: '新建标签页', en: 'New browser tab', target: 'url' }],
+  ['new_tab', { zh: '新建标签页', en: 'New browser tab', target: 'url' }],
+  ['new_page', { zh: '新建标签页', en: 'New browser tab', target: 'url' }],
+  ['browser_close_tab', { zh: '关闭标签页', en: 'Close browser tab' }],
+  ['close_tab', { zh: '关闭标签页', en: 'Close browser tab' }],
+  ['close_page', { zh: '关闭标签页', en: 'Close browser tab' }],
+  ['browser_reload', { zh: '刷新网页', en: 'Reload page' }],
+  ['reload', { zh: '刷新网页', en: 'Reload page' }],
+  ['browser_back', { zh: '返回上一页', en: 'Go back' }],
+  ['browser_go_back', { zh: '返回上一页', en: 'Go back' }],
+  ['go_back', { zh: '返回上一页', en: 'Go back' }],
+  ['browser_forward', { zh: '前进下一页', en: 'Go forward' }],
+  ['browser_go_forward', { zh: '前进下一页', en: 'Go forward' }],
+  ['go_forward', { zh: '前进下一页', en: 'Go forward' }],
+  ['browser_snapshot', { zh: '读取页面内容', en: 'Read page content' }],
+  ['browser_get_page_text', { zh: '读取页面内容', en: 'Read page content' }],
+  ['browser_extract', { zh: '提取页面内容', en: 'Extract page content' }],
+  ['get_page_text', { zh: '读取页面内容', en: 'Read page content' }],
+  ['page_snapshot', { zh: '读取页面内容', en: 'Read page content' }],
+  ['take_snapshot', { zh: '读取页面内容', en: 'Read page content' }],
+  ['browser_screenshot', { zh: '截取网页画面', en: 'Take page screenshot' }],
+  ['browser_take_screenshot', { zh: '截取网页画面', en: 'Take page screenshot' }],
+  ['take_screenshot', { zh: '截取网页画面', en: 'Take page screenshot' }],
+  ['screenshot', { zh: '截取网页画面', en: 'Take page screenshot' }],
+  ['browser_click', { zh: '点击页面元素', en: 'Click page element' }],
+  ['click', { zh: '点击页面元素', en: 'Click page element' }],
+  ['browser_double_click', { zh: '双击页面元素', en: 'Double-click element' }],
+  ['double_click', { zh: '双击页面元素', en: 'Double-click element' }],
+  ['browser_hover', { zh: '悬停页面元素', en: 'Hover page element' }],
+  ['hover', { zh: '悬停页面元素', en: 'Hover page element' }],
+  ['browser_type', { zh: '输入页面内容', en: 'Type into page' }],
+  ['browser_fill', { zh: '输入页面内容', en: 'Type into page' }],
+  ['browser_input', { zh: '输入页面内容', en: 'Type into page' }],
+  ['fill', { zh: '输入页面内容', en: 'Type into page' }],
+  ['fill_form', { zh: '填写页面表单', en: 'Fill page form' }],
+  ['type_text', { zh: '输入页面内容', en: 'Type into page' }],
+  ['browser_press_key', { zh: '发送按键操作', en: 'Press key' }],
+  ['press_key', { zh: '发送按键操作', en: 'Press key' }],
+  ['browser_select_option', { zh: '选择页面选项', en: 'Select page option' }],
+  ['select_option', { zh: '选择页面选项', en: 'Select page option' }],
+  ['browser_scroll', { zh: '滚动网页', en: 'Scroll page' }],
+  ['scroll', { zh: '滚动网页', en: 'Scroll page' }],
+  ['browser_wait', { zh: '等待页面加载', en: 'Wait for page' }],
+  ['browser_wait_for', { zh: '等待页面加载', en: 'Wait for page' }],
+  ['wait_for', { zh: '等待页面加载', en: 'Wait for page' }],
+  ['browser_evaluate', { zh: '执行页面脚本', en: 'Run page script' }],
+  ['evaluate_script', { zh: '执行页面脚本', en: 'Run page script' }],
+  ['run_script', { zh: '执行页面脚本', en: 'Run page script' }],
+  ['browser_set_viewport', { zh: '调整页面视口', en: 'Resize viewport' }],
+  ['resize_page', { zh: '调整页面视口', en: 'Resize viewport' }],
+  ['browser_download_url', { zh: '下载网页资源', en: 'Download web file', target: 'url' }],
+  ['download_url', { zh: '下载网页资源', en: 'Download web file', target: 'url' }],
+  ['browser_get_diagnostics', { zh: '检查页面诊断', en: 'Check page diagnostics' }],
+  ['browser_console_messages', { zh: '检查页面日志', en: 'Check console logs' }],
+  ['list_console_messages', { zh: '检查页面日志', en: 'Check console logs' }],
+  ['get_console_message', { zh: '检查页面日志', en: 'Check console logs' }],
+  ['browser_network_requests', { zh: '检查网络请求', en: 'Check network requests' }],
+  ['list_network_requests', { zh: '检查网络请求', en: 'Check network requests' }],
+  ['get_network_request', { zh: '检查网络请求', en: 'Check network requests' }],
+  ['browser_list_targets', { zh: '查看浏览器状态', en: 'Inspect browser state' }],
+  ['browser_list_windows', { zh: '查看浏览器窗口', en: 'List browser windows' }],
+  ['browser_list_tabs', { zh: '查看标签页列表', en: 'List browser tabs' }],
+  ['browser_get_app_state', { zh: '查看浏览器状态', en: 'Inspect browser state' }],
+  ['browser_get_capabilities', { zh: '查看浏览器能力', en: 'Check browser capabilities' }],
+  ['list_pages', { zh: '查看标签页列表', en: 'List browser tabs' }],
+  ['browser_select_tab', { zh: '切换标签页', en: 'Switch browser tab' }],
+  ['browser_switch_tab', { zh: '切换标签页', en: 'Switch browser tab' }],
+  ['select_page', { zh: '切换标签页', en: 'Switch browser tab' }],
+  // SSH / remote host
+  ['ssh_connect', { zh: '连接远程主机', en: 'Connect remote host', target: 'host' }],
+  ['ssh_exec', { zh: '执行远程命令', en: 'Run remote command', target: 'host' }],
+  ['ssh_exec_safe', { zh: '执行远程命令', en: 'Run remote command', target: 'host' }],
+  ['ssh_profile_list', { zh: '查看远程主机列表', en: 'List SSH profiles' }],
+  ['ssh_profile_save', { zh: '保存远程主机配置', en: 'Save SSH profile', target: 'host' }],
+  ['ssh_upload', { zh: '上传远程文件', en: 'Upload remote file', target: 'file' }],
+  ['sftp_upload', { zh: '上传远程文件', en: 'Upload remote file', target: 'file' }],
+  ['ssh_download', { zh: '下载远程文件', en: 'Download remote file', target: 'file' }],
+  ['sftp_download', { zh: '下载远程文件', en: 'Download remote file', target: 'file' }],
+  // Memory & knowledge library
+  ['memory_recall', { zh: '检索长期记忆', en: 'Recall memory', target: 'query' }],
+  ['recall_memory', { zh: '检索长期记忆', en: 'Recall memory', target: 'query' }],
+  ['memory_save', { zh: '保存长期记忆', en: 'Save memory' }],
+  ['save_memory', { zh: '保存长期记忆', en: 'Save memory' }],
+  ['memory_update', { zh: '更新长期记忆', en: 'Update memory' }],
+  ['update_memory', { zh: '更新长期记忆', en: 'Update memory' }],
+  ['memory_forget', { zh: '归档长期记忆', en: 'Archive memory' }],
+  ['memory_archive', { zh: '归档长期记忆', en: 'Archive memory' }],
+  ['memory_list', { zh: '查看记忆列表', en: 'List memories' }],
+  ['memory_list_pending', { zh: '查看待核验记忆', en: 'List pending memories' }],
+  ['memory_verify', { zh: '核验长期记忆', en: 'Verify memory' }],
+  ['library_search', { zh: '搜索资料库', en: 'Search library', target: 'query' }],
+  ['library_read', { zh: '读取资料库', en: 'Read library', target: 'file_or_query' }],
+  ['library_list', { zh: '查看资料库列表', en: 'List library' }],
+  // Office / skills / sessions / team built-ins
+  ['office_generate', { zh: '生成办公文档', en: 'Generate document', target: 'file_or_query' }],
+  ['office_read', { zh: '读取办公文档', en: 'Read document', target: 'file' }],
+  ['create_learned_skill', { zh: '沉淀可复用技能', en: 'Create reusable skill', target: 'query' }],
+  ['analyze_skill_repo', { zh: '分析技能仓库', en: 'Analyze skill repo', target: 'url_or_query' }],
+  ['install_skill', { zh: '安装技能', en: 'Install skill', target: 'query' }],
+  ['install_plugin', { zh: '安装插件', en: 'Install plugin', target: 'query' }],
+  ['create_standalone_session', { zh: '创建独立会话', en: 'Create standalone session' }],
+  ['send_to_session', { zh: '向其他会话发消息', en: 'Message session' }],
+  ['watch_session', { zh: '监听会话状态', en: 'Watch session' }],
+  ['unwatch_session', { zh: '取消会话监听', en: 'Unwatch session' }],
+  ['list_session_watches', { zh: '查看会话监听列表', en: 'List session watches' }],
+  ['team_land_integration', { zh: '合并团队成果', en: 'Land team integration' }],
+  ['check_merge_conflict', { zh: '检查合并冲突', en: 'Check merge conflict' }],
+]);
+
+function shortStepToken(value, maxLen = 24) {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (!text || text.startsWith('{') || text.startsWith('[')) return '';
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
+}
+
+function extractUrlHost(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  try {
+    return new URL(trimmed).hostname || '';
+  } catch {
+    return '';
+  }
+}
+
+function cleanMcpServerId(value) {
+  const raw = shortStepToken(typeof value === 'string' ? value : '', 24);
+  if (!raw || IGNORED_MCP_SERVERS.has(raw.toLowerCase())) return '';
+  const stripped = raw.replace(/^mcp[-_]/i, '').trim();
+  return stripped || raw;
+}
+
+function cleanMcpSubToolDisplay(toolName, serverId) {
+  let clean = shortStepToken(toolName, 32);
+  if (!clean) return '';
+  if (serverId) {
+    const lowServer = serverId.toLowerCase();
+    const lowClean = clean.toLowerCase();
+    if (lowClean.startsWith(`${lowServer}_`) || lowClean.startsWith(`${lowServer}-`)) {
+      const rest = clean.slice(serverId.length + 1).trim();
+      if (rest) clean = rest;
+    }
+  }
+  return clean.length > 26 ? `${clean.slice(0, 25)}…` : clean;
+}
+
+function pickMcpTarget(args, mode = 'auto') {
+  if (!args || typeof args !== 'object') return '';
+  const pickUrl = () => extractUrlHost(args.url || args.href || args.uri || args.repo_url || args.repoUrl);
+  const pickHost = () => shortStepToken(args.profile || args.host || args.hostname || args.alias || args.target_host, 20);
+  const pickFile = () => {
+    for (const k of ['file_path', 'filePath', 'path', 'target_file', 'output_path', 'outputPath', 'filename', 'file']) {
+      if (typeof args[k] === 'string' && args[k].trim()) return shortStepToken(basename(args[k]), 24);
+    }
+    return '';
+  };
+  const pickQuery = () => {
+    for (const k of ['query', 'keyword', 'keywords', 'search', 'q', 'topic', 'title', 'name', 'repo', 'repository', 'table', 'channel']) {
+      const token = shortStepToken(args[k], 22);
+      if (token) return token;
+    }
+    return '';
+  };
+  if (mode === 'url') return pickUrl();
+  if (mode === 'host') return pickHost();
+  if (mode === 'file') return pickFile();
+  if (mode === 'query') return pickQuery();
+  if (mode === 'file_or_query') return pickFile() || pickQuery();
+  if (mode === 'url_or_query') return pickUrl() || pickQuery();
+  return pickUrl() || pickFile() || pickQuery();
+}
+
+function parseDirectMcpTool(tool) {
+  const raw = String(tool || '').trim();
+  if (!raw.startsWith('mcp__')) return { server: '', name: normalize(raw).replace(/^mcp_shineai-agent_/, '') };
+  const parts = raw.split('__').filter(Boolean);
+  if (parts.length >= 3) {
+    return { server: parts[1], name: parts.slice(2).join('__').trim().toLowerCase() };
+  }
+  return { server: '', name: normalize(raw).replace(/^mcp_shineai-agent_/, '') };
+}
+
+function formatMcpSubToolLabel(nested, nestedArgs, serverId, zh, allowGeneric = true) {
+  const known = MCP_SUBTOOL_LABELS.get(nested);
+  if (known) {
+    const base = zh ? known.zh : known.en;
+    const target = known.target ? pickMcpTarget(nestedArgs, known.target) : '';
+    if (!target) return base;
+    return known.target === 'query' ? `${base} · ${target}` : `${base} ${target}`;
+  }
+  if (!allowGeneric || !nested) return '';
+  const srv = cleanMcpServerId(serverId);
+  const toolDisp = cleanMcpSubToolDisplay(nested, srv);
+  if (!toolDisp) return '';
+  const target = pickMcpTarget(nestedArgs, 'auto');
+  const head = srv
+    ? (zh ? `调用 ${srv} · ${toolDisp}` : `Call ${srv} · ${toolDisp}`)
+    : (zh ? `调用外部工具 · ${toolDisp}` : `Call external tool · ${toolDisp}`);
+  if (target && (head.length + target.length + 3) <= 52) {
+    return `${head} · ${target}`;
+  }
+  return head;
+}
+
+function discoveryQuery(args) {
+  return shortStepToken(args.query || args.keyword || args.keywords || args.server_id || args.serverId, 24);
+}
+
 // Compact rows never use result text as their title. The disclosure owns the raw data.
 export function stepLabel(tool, input, zh = true, {fileLink = false, fallback = ''} = {}) {
   const args = parseStepInput(input);
-  const name = normalize(tool).replace(/^mcp_shineai-agent_/, '');
+  const { server: directServer, name } = parseDirectMcpTool(tool);
   const say = (cn,en) => zh ? cn : en;
+  if (TOOL_DISCOVERY_TOOLS.has(name) || SKILL_DISCOVERY_TOOLS.has(name)) {
+    const base = stepActions.get(name)[zh ? 0 : 1];
+    const q = discoveryQuery(args);
+    return q ? `${base} · ${q}` : base;
+  }
   if (stepActions.has(name)) return stepActions.get(name)[zh ? 0 : 1];
-  if (/^(?:call_mcp_tool|mcp_call_tool|mcp_call|mcptool)$/.test(name)) {
-    const nested = normalize(args.tool_name || args.toolName);
+  if (MCP_WRAPPER_TOOLS.has(name)) {
+    const nested = normalize(args.tool_name || args.toolName || args.name);
+    const nestedArgs = parseStepInput(args.arguments ?? args.args ?? {});
+    const serverId = args.server_id || args.serverId || args.serverName || args.server || '';
+    if (TOOL_DISCOVERY_TOOLS.has(nested) || SKILL_DISCOVERY_TOOLS.has(nested)) {
+      return stepLabel(nested, nestedArgs, zh, { fileLink, fallback });
+    }
     if (stepActions.has(nested)) return stepActions.get(nested)[zh ? 0 : 1];
     if (nested && nested !== name && toolCategory(nested) !== 'unknown') {
-      return stepLabel(nested, args.arguments ?? args.args ?? {}, zh, { fileLink, fallback });
+      return stepLabel(nested, nestedArgs, zh, { fileLink, fallback });
     }
-    return say('调用外部工具','Call external tool');
+    const mcpLabel = formatMcpSubToolLabel(nested, nestedArgs, serverId, zh, true);
+    return mcpLabel || say('调用外部工具','Call external tool');
   }
   const category = toolCategory(name);
   if (category === 'skill') {
@@ -549,23 +782,32 @@ export function stepLabel(tool, input, zh = true, {fileLink = false, fallback = 
     return sub ? `${say('扫描代码结构', 'Scan code structure')} ${basename(sub)}` : say('扫描代码结构', 'Scan code structure');
   }
   if (category !== 'unknown' && zh) return findSpec(name).noObject;
+  const directMcpLabel = formatMcpSubToolLabel(name, args, directServer, zh, Boolean(directServer && !IGNORED_MCP_SERVERS.has(directServer.toLowerCase())));
+  if (directMcpLabel) return directMcpLabel;
   return fallback || say('调用工具','Run tool');
 }
 
+function collapsibleRunCategory(op) {
+  const { name } = parseDirectMcpTool(operationName(op));
+  if (TOOL_DISCOVERY_TOOLS.has(name)) return 'tool_discovery';
+  const cat = toolCategory(name);
+  if (cat === 'file_search' || cat === 'content_search') return cat;
+  return null;
+}
+
 /**
- * Collapses long contiguous runs (>= minCollapse) of completed, non-failing
- * read-only file/content searches (e.g. 33 parallel `glob` extension probes)
- * into one expandable batch item so the conversation stays scannable.
+ * Collapses long contiguous runs of completed, non-failing read-only searches
+ * (e.g. >=4 parallel `glob`/`grep` probes or >=3 consecutive `search_mcp_tools`
+ * lookups) into one expandable batch item so the conversation stays scannable.
  */
-export function groupConsecutiveSearchRuns(operations = [], { minCollapse = 4 } = {}) {
+export function groupConsecutiveSearchRuns(operations = [], { minCollapse = 4, minToolDiscoveryCollapse = 3 } = {}) {
   const list = Array.isArray(operations) ? operations : [];
   const items = [];
   let i = 0;
   while (i < list.length) {
     const op = list[i];
-    const name = operationName(op);
-    const cat = toolCategory(name);
-    const collapsible = (cat === 'file_search' || cat === 'content_search')
+    const cat = collapsibleRunCategory(op);
+    const collapsible = Boolean(cat)
       && op?.outcomeStatus !== 'failed'
       && Boolean(op?.result);
     if (!collapsible) {
@@ -576,18 +818,22 @@ export function groupConsecutiveSearchRuns(operations = [], { minCollapse = 4 } 
     let j = i + 1;
     while (j < list.length) {
       const nextOp = list[j];
-      const nextCat = toolCategory(operationName(nextOp));
+      const nextCat = collapsibleRunCategory(nextOp);
       if (nextCat !== cat || nextOp?.outcomeStatus === 'failed' || !nextOp?.result) break;
       j += 1;
     }
     const runLen = j - i;
-    if (runLen >= minCollapse) {
+    const threshold = cat === 'tool_discovery' ? minToolDiscoveryCollapse : minCollapse;
+    if (runLen >= threshold) {
       const run = list.slice(i, j);
       const patterns = [];
       const seen = new Set();
       for (const item of run) {
         const inp = operationInput(item);
-        const pat = typeof inp?.pattern === 'string' ? inp.pattern.trim() : (typeof inp?.query === 'string' ? inp.query.trim() : '');
+        const rawPat = cat === 'tool_discovery'
+          ? (inp?.query || inp?.keyword || inp?.keywords || inp?.server_id || inp?.serverId || '')
+          : (inp?.pattern || inp?.query || '');
+        const pat = typeof rawPat === 'string' ? rawPat.replace(/\s+/g, ' ').trim() : '';
         if (pat && !seen.has(pat)) {
           seen.add(pat);
           if (patterns.length < 4) patterns.push(pat.length > 22 ? `${pat.slice(0, 21)}…` : pat);
@@ -643,7 +889,7 @@ export function deriveLiveFooterStatus({
   if (toolStatus?.status && !/^(completed|failed|error|cancelled|stopped|done|idle|interrupted|timeout)$/i.test(toolStatus.status)) {
     const toolName = toolStatus.toolName || '';
     const spec = findSpec(normalize(toolName));
-    if (stepActions.has(normalize(toolName)) || spec.category === 'command' || spec.category === 'skill') {
+    if (stepActions.has(normalize(toolName)) || spec.category === 'command' || spec.category === 'skill' || spec.category === 'mcp_call' || MCP_SUBTOOL_LABELS.has(normalize(toolName))) {
       const label = stepLabel(toolName, toolStatus.detail, zh);
       return { phase:'tool', waitingFirstReply:false, label:zh ? runningToolSummary(label) : label };
     }

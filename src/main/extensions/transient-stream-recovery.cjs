@@ -54,11 +54,14 @@ const HTTP_TRANSIENT_CODES = new Map([
 ]);
 
 const NETWORK_TRANSIENT_PATTERNS = [
+  { re: /\b(?:temporarily\s+at\s+capacity|model\s+is\s+(?:temporarily\s+)?at\s+capacity|server\s+(?:is\s+)?(?:temporarily\s+)?(?:overloaded|at\s+capacity))\b/i, code: '529', zh: '上游模型暂时满载', en: 'Selected model temporarily at capacity' },
   { re: /\boverloaded(?:_error)?\b/i, code: '529', zh: '上游服务暂时过载', en: 'Upstream temporarily overloaded' },
   { re: /\bbad\s*gateway\b/i, code: '502', zh: '上游网关错误', en: 'Upstream bad gateway' },
   { re: /\bservice\s+unavailable\b/i, code: '503', zh: '上游服务暂不可用', en: 'Upstream temporarily unavailable' },
   { re: /\bgateway\s+time[\s-]*out\b/i, code: '504', zh: '上游网关超时', en: 'Upstream gateway timeout' },
   { re: /\bclient\s+closed\s+request\b/i, code: '499', zh: '上游连接瞬时中断', en: 'Upstream connection closed' },
+  { re: /\b(?:idle\s+timeout\s+waiting\s+for\s+SSE|stream\s+idle\s+timeout)\b/i, code: 'sse_timeout', zh: '上游流式响应空闲超时', en: 'Upstream SSE stream idle timeout', sseIdleTimeout: true },
+  { re: /\b(?:stream\s+disconnected\s+before\s+completion|stream\s+closed\s+before\s+response\.completed|connection\s+closed\s+before\s+(?:message|response)\s+completed)\b/i, code: 'network', zh: '上游流式连接中断', en: 'Upstream stream disconnected before completion' },
   { re: /\b(?:ECONNRESET|ECONNABORTED|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT)\b/i, code: 'network', zh: '上游网络连接中断', en: 'Upstream network interrupted' },
   { re: /\b(?:socket\s+hang\s+up|connection\s+reset|premature\s+close|stream\s+closed\s+prematurely|unexpected\s+eof|other\s+side\s+closed|terminated)\b/i, code: 'network', zh: '上游流式连接中断', en: 'Upstream stream interrupted' },
   { re: /\b(?:ETIMEDOUT|network\s+error|fetch\s+failed)\b/i, code: 'network', zh: '上游网络请求超时', en: 'Upstream network timed out' },
@@ -111,7 +114,7 @@ function classifyTransientStreamError(input) {
 
   // Only treat generic network keywords as transient errors when message looks like an error payload.
   const looksLikeError = /^(?:API\s+Error|Error|FetchError|TypeError|SystemError|Stream|⚠️|❌)/i.test(text)
-    || /\b(?:error|failed|exception|timeout|timed out|reset|hang up|overloaded|unavailable|gateway|closed|eof|ECONN|ETIMEDOUT|EPIPE|UND_ERR)\b/i.test(text);
+    || /\b(?:error|failed|exception|timeout|timed out|reset|hang up|overloaded|at\s+capacity|unavailable|gateway|closed|eof|ECONN|ETIMEDOUT|EPIPE|UND_ERR)\b/i.test(text);
   if (!looksLikeError) return null;
 
   for (const entry of NETWORK_TRANSIENT_PATTERNS) {
@@ -120,6 +123,7 @@ function classifyTransientStreamError(input) {
         transient: true,
         code: entry.code,
         httpStatus: /^\d{3}$/.test(entry.code) ? Number(entry.code) : null,
+        sseIdleTimeout: Boolean(entry.sseIdleTimeout),
         label: /^\d{3}$/.test(entry.code) ? `HTTP ${entry.code}` : '网络中断',
         zhReason: entry.zh,
         enReason: entry.en,
@@ -349,7 +353,9 @@ function createRecoveryController(options = {}) {
   }
 
   function emitExhaustedSystemMessage(adapter, sessionId, sessionObj, info, attempts, helpers = {}) {
-    const content = buildExhaustedNotice(info, attempts, true, helpers.timeoutSec ?? null);
+    const content = typeof helpers.customContent === 'string' && helpers.customContent
+      ? helpers.customContent
+      : buildExhaustedNotice(info, attempts, true, helpers.timeoutSec ?? null);
     const id = typeof helpers.createId === 'function' ? helpers.createId() : `transient-exhausted-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const message = {
       id,
@@ -630,6 +636,30 @@ function createRecoveryController(options = {}) {
       entry.responseTimer = null;
     }
 
+    // If Codex CLI itself already exhausted 3+ internal reconnect retries and still
+    // ended with an SSE idle timeout (e.g. relay 180s/300s read timeout on long
+    // reasoning/output), avoid trapping the user in another 20+ minute hidden loop;
+    // surface one actionable recovery card with one-click "继续执行" right away.
+    const codexInternalRetries = Number(codexSession._codexReconnectAttempts) || 0;
+    if (info.sseIdleTimeout && codexInternalRetries >= 3) {
+      clearScheduledTimer(entry);
+      codexSession._codexReconnectAttempts = 0;
+      entry.active = false;
+      entry.exhausted = true;
+      entry.code = info.code;
+      entry.label = info.label;
+      entry.zhReason = info.zhReason;
+      entry.enReason = info.enReason;
+      entry.version += 1;
+      entry.lastUpdatedAt = new Date().toISOString();
+      broadcast(sessionId);
+      emitExhaustedSystemMessage(adapter, sessionId, codexSession, info, codexInternalRetries, {
+        customContent: `${EXHAUSTED_PREFIX_ZH}（${info.zhReason}，Codex 内部已自动重连 ${codexInternalRetries} 次仍超时），已保留当前进度，请点击下方「继续执行」恢复；若持续出现，建议调低思考强度（如改用 high）或切换中转接口。`,
+      });
+      adapter.finalizeTurn?.(sessionId, codexSession, timestamp || new Date().toISOString());
+      return true;
+    }
+
     if (entry.attempt >= maxAttempts) {
       clearScheduledTimer(entry);
       entry.active = false;
@@ -757,16 +787,30 @@ function createRecoveryController(options = {}) {
   }
 
   function observeCodexProgress(sessionId, session, method, params = {}) {
-    const threadId = params.threadId || params.thread_id || params.thread?.id;
-    const turnId = params.turnId || params.turn_id;
+    const payload = params && typeof params.msg === 'object' && params.msg ? params.msg : params;
+    const threadId = payload.threadId || payload.thread_id || params.threadId || params.thread_id || payload.thread?.id || params.thread?.id;
+    const turnId = payload.turnId || payload.turn_id || params.turnId || params.turn_id;
     if (threadId && session.threadId && threadId !== session.threadId) return;
     if (turnId && session.activeTurnId && turnId !== session.activeTurnId) return;
     const delta = /^(item\/agentMessage\/delta|agent\/messageDelta|item\/reasoning\/(summaryTextDelta|textDelta))$/.test(method)
-      && Boolean(params.delta || params.text);
-    const item = /^(item\/started|item\/completed)$/.test(method)
-      && (['commandExecution', 'mcpToolCall', 'fileChange', 'webSearch', 'imageGeneration'].includes(params.item?.type)
-        || method === 'item/completed' && params.item?.type === 'agentMessage' && Boolean(params.item.text));
-    if (delta || item) {
+      && Boolean(payload.delta || payload.text || params.delta || params.text);
+    const reasoningPart = method === 'item/reasoning/summaryPartAdded';
+    const itemObj = payload.item || params.item;
+    const itemType = String(itemObj?.type || '');
+    const isCompleted = method === 'item/completed' || method === 'codex/event/item_completed';
+    const isStarted = method === 'item/started' || method === 'codex/event/item_started';
+    const hasReasoningBody = /^reasoning$/i.test(itemType) && Boolean(
+      itemObj?.encrypted_content
+      || itemObj?.encryptedContent
+      || (Array.isArray(itemObj?.summary) && itemObj.summary.length > 0)
+      || (Array.isArray(itemObj?.content) && itemObj.content.length > 0)
+      || (typeof itemObj?.text === 'string' && itemObj.text.length > 0)
+    );
+    const item = (isStarted || isCompleted)
+      && (['commandExecution', 'mcpToolCall', 'fileChange', 'webSearch', 'imageGeneration'].includes(itemType)
+        || (isCompleted && itemType === 'agentMessage' && Boolean(itemObj?.text))
+        || (isCompleted && hasReasoningBody));
+    if (delta || reasoningPart || item) {
       session.lastSubstantiveEventAt = Date.now();
       markProgress(sessionId);
     }

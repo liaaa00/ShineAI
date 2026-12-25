@@ -7,6 +7,8 @@ function once(source, from, to, label) {
   // Later session-feedback refinement keeps these same recovery hooks.
   if (label === 'claude abort cancels recovery' && (source.includes('this["softAbortSessions"]["add"](a02),a03["abort"](),this["handleSoftAbortCleanup"](a02,a04)') || source.includes('this["softAbortSessions"]["add"](a02),this["handleSoftAbortCleanup"](a02,a04),a03["abort"]()'))) return source;
   if (label === 'claude soft abort cleanup cancels recovery' && source.includes('if(!a03||(!this["softAbortSessions"]["has"](a02)&&a03.status==="waiting_input"))return;')) return source;
+  if (label === 'codex turn/completed transient recovery' && source.includes('/* shine-codex-turn-err-dedup */')) return source;
+  if (label === 'codex user message resets recovery' && source.includes('/* shine-codex-user-reset-err */')) return source;
   if (source.split(from).length !== 2) {
     throw new Error(`Transient recovery anchor changed (${label}): ${from.slice(0, 90)}`);
   }

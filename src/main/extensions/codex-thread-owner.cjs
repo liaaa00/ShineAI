@@ -18,9 +18,26 @@ function ensureCurrent(host, key, session, threadId) {
 }
 async function sendTurn(host, key, session, params) {
   const rejected = params.threadId;
-  try { return await host.rpc(key, 'turn/start', params); }
+  const mediaMod = require('./chat-media-attachments.cjs');
+  const rawInput = Array.isArray(params.input) ? params.input : [];
+  let effectiveInput = rawInput;
+  if (rawInput.length === 1 && rawInput[0]?.type === 'text' && typeof rawInput[0].text === 'string') {
+    try {
+      effectiveInput = await mediaMod.prepareCodexTurnInput(session, rawInput[0].text);
+    } catch {}
+  }
+  const effectiveParams = effectiveInput === rawInput ? params : { ...params, input: effectiveInput };
+  try { return await host.rpc(key, 'turn/start', effectiveParams); }
   catch (error) {
-    if (!/direct app-server input is not allowed for multi-agent v2 sub-agents/i.test(error?.message || '')) throw error;
+    const msg = String(error?.message || '');
+    if (effectiveInput !== rawInput && /unknown variant|invalid type|deserialize|localImage|localAudio|unsupported.*input/i.test(msg)) {
+      try { return await host.rpc(key, 'turn/start', params); }
+      catch (fallbackErr) {
+        if (!/direct app-server input is not allowed for multi-agent v2 sub-agents/i.test(fallbackErr?.message || '')) throw fallbackErr;
+      }
+    } else if (!/direct app-server input is not allowed for multi-agent v2 sub-agents/i.test(msg)) {
+      throw error;
+    }
   }
   // The server explicitly rejected the input. Timeouts never enter this path.
   const rpc = async (method, args) => {

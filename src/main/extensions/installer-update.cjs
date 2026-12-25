@@ -167,16 +167,53 @@ async function pruneStaleCachedInstallers(cacheDir, keepFile = null) {
 function installScript({ file, checksum, executable, pid, logFile }) {
   const quote = text => "'" + String(text).replaceAll("'", "''") + "'";
   const directory = path.dirname(executable);
+  const traceFile = path.join(path.dirname(logFile), 'install-helper.log');
   // A separate process waits for normal app shutdown (main + helper processes);
-  // it never kills the app and launches the visible installer UI so progress is clear.
-  return `$ErrorActionPreference = 'Stop'\ntry {\n  $parent = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue\n  if ($parent -and -not $parent.WaitForExit(60000)) { throw 'ShineAI did not exit; installation cancelled.' }\n  $exeName = [System.IO.Path]::GetFileNameWithoutExtension(${quote(executable)})\n  $deadline = (Get-Date).AddSeconds(15)\n  while ((Get-Date) -lt $deadline) {\n    $others = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n    if ($others.Count -eq 0) { break }\n    Start-Sleep -Milliseconds 300\n  }\n  if ((Get-FileHash -LiteralPath ${quote(file)} -Algorithm SHA256).Hash.ToLowerInvariant() -ne ${quote(checksum)}) { throw 'Installer checksum mismatch.' }\n  $installer = Start-Process -FilePath ${quote(file)} -ArgumentList @('--force-run', ${quote('/D=' + directory)}) -Wait -PassThru\n  if ($installer.ExitCode -ne 0) { throw ('Installer failed: ' + $installer.ExitCode) }\n} catch {\n  $_.Exception.Message | Out-File -LiteralPath ${quote(logFile)} -Encoding utf8\n  Add-Type -AssemblyName PresentationFramework\n  [System.Windows.MessageBox]::Show('更新未完成或已取消，原会话数据未被更新器修改。请重新打开 ShineAI 后重试。详情：' + ${quote(logFile)}, 'ShineAI 更新') | Out-Null\n  exit 1\n}\n`;
+  // it never kills the app, launches the visible installer UI so progress is clear,
+  // and relaunches the installed executable after a successful upgrade.
+  return `$ErrorActionPreference = 'Stop'\n$traceFile = ${quote(traceFile)}\nfunction Write-Trace($msg) { try { Add-Content -LiteralPath $traceFile -Value ('[' + (Get-Date).ToString('o') + '] ' + $msg) -Encoding utf8 } catch {} }\nWrite-Trace ('helper started; waiting for pid=' + ${Number(pid)})\ntry {\n  $parent = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue\n  if ($parent -and -not $parent.WaitForExit(60000)) { throw 'ShineAI did not exit; installation cancelled.' }\n  $exeName = [System.IO.Path]::GetFileNameWithoutExtension(${quote(executable)})\n  $deadline = (Get-Date).AddSeconds(15)\n  while ((Get-Date) -lt $deadline) {\n    $others = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n    if ($others.Count -eq 0) { break }\n    Start-Sleep -Milliseconds 300\n  }\n  Write-Trace 'parent exited; verifying installer sha256'\n  if ((Get-FileHash -LiteralPath ${quote(file)} -Algorithm SHA256).Hash.ToLowerInvariant() -ne ${quote(checksum)}) { throw 'Installer checksum mismatch.' }\n  Write-Trace ('launching installer: ' + ${quote(file)})\n  $installer = Start-Process -FilePath ${quote(file)} -ArgumentList @('--force-run', ${quote('/D=' + directory)}) -WindowStyle Normal -Wait -PassThru\n  Write-Trace ('installer exited with code ' + $installer.ExitCode)\n  if ($installer.ExitCode -ne 0) { throw ('Installer failed: ' + $installer.ExitCode) }\n  Start-Sleep -Milliseconds 400\n  $running = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n  if ($running.Count -eq 0 -and (Test-Path -LiteralPath ${quote(executable)})) {\n    Write-Trace ('relaunching ' + ${quote(executable)})\n    Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(directory)} -WindowStyle Normal | Out-Null\n  }\n} catch {\n  Write-Trace ('error: ' + $_.Exception.Message)\n  $_.Exception.Message | Out-File -LiteralPath ${quote(logFile)} -Encoding utf8\n  Add-Type -AssemblyName PresentationFramework\n  [System.Windows.MessageBox]::Show('更新未完成或已取消，原会话数据未被更新器修改。请重新打开 ShineAI 后重试。详情：' + ${quote(logFile)}, 'ShineAI 更新') | Out-Null\n  exit 1\n}\n`;
 }
 async function launchInstaller(payload) {
-  const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(installScript(payload), 'utf16le').toString('base64')],
-    { detached: true, windowsHide: true, stdio: 'ignore' });
-  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
-  child.unref();
+  const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const cmdExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+  const helperDir = path.dirname(payload.logFile);
+  await fsp.mkdir(helperDir, { recursive: true });
+  const scriptFile = path.join(helperDir, 'install-helper.ps1');
+  // Write UTF-8 with BOM so Windows PowerShell 5.1 reads Chinese messages cleanly.
+  await fsp.writeFile(scriptFile, '\uFEFF' + installScript(payload), 'utf8');
+  // Spawning powershell.exe directly with `detached: true` on Windows sets
+  // DETACHED_PROCESS (no console), causing PowerShell 5.1 ConsoleHost to exit 0
+  // immediately without running a single line. Launching via `cmd.exe /d /v:on /c
+  // start "" /b` gives PowerShell a hidden console (CREATE_NO_WINDOW) while
+  // letting it outlive Electron's shutdown, and delayed `!VAR!` expansion safely
+  // preserves paths containing spaces, `&`, `'`, `!`, or `%`.
+  const child = spawn(
+    cmdExe,
+    [
+      '/d', '/v:on', '/c',
+      'start', '""', '/b',
+      '"!SHINEAI_PS_EXE!"',
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-File', '"!SHINEAI_UPDATER_SCRIPT!"',
+    ],
+    {
+      detached: false,
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+      stdio: 'ignore',
+      env: { ...process.env, SHINEAI_PS_EXE: psExe, SHINEAI_UPDATER_SCRIPT: scriptFile },
+    },
+  );
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('启动更新助手超时，请重试。')), 10000);
+    timer.unref?.();
+    child.once('error', err => { clearTimeout(timer); reject(err); });
+    child.once('exit', code => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`启动更新助手失败（退出码 ${code}）。`));
+    });
+  });
 }
 function formatUpdateError(error) {
   const raw = String(error?.message || '');
@@ -660,7 +697,9 @@ class InstallerUpdater extends EventEmitter {
         this.downloaded = null; throw Error('安装包已被修改，请重新下载');
       }
       if (await busy()) throw Error('有新任务开始执行，请稍后再安装。');
+      appendAutoLog(this.options.cacheDir, `install handoff started for ${this.state.latestVersion || 'unknown'} (pid=${process.pid})`);
       await (this.options.launch || launchInstaller)({ ...this.downloaded, executable: this.options.executable || process.execPath, pid: process.pid, logFile: path.join(this.options.cacheDir, 'last-install-error.log') });
+      appendAutoLog(this.options.cacheDir, 'install helper spawned; quitting ShineAI');
       this.setState({ status: 'installing', message: '正在退出 ShineAI，安装完成后将重新打开。' });
       this.options.quit();
     });
@@ -700,4 +739,4 @@ function registerInstallerUpdate({ app, ipcMain, BrowserWindow, ...overrides }) 
   }
   return service;
 }
-module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, compareVersions, parseChecksum, busySessions, installScript, findCachedInstaller, pruneStaleCachedInstallers, createElectronNetFetch, formatUpdateError, CHANNEL, DEFAULT_INITIAL_CHECK_DELAY_MS, DEFAULT_CHECK_INTERVAL_MS };
+module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, compareVersions, parseChecksum, busySessions, installScript, launchInstaller, findCachedInstaller, pruneStaleCachedInstallers, createElectronNetFetch, formatUpdateError, CHANNEL, DEFAULT_INITIAL_CHECK_DELAY_MS, DEFAULT_CHECK_INTERVAL_MS };

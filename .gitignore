@@ -6,7 +6,12 @@ node_modules/
 .runtime/media-tools/
 .data/
 .test-data/
+.chatv2-build/
+.workbuddy/
+design-demos/
 out/
+out.prev-*/
+图片/
 artifacts/
 archive/
 resources/git-bash/

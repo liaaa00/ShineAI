@@ -1,0 +1,23 @@
+services:
+  shineai-relay:
+    build:
+      context: ../..
+      dockerfile: deploy/remote-relay/Dockerfile
+    container_name: shineai-remote-relay
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8765}:8765"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8765"
+      # "open" = 多用户开放盲转发中继（每台电脑独立 hostSecret + E2EE 隔离，无需共享密钥）
+      # "token" = 私有密钥鉴权中继（需配合 RELAY_TOKEN 或 RELAY_TOKENS 使用）
+      RELAY_AUTH_MODE: "${RELAY_AUTH_MODE:-token}"
+      RELAY_TOKEN: "${RELAY_TOKEN:-change-me-to-a-long-random-token}"
+      MAX_HOSTS: "${MAX_HOSTS:-500}"
+      MAX_PHONES: "${MAX_PHONES:-1500}"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8765/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

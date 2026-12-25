@@ -142,7 +142,8 @@ test('file change display path prefers workspace-relative or compact tail while 
 });
 
 test('step labels describe actions without echoing commands, raw arguments or tool ids', () => {
-  assert.equal(stepLabel('mcp__shineai-agent__search_mcp_tools',{query:'web search'}),'查找可用工具');
+  assert.equal(stepLabel('mcp__shineai-agent__search_mcp_tools',{query:'web search'}),'查找可用工具 · web search');
+  assert.equal(stepLabel('mcp__shineai-agent__search_mcp_tools',{}),'查找可用工具');
   assert.equal(stepLabel('list_mcp_servers',{}),'获取可用工具列表');
   assert.equal(stepLabel('update_plan',{}),'更新任务计划');
   assert.equal(stepLabel('invoke_skill',JSON.stringify({command:'design'})),'加载设计技能');
@@ -296,6 +297,78 @@ test('repo_map has clear Chinese label, search steps show pattern, and >=4 conse
   const withPending = [mkGlob('p1', '*.js'), mkGlob('p2', '*.ts'), mkGlob('p3', '*.css'), mkGlob('p4', '*.html', { pending: true })];
   assert.equal(groupConsecutiveSearchRuns(withPending).every((e) => e.type === 'single'), true);
   assert.ok(bundle.includes('wb-search-batch'), 'renderer bundle must include collapsed search batch UI');
+  assert.ok(bundle.includes('entry.category === "tool_discovery"'), 'renderer bundle must label collapsed tool discovery batches');
+});
+
+test('MCP call_mcp_tool and direct mcp__* tools render distinct semantic labels and >=3 consecutive tool_discovery calls fold', () => {
+  // 7-step browser workflow via call_mcp_tool no longer collapses into 7 identical "调用外部工具" rows
+  const browserSteps = [
+    stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_navigate', arguments: { url: 'https://github.com/trending' } }),
+    stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_wait', arguments: { ms: 1500 } }),
+    stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_snapshot', arguments: {} }),
+    stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_click', arguments: { selector: '#go' } }),
+    stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_type', arguments: { text: 'secret' } }),
+    stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_screenshot', arguments: {} }),
+    stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_close_tab', arguments: {} }),
+  ];
+  assert.deepEqual(browserSteps, [
+    '打开网页 github.com',
+    '等待页面加载',
+    '读取页面内容',
+    '点击页面元素',
+    '输入页面内容',
+    '截取网页画面',
+    '关闭标签页',
+  ]);
+  assert.equal(stepLabel('call_mcp_tool', { server_id: 'shineai-claw', tool_name: 'browser_navigate', arguments: '{"url":"https://docs.example.com/a"}' }, false), 'Open page docs.example.com');
+
+  // SSH never echoes raw commands; memory & library show query; third-party MCP shows server + tool + safe target
+  assert.equal(stepLabel('call_mcp_tool', { server_id: 'mcp-ssh-deploy', tool_name: 'ssh_exec_safe', arguments: { profile: 'prod-web', command: 'cat /etc/shadow' } }), '执行远程命令 prod-web');
+  assert.equal(stepLabel('call_mcp_tool', { server_id: '__builtin__', tool_name: 'memory_recall', arguments: { query: '部署偏好' } }), '检索长期记忆 · 部署偏好');
+  assert.equal(stepLabel('call_mcp_tool', { server_id: '__builtin__', tool_name: 'memory_save', arguments: { content: 'private' } }), '保存长期记忆');
+  assert.equal(stepLabel('call_mcp_tool', { server_id: 'feishu', tool_name: 'feishu_search_docs', arguments: { query: 'Q4计划' } }), '调用 feishu · search_docs · Q4计划');
+  assert.equal(stepLabel('call_mcp_tool', { server_id: 'github', tool_name: 'list_pull_requests', arguments: {} }, false), 'Call github · list_pull_requests');
+  assert.equal(stepLabel('call_mcp_tool', {}), '调用外部工具');
+
+  // Direct mcp__<server>__<tool> names also resolve cleanly
+  assert.equal(stepLabel('mcp__shineai-claw__browser_navigate', { url: 'https://openai.com' }), '打开网页 openai.com');
+  assert.equal(stepLabel('mcp__github__list_issues', { repo: 'ShineAI' }), '调用 github · list_issues · ShineAI');
+
+  // Search tools show query when present and keep bare label when empty
+  assert.equal(stepLabel('search_mcp_tools', { query: 'browser' }), '查找可用工具 · browser');
+  assert.equal(stepLabel('search_mcp_tools', { query: 'browser' }, false), 'Find available tools · browser');
+  assert.equal(stepLabel('search_skills', { query: 'design' }), '查找可用技能 · design');
+
+  // Live footer reflects semantic MCP action while call_mcp_tool is active
+  const liveMcp = deriveLiveFooterStatus({
+    groups: [{ type: 'message', message: { id: 'u1', role: 'user', content: 'open site' } }],
+    toolStatus: { status: 'running', toolName: 'call_mcp_tool', detail: JSON.stringify({ server_id: 'shineai-claw', tool_name: 'browser_navigate', arguments: { url: 'https://github.com' } }) },
+    zh: true,
+  });
+  assert.equal(liveMcp.label, '正在打开网页 github.com');
+
+  // >=3 consecutive completed non-failing search_mcp_tools calls fold into tool_discovery batch
+  const mkLookup = (id, query, extra = {}) => ({
+    id,
+    toolUse: { toolName: 'mcp__shineai-agent__search_mcp_tools', toolInput: { query } },
+    result: extra.pending ? undefined : { isError: Boolean(extra.failed) },
+    outcomeStatus: extra.failed ? 'failed' : undefined,
+  });
+  const folded = groupConsecutiveSearchRuns([
+    mkLookup('l1', 'browser'),
+    mkLookup('l2', 'ssh'),
+    mkLookup('l3', 'feishu'),
+  ]);
+  assert.equal(folded.length, 1);
+  assert.equal(folded[0].type, 'search_batch');
+  assert.equal(folded[0].category, 'tool_discovery');
+  assert.equal(folded[0].count, 3);
+  assert.deepEqual(folded[0].patterns, ['browser', 'ssh', 'feishu']);
+
+  // Runs of 2 or containing failed/pending lookups stay uncollapsed
+  assert.equal(groupConsecutiveSearchRuns([mkLookup('a', 'browser'), mkLookup('b', 'ssh')]).every((e) => e.type === 'single'), true);
+  assert.equal(groupConsecutiveSearchRuns([mkLookup('a', 'browser'), mkLookup('b', 'ssh'), mkLookup('c', 'feishu', { failed: true })]).every((e) => e.type === 'single'), true);
+  assert.equal(groupConsecutiveSearchRuns([mkLookup('a', 'browser'), mkLookup('b', 'ssh'), mkLookup('c', 'feishu', { pending: true })]).every((e) => e.type === 'single'), true);
 });
 
 

@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const directoryAccess = require('./directory-access.cjs');
 
 // The Claude PreToolUse hook is the only point where ShineAI sees a tool name
 // and its arguments before execution. This module is the typed decision layer
@@ -515,12 +516,32 @@ function isPathInsideWorkspace(rawPath, workspaceRoot) {
   }
 }
 
+function isPathInsideAccessScope(rawPath, { workspaceRoot, additionalDirectories, directoryAccessMode, homeDir } = {}) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) return false;
+  const mode = directoryAccess.normalizeDirectoryAccessMode(directoryAccessMode, 'workspace');
+  if (mode === 'workspace') {
+    if (isPathInsideWorkspace(rawPath, workspaceRoot)) return true;
+    const extras = Array.isArray(additionalDirectories) ? additionalDirectories : [];
+    return extras.some((root) => isPathInsideWorkspace(rawPath, root));
+  }
+  const check = directoryAccess.checkPathAccess(rawPath, {
+    workspaceRoot,
+    additionalDirectories,
+    directoryAccessMode: mode,
+    homeDir,
+  });
+  if (!check.allowed) return false;
+  if (directoryAccess.isSensitiveSystemOrCredentialPath(check.resolvedPath)) return false;
+  return true;
+}
+
 /**
  * Returns true when an `ask` decision represents a high-risk operation
- * (destructive command like `git push`, `rm -rf`, or an out-of-workspace file write)
- * that must NEVER be silently bypassed by a blanket `allow-session-tool` grant.
+ * (destructive command like `git push`, `rm -rf`, a system/sensitive file write,
+ * or an out-of-scope file write) that must NEVER be silently bypassed by a blanket
+ * `allow-session-tool` grant.
  */
-function isHighRiskAsk(toolName, toolInput, workspaceRoot) {
+function isHighRiskAsk(toolName, toolInput, workspaceRoot, scopeOptions = {}) {
   const name = typeof toolName === 'string' ? toolName.trim() : '';
   const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
   const command = typeof input.command === 'string' ? input.command : '';
@@ -532,22 +553,66 @@ function isHighRiskAsk(toolName, toolInput, workspaceRoot) {
   }
   if (WRITE_TOOLS.has(name)) {
     const raw = input.file_path ?? input.path ?? input.filePath ?? '';
-    if (workspaceRoot && !isPathInsideWorkspace(raw, workspaceRoot)) return true;
+    if (raw) {
+      const check = directoryAccess.checkPathAccess(raw, {
+        workspaceRoot,
+        additionalDirectories: scopeOptions?.additionalDirectories,
+        directoryAccessMode: scopeOptions?.directoryAccessMode || 'workspace',
+        homeDir: scopeOptions?.homeDir,
+      });
+      if (check.blacklisted || (check.resolvedPath && directoryAccess.isSensitiveSystemOrCredentialPath(check.resolvedPath))) {
+        return true;
+      }
+      if (workspaceRoot && !isPathInsideAccessScope(raw, {
+        workspaceRoot,
+        additionalDirectories: scopeOptions?.additionalDirectories,
+        directoryAccessMode: scopeOptions?.directoryAccessMode || 'workspace',
+        homeDir: scopeOptions?.homeDir,
+      })) {
+        return true;
+      }
+    }
   }
   return false;
 }
 
 function evaluateToolRuleWithOrientation(input) {
-  const { toolName, toolInput, workspaceRoot, env = process.env } = input ?? {};
+  const {
+    toolName,
+    toolInput,
+    workspaceRoot,
+    directoryAccessMode,
+    additionalDirectories,
+    homeDir,
+    env = process.env,
+  } = input ?? {};
   const base = ruleDecision(toolName, toolInput);
   const plain = { allow: GRANTS.has(base.decision), decision: base.decision, reason: base.reason, rule: base.decision };
+  const tool = String(toolName ?? '');
+  const mode = directoryAccess.normalizeDirectoryAccessMode(directoryAccessMode, 'workspace');
+  if (WRITE_TOOLS.has(tool) && (mode === 'full' || mode === 'extended')) {
+    const raw = toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? '';
+    if (raw) {
+      const bl = directoryAccess.checkPathAccess(raw, {
+        workspaceRoot,
+        additionalDirectories,
+        directoryAccessMode: 'full',
+        homeDir,
+      });
+      if (bl.blacklisted) {
+        return { allow: false, decision: 'deny', reason: bl.reason, rule: 'deny' };
+      }
+    }
+  }
   const strict = String(env.SHINEAI_GATE_STRICT ?? '') === '1';
   if (strict || base.decision !== 'ask') return plain;
-  const tool = String(toolName ?? '');
   if (!WRITE_TOOLS.has(tool)) return plain;
   const raw = toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? '';
-  if (isPathInsideWorkspace(raw, workspaceRoot)) {
-    return { allow: true, decision: 'allow', reason: '工作区内写入（按取向放行）', rule: 'allow' };
+  if (isPathInsideAccessScope(raw, { workspaceRoot, additionalDirectories, directoryAccessMode: mode, homeDir })) {
+    const scopeLabel = mode === 'full' ? '完全访问范围内写入（按目录权限放行）'
+      : mode === 'extended' ? '用户目录/工作区范围内写入（按目录权限放行）'
+        : '工作区内写入（按取向放行）';
+    return { allow: true, decision: 'allow', reason: scopeLabel, rule: 'allow' };
   }
   return plain;
 }
@@ -556,6 +621,7 @@ module.exports = {
   evaluateToolRuleWithOrientation,
   checkSystemDestructive,
   isPathInsideWorkspace,
+  isPathInsideAccessScope,
   isHighRiskAsk,
   hasCommandSubstitution,
   MAX_REASON, VOCABULARY, PRECEDENCE, reason, normalize, aggregate, decide, failed, evaluate,

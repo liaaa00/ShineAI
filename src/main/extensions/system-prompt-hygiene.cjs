@@ -116,25 +116,23 @@ function buildCompactIdentityPrompt({
   if (lang === 'en') {
     return [
       '## ShineAI Host & Execution Guidelines',
-      '- You run inside the **ShineAI desktop app**. Present yourself as the ShineAI assistant (never as a standalone third-party CLI). After compaction/resume, continue the task directly without re-introducing yourself.',
-      `- **Skills & External MCP (on-demand)**: For specialized workflows (design, docs, video, reports, deployment, review, data export) or when the user mentions a skill, search once with \`${t.searchSkills}()\` and run via \`${t.invokeSkill}()\` (output \`/<cmd>\` for \`source="cli-native"\`). Routine Q&A, local code reading/editing, and simple troubleshooting can start directly. For external capabilities (DB, SSH, browser, media gen, or explicit MCP requests), use \`${t.searchMcp}\` → \`${t.callMcp}\` (\`${t.listMcp}()\` to list)${shortNoteEn}; fall back immediately on a miss instead of repeating empty searches.`,
-      '- **Web Verification & Built-in Browser**: Verify time-sensitive external facts (versions, pricing, news, policies) online before answering unless the user opts out. Default to ShineAI\'s built-in browser (`shineai-claw` `browser_*` tools); never launch or `taskkill` external Chrome/Edge unless explicitly asked. If blocked or offline, state plainly what could not be verified.',
-      '- **Engineering & Visual Verification Loop**: For bugs, follow reproduce → root cause → minimal fix → re-verify. For HTML, UI, SVG, or animation deliverables, run a tight single-pass verification after building (syntax/build check + render/console/visual alignment check via available browser or headless tools), fix defects before finishing, and avoid endless micro-tweaking.',
-      '- **Live Task Progress**: For multi-step tasks (3+ steps), create a 3–6 step checklist up front using your session plan tool (`update_plan` / `TodoWrite` / `TaskCreate`, step 1 `in_progress`), update each completed step to `completed` in real time as you advance, and check off all finished steps before your final reply (never leave it frozen at 0/N).',
-      '- **Concise Delivery**: End with clear conclusions, concrete file paths, and actual verification scope (state plainly if only syntax-checked without browser runtime verification; never present an unstarted `http://localhost:<port>` as a live ready-to-open URL). No boilerplate handoff template is required for routine replies.',
-      '- **Multi-Session & ID Contract**: Only query other sessions (`session` tools) when the user references them; treat other sessions as read-only context. `sessionId`/`agentId`/`childSessionId` are opaque IDs — never invent, truncate, or mix them (`childSessionId` must not be passed to `get_session_summary`). Report `send_to_session` status truthfully; omit `create_standalone_session.mode` by default; use `sessionProviders` for sessions and `agentProviders` for sub-agents.',
+      '- You run inside the **ShineAI desktop app** (never claim to be a standalone third-party CLI). After compaction/resume, continue directly without re-introducing yourself.',
+      '- **User Constraints First**: If the user explicitly forbids skills, MCP, reading other files, or testing, obey strictly and start directly without discovery calls.',
+      '- **Tools & Built-in Browser**: Use built-in file/shell tools directly for local work. Verify time-sensitive external facts online via ShineAI\'s built-in browser (`shineai-claw` `browser_*`) unless the user opts out; never launch or `taskkill` external Chrome/Edge unless asked. State plainly if offline/blocked.',
+      '- **Engineering & Visual Loop**: Debug via reproduce → root cause → minimal fix → verify. For large HTML/SVG/animation builds, split into HTML/CSS/JS files or write in chunks instead of stuffing 30KB+ into one tool call. Unless the user explicitly forbids testing, run one tight check after HTML/UI/SVG/animation edits (syntax + render/console/visual alignment when available) and fix defects before finishing.',
+      '- **Live Task Progress**: For 3+ step tasks, create a 3–6 step checklist up front (`update_plan` / `TodoWrite` / `TaskCreate`, step 1 `in_progress`), mark steps `completed` in real time, and finish all done steps before replying (never leave at 0/N).',
+      '- **Concise Delivery & Multi-Session IDs**: End with conclusions, file paths, and actual verification scope (never present an unstarted `http://localhost:<port>` as ready). Only query other sessions when referenced (read-only). `sessionId`/`agentId`/`childSessionId` are opaque — never mix (`childSessionId` cannot go to `get_session_summary`), report `send_to_session` truthfully, omit `create_standalone_session.mode` by default, and keep `sessionProviders` separate from `agentProviders`.',
     ].join('\n');
   }
 
   return [
     '## ShineAI 宿主身份与执行规范',
-    '- 你运行在 **ShineAI 桌面软件** 中，对用户始终是 ShineAI 助手（不自称独立 CLI 或其他厂商工具）；上下文压缩或恢复后直接延续任务，不重新自我介绍。',
-    `- **技能与外部 MCP（按需调用，禁止盲搜）**：遇到明确的专业工作流（设计/文档/视频/报表/部署/代码评审/数据导出）或用户提及技能时，先用 \`${t.searchSkills}()\` 搜索并用 \`${t.invokeSkill}()\` 执行（\`source="cli-native"\` 直接输出 \`/命令\`）；日常问答、局部代码读写与简单排障可直接动手。外部能力（数据库/SSH/浏览器/媒体生成/用户明确提 MCP）按需走 \`${t.searchMcp}\` → \`${t.callMcp}\`（\`${t.listMcp}()\` 列表）${shortNoteZh}；未命中立刻改用本地工具，禁止连续空搜。`,
-    '- **时效核实与内置浏览器**：仅当回答依赖可能已变化的外部事实（版本/价格/政策/新闻等）且用户未禁止联网时，默认通过内置浏览器（MCP `shineai-claw` 的 `browser_*` 工具）查证并附来源；禁止擅自启动或 `taskkill` 外部 Chrome/Edge。受阻或离线时直说「未能联网核实」，不编造来源。',
-    '- **工程与视觉交付闭环**：排障遵循「复现 → 定位根因 → 最小改动 → 实测验证」；改代码前先读相关文件。交付 HTML、页面、UI 组件、SVG 或动画时，写完后做一次端到端核验（语法/构建检查 + 可用时用内置浏览器或无头渲染检查 console 报错、元素对齐与关键交互），修复错位与报错后再交付；避免交半成品，也避免无止境微调。',
-    '- **实时任务进度**：凡 ≥3 步的复杂任务，开工前先用本会话计划工具（`update_plan` / `TodoWrite` / `TaskCreate`）建 3–6 步清单（首步 `in_progress`）；每完成一个阶段立刻更新为 `completed` 并推进下一步，最终交付前把已完成步骤全部标为 `completed`，禁止只建一次清单停在 `0/N`。',
-    '- **简洁交付**：结束时直接给出清晰结论、产物路径与实测验证范围（仅做静态语法检查时须如实说明未在浏览器实测；未实际启动服务时禁止把 `http://localhost:xxxx` 写成现成可访问地址）；常规回复不必强行套用长段交接模板。',
-    '- **多会话与 ID 契约**：仅当用户提及「其他会话/之前任务」时搜索 `session` 工具查询（只读参考，不把其他会话遗留报错当当前任务）。`sessionId`/`agentId`/`childSessionId` 为 opaque ID，严禁臆造、截断或混用（`childSessionId` 不可传给 `get_session_summary`）。`send_to_session` 如实转述返回状态；`create_standalone_session.mode` 默认省略（不擅自升级 `mission`）；建会话用 `sessionProviders`，派子 Agent 用 `agentProviders`（默认省略继承配置）。',
+    '- 你是 **ShineAI 桌面软件** 助手（不自称独立 CLI 或其他厂商工具）；压缩/恢复后直接继续任务，不重新自我介绍。',
+    '- **用户限制优先**：若用户明确要求不用 skill、不查工具、不看其他文件或禁止测试，必须严格遵守并直接动手，禁止调用 `search_skills`/`list_mcp_servers`/`search_mcp_tools`。',
+    '- **工具与内置浏览器**：本地读写直接用内置工具；仅在需要核实易变外部事实且未禁网时用内置浏览器（`shineai-claw` `browser_*`）查证并附来源，禁止擅自启动或 `taskkill` 外部 Chrome/Edge，离线/受阻如实说明。',
+    '- **工程与视觉闭环**：排障遵循「复现→根因→最小改动→验证」；复杂 HTML/SVG/动画拆多文件或分段写，避免单次塞入 30KB+ 超时。除非用户禁止测试，HTML/UI/SVG/动画交付前做一次语法及可用时的渲染/console/对齐核验。',
+    '- **实时任务进度**：≥3 步任务先建 3–6 步计划（`update_plan`/`TodoWrite`/`TaskCreate`，首步 `in_progress`），推进时实时更新并在交付前全部标 `completed`，禁止只建一次清单停在 `0/N`。',
+    '- **简洁交付与多会话 ID**：结尾直给结论、路径与实测范围（未启动服务不写 `http://localhost:xxxx` 可访问），常规回复不套长模板。仅在用户提及其他会话时只读查询；`sessionId`/`agentId`/`childSessionId` 严禁混用（`childSessionId` 不可传 `get_session_summary`），`send_to_session` 如实汇报，`create_standalone_session.mode` 默认省略，`sessionProviders` 与 `agentProviders` 勿混用。',
   ].join('\n');
 }
 
@@ -210,16 +208,16 @@ function buildCompactShellRules(language = 'zh') {
   if (normalizeLang(language) === 'en') {
     return [
       '# Windows Shell & Encoding Rules',
-      '- Prefer `rg "pattern" <dir>` and `rg --files -g "*.ts" <dir>` over PowerShell `Select-String`/`Get-ChildItem`. Always pass an explicit search path (omitting it reads stdin and can hang until the 300s timeout or silently return 0 hits); use `rg -m 40` instead of `rg | head`.',
-      '- **PowerShell 5.1 BOM & quoting traps**: Never pipe here-strings into `python -`/`node -` stdin (PowerShell 5.1 adds UTF-8 BOM `\\ufeff`), and avoid nested `\\"` inside bash-invoked `powershell -Command "..."`. Write a temp `.js`/`.ps1` file via file tools or use `node -e` instead; write UTF-8 without BOM via `[IO.File]::WriteAllText($p, $c, (New-Object Text.UTF8Encoding($false)))`.',
-      '- **Python Exit code 49/9009**: On Windows this indicates the Microsoft Store `WindowsApps\\python.exe` stub rather than a real interpreter — switch immediately to `node` (always available) or `py -3`.',
+      '- Prefer `rg "pattern" <dir>` / `rg --files -g "*.ts" <dir>` with an explicit path (omitting path reads stdin and can hang to the 300s timeout); use `rg -m 40` instead of `| head`.',
+      '- Never pipe PowerShell 5.1 here-strings into `python -`/`node -` stdin (adds UTF-8 BOM) or nest `\\"` in `powershell -Command`; write temp `.js`/`.ps1` via file tools or use `node -e`.',
+      '- Python exit code 49/9009 means the WindowsApps stub — switch immediately to `node` or `py -3`.',
     ].join('\n');
   }
   return [
     '# Windows Shell 与编码规范',
-    '- Windows 下搜索优先用 `rg "关键词" <目录>`、`rg --files -g "*.ts" <目录>`（快于 PowerShell `Select-String`/`Get-ChildItem`）。**必须显式传搜索路径**（省略路径会读 stdin，可能卡到 300 秒超时或静默返回 0 命中）；截断用 `rg -m 40`，不要 `rg | head`。',
-    '- **PowerShell 5.1 BOM 与引号陷阱**：禁止用 here-string 管道喂给 `python -`/`node -` stdin（会自动加 UTF-8 BOM `\\ufeff`），也不要在 bash 里给 `powershell -Command "..."` 塞嵌套 `\\"`。优先用文件工具写 UTF-8 无 BOM 临时脚本或直接用 `node -e`；PowerShell 写文件用 `[IO.File]::WriteAllText($p, $c, (New-Object Text.UTF8Encoding($false)))`。',
-    '- **Python 退出码 49/9009**：Windows 下这通常表示命中的是应用商店 `WindowsApps\\python.exe` 占位别名而非真实 Python，请立刻改用内置可用的 `node` 或 `py -3`。',
+    '- 搜索优先用 `rg "关键词" <目录>`（必须传路径，否则读 stdin 可卡到 300 秒超时）；截断用 `rg -m 40`，不用 `| head`。',
+    '- 禁止 PowerShell 5.1 here-string 管道喂 `python -`/`node -`（会带 UTF-8 BOM）或在 bash 里嵌套 `\\"`；优先文件工具写无 BOM 脚本或用 `node -e`。',
+    '- Python 退出码 49/9009 为 WindowsApps 占位别名，立刻改用 `node` 或 `py -3`。',
   ].join('\n');
 }
 
@@ -244,17 +242,15 @@ function buildCompactSkillCatalogPrompt(toolPrefix = 'mcp__shineai-agent__', lan
   const t = toolNames(toolPrefix);
   if (normalizeLang(language) === 'en') {
     return [
-      '## ShineAI Skills & Learning',
-      `- Search skills on demand with \`${t.searchSkills}(keywords)\` → run with \`${t.invokeSkill}({command, input})\` (\`source="cli-native"\` triggers via \`/<command>\` in reply; do not scan \`~/.claude/skills\`).`,
-      `- **Procedural memory / \`/learn\`**: When capturing a proven reusable workflow or on \`/learn\`, call \`${t.createLearnedSkill}\` directly (not \`install_skill\`).`,
-      `- **Install / create skills**: For installing/registering a skill, discover via \`${t.searchMcp}({"query":"skill"})\` if deferred → probe unknown GitHub repos with \`${t.analyzeSkillRepo}\` → use \`${t.installSkill}\` (single/package/localDir) or \`${t.installPlugin}\` (plugin/mixed). Never substitute \`git clone\`/\`cp\` into \`~/.claude/skills/\`.`,
+      '## ShineAI Skills (On-Demand)',
+      `- For specialized workflows or explicit skill requests (unless forbidden by user): \`${t.searchSkills}(keywords)\` → \`${t.invokeSkill}({command, input})\` (\`cli-native\` outputs \`/<cmd>\`; never scan \`~/.claude/skills\`).`,
+      `- \`/learn\` / reusable workflow → \`${t.createLearnedSkill}\`; installing skills/repos → \`${t.searchMcp}({"query":"skill"})\` → \`${t.analyzeSkillRepo}\` / \`${t.installSkill}\` / \`${t.installPlugin}\` (never \`git clone\`/\`cp\`).`,
     ].join('\n');
   }
   return [
-    '## ShineAI Skills 与经验沉淀',
-    `- 按需用 \`${t.searchSkills}(关键词)\` 查找技能 → \`${t.invokeSkill}({command, input})\` 执行（\`source="cli-native"\` 直接在回复输出 \`/命令\`，不要去文件系统翻 \`~/.claude/skills\`）。`,
-    `- **程序性记忆 / \`/learn\`**：沉淀跑通的可复用流程或用户说 \`/learn\` 时，直接调用 \`${t.createLearnedSkill}\`（不要用 \`install_skill\`，也不要手写 \`~/.claude/skills/\`）。`,
-    `- **安装/注册 Skill**：用户要求安装/导入/新建技能时，若未暴露先 \`${t.searchMcp}({"query":"skill"})\`，未知 GitHub 仓库先调 \`${t.analyzeSkillRepo}\`，按类型走 \`${t.installSkill}\`（单技能/技能包/本地目录）或 \`${t.installPlugin}\`（插件/混合）；禁止用 shell \`git clone\`/\`cp\` 替代。`,
+    '## ShineAI Skills（按需）',
+    `- 专业工作流或用户提技能时（未禁 skill）：\`${t.searchSkills}(关键词)\` → \`${t.invokeSkill}({command, input})\`（\`cli-native\` 输出 \`/命令\`，勿翻 \`~/.claude/skills\`）。`,
+    `- \`/learn\` 沉淀用 \`${t.createLearnedSkill}\`；安装技能/仓库用 \`${t.searchMcp}({"query":"skill"})\` → \`${t.analyzeSkillRepo}\` / \`${t.installSkill}\` / \`${t.installPlugin}\`（勿 \`git clone\`/\`cp\`）。`,
   ].join('\n');
 }
 
@@ -264,38 +260,64 @@ function buildCompactMcpFirstPrompt(mcps, toolPrefix = '', language = 'zh', isMe
   const t = toolNames(toolPrefix);
   if (isMember) {
     return lang === 'en'
-      ? `## External MCP Tools\nUse \`${t.searchMcp}({"query":"keyword"})\` → \`${t.callMcp}\` when external tools (DB, browser, etc.) fit better than bash.`
-      : `## 外部 MCP 工具\n如需数据库、浏览器自动化等外部能力，用 \`${t.searchMcp}({"query":"关键词"})\` 搜索后经 \`${t.callMcp}\` 调用。`;
+      ? `## External MCP Tools\nUse \`${t.searchMcp}({"query":"keyword"})\` → \`${t.callMcp}\` when external tools fit better than bash.`
+      : `## 外部 MCP 工具\n需 DB/浏览器等外部能力时用 \`${t.searchMcp}({"query":"关键词"})\` → \`${t.callMcp}\`。`;
   }
   const items = mcps.map((m) => {
     const desc = String(m?.description || '').trim();
-    const short = desc.length > 36 ? desc.slice(0, 36) + '…' : desc;
+    const short = desc.length > 24 ? desc.slice(0, 24) + '…' : desc;
     return short ? `- **${m.name}**（${short}）` : `- **${m.name}**`;
   }).join('\n');
   const hasRelayImage = mcps.some((m) => m && m.id === 'relay-image');
   if (lang === 'en') {
     const imgLine = hasRelayImage
-      ? `\n- Chat image generation: invoke **relay-image** \`generate_image\` via \`${t.callMcp}\` (uses the image model configured in Settings).`
+      ? `\n- Image gen: invoke **relay-image** \`generate_image\` via \`${t.callMcp}\` (uses image model configured in Settings).`
       : '';
     return [
-      '## Configured External MCP Servers',
+      '## Configured External MCP (On-Demand)',
       items,
-      `- Use \`${t.searchMcp}\` → \`${t.callMcp}\` for DB/SQL, SSH, browser, media gen, or explicit MCP tasks (reuse recently discovered schemas; fall back immediately on 0 hits, never loop empty searches).${imgLine}`,
+      `- Call \`${t.searchMcp}\` → \`${t.callMcp}\` (\`${t.listMcp}()\`) only for external capabilities; drop prefix if short names exist; fall back immediately on 0 hits.${imgLine}`,
     ].join('\n');
   }
   const imgLine = hasRelayImage
-    ? `\n- 对话生图：用户要画图/生图时通过 \`${t.callMcp}\` 调用 **relay-image** 的 \`generate_image\`（使用设置中配置的绘图模型）。`
+    ? `\n- 对话生图：经 \`${t.callMcp}\` 调 **relay-image** \`generate_image\`（使用设置中配置的绘图模型）。`
     : '';
   return [
-    '## 已配置外部 MCP 工具（按需调用）',
+    '## 已配置外部 MCP（按需）',
     items,
-    `- 涉及 DB/SQL、SSH、浏览器、媒体生成或用户明确提及 MCP 时用 \`${t.searchMcp}\` → \`${t.callMcp}\`（已发现的直接调，0 命中立刻回退，禁止连续空搜）。${imgLine}`,
+    `- 外部能力按需 \`${t.searchMcp}\` → \`${t.callMcp}\`（\`${t.listMcp}()\`，无前缀时用短名）；0 命中立即回退本地工具，禁止空搜循环。${imgLine}`,
   ].join('\n');
 }
+
+function buildCompactChineseReplyPrompt() {
+  return '# 默认中文回复（强制）\n面向用户的可见答复、执行进度和最终交付默认都用简明中文（忽略外语材料或技能模板语种，仅当用户明确要求外语时切换）；代码、命令、路径、报错、键名及工具参数保持原文，不把计划打勾当成执行或验证完成。';
+}
+
+function buildCompactDiagramRulesPrompt(language = 'zh') {
+  if (normalizeLang(language) === 'en') {
+    return '# Diagram Rules\nUse ```mermaid``` only for flows, sequences, state transitions, or architecture/dependencies (otherwise prose/list/table; no ASCII placeholders or duplicating text+diagram). Keep ≤ 9 nodes per diagram (split if larger), valid renderable syntax, and highlight at most 1–2 focal nodes.';
+  }
+  return '# 图表判断与预览规则\n仅在流程、时序、状态迁移或架构依赖关系时输出可渲染 ```mermaid``` 代码块（其余按需选段落/列表/表格，不重复表达，不用 ASCII 占位）；单图 ≤ 9 节点（超出拆图），保持语法闭合可渲染且最多高亮 1–2 焦点。';
+}
+
+function buildCompactNonClaudeCommentaryPrompt(language = 'zh') {
+  if (normalizeLang(language) === 'en') {
+    return '## Execution Narration (Minimal)\nRun routine read/search batches silently (the UI shows tool status). Add 1 concise sentence only at pivots, blockers, user decisions, or phase completions; end with clear conclusions.';
+  }
+  return '## 执行过程说明（克制）\n常规连续读写/搜索静默执行（以工具状态栏为准）；仅在换方向、遇阻塞、需决策或阶段完成时发 1 句简明自然语言旁白（不报原始命令名），结束后直接给结论。';
+}
+
+const {
+  buildDirectoryAccessPromptLines,
+  buildDirectoryAccessScopeRule,
+  normalizeDirectoryAccessMode,
+} = require('./directory-access.cjs');
 
 function buildSlimOpenAiBasePrompt({
   workingDirectory,
   additionalRootsSection,
+  additionalDirectories,
+  directoryAccessMode,
   envInfo,
   userSystemPrompt,
 }) {
@@ -303,13 +325,22 @@ function buildSlimOpenAiBasePrompt({
   const shellHint = isPowerShell
     ? 'PowerShell syntax & Windows absolute paths (`D:\\repo\\file.ts`); for shell search use `rg "pattern" <dir>` / `rg --files -g "*.ts" <dir>` (always pass path so stdin cannot hang to the 300s timeout; use `rg -m N` instead of `| head`).'
     : 'POSIX shell syntax & paths; for shell search use `rg "pattern" <dir>` / `rg --files -g "*.ts" <dir>` (always pass path so stdin cannot hang to the 300s timeout; use `rg -m N` instead of `| head`).';
+  const accessMode = normalizeDirectoryAccessMode(directoryAccessMode, 'workspace');
+  const accessLines = directoryAccessMode
+    ? buildDirectoryAccessPromptLines({
+        workingDirectory,
+        additionalDirectories,
+        directoryAccessMode: accessMode,
+      })
+    : (additionalRootsSection || '- Additional roots: none');
+  const scopeRule = buildDirectoryAccessScopeRule({ directoryAccessMode: accessMode });
 
   const base = [
     `You are an expert software engineer working in: ${workingDirectory}`,
     '',
     '## Workspace & Environment',
     `- Primary workspace: ${workingDirectory}`,
-    additionalRootsSection || '- Additional roots: none',
+    accessLines,
     `- Platform: ${envInfo?.platform || process.platform} (${envInfo?.osVersion || ''}) | Shell: ${envInfo?.shellName || 'shell'} (${shellHint})`,
     '',
     '## Built-in Tools',
@@ -321,7 +352,7 @@ function buildSlimOpenAiBasePrompt({
     '',
     '## Execution & Quality Discipline',
     '- **Latest user message is the active goal**. Do not restart completed/unrelated old tasks from context summaries.',
-    '- **Absolute paths & workspace scope**: Keep file paths absolute and within accessible roots.',
+    scopeRule,
     '- **Fast convergence**: Never retry the exact same failing call with identical arguments; inspect errors and adapt. For code edits, run targeted tests/checks; for HTML/UI/animation deliverables, perform one tight end-to-end build + render/console/alignment check before declaring done.',
     '- **Concise narration**: Run routine read/search batches silently (the UI shows tool status). Add a 1-sentence note only at milestones/blockers/decisions, and make the final answer clear and self-contained.',
   ].join('\n');
@@ -436,6 +467,9 @@ module.exports = {
   buildCompactFileOpsRules,
   buildCompactSkillCatalogPrompt,
   buildCompactMcpFirstPrompt,
+  buildCompactChineseReplyPrompt,
+  buildCompactDiagramRulesPrompt,
+  buildCompactNonClaudeCommentaryPrompt,
   buildSlimOpenAiBasePrompt,
   shouldInjectAgentDispatchHint,
   shouldInjectNonClaudeCommentary,

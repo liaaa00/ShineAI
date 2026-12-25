@@ -6,7 +6,8 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const { InstallerUpdater, selectRelease, compareVersions, parseChecksum, busySessions, installScript, createElectronNetFetch, formatUpdateError } = require('../src/main/extensions/installer-update.cjs');
+const { spawn } = require('node:child_process');
+const { InstallerUpdater, selectRelease, compareVersions, parseChecksum, busySessions, installScript, launchInstaller, createElectronNetFetch, formatUpdateError } = require('../src/main/extensions/installer-update.cjs');
 const bytes = Buffer.from('MZ local fake installer; never execute');
 const digest = crypto.createHash('sha256').update(bytes).digest('hex');
 function release(version = '1.0.8', extra = {}) {
@@ -188,6 +189,8 @@ test('check reuses verified cached installer on restart and installScript launch
   const script = installScript({ file: savedFile, checksum: digest, executable: 'E:\\AI\\ShineAI\\ShineAI.exe', pid: 123, logFile: 'E:\\logs\\err.log' });
   assert.doesNotMatch(script, /'\/S'/, 'installer should launch visibly instead of hidden silent mode');
   assert.match(script, /Where-Object \{ \$_\.Path -eq 'E:\\AI\\ShineAI\\ShineAI\.exe' \}/);
+  assert.match(script, /Start-Process -FilePath 'E:\\AI\\ShineAI\\ShineAI\.exe' -WorkingDirectory 'E:\\AI\\ShineAI' -WindowStyle Normal/, 'installer helper must relaunch ShineAI after successful upgrade');
+  assert.match(script, /install-helper\.log/, 'installer helper should write trace diagnostics');
 });
 test('background checkAndAutoDownload silently fetches, verifies, prunes old cache, respects toggle, and hides network errors', async t => {
   const f = await fixture(t);
@@ -300,4 +303,65 @@ test('download automatically resumes via HTTP Range after mid-stream disconnect 
   assert.deepEqual(await fs.readFile(f.updater.downloaded.file), bytes);
   const logContent = await fs.readFile(path.join(f.directory, 'auto-update.log'), 'utf8');
   assert.match(logContent, /verified download ready: 1\.0\.8/);
+});
+test('launchInstaller survives parent exit on Windows, verifies checksum, runs installer, and relaunches app', { skip: process.platform !== 'win32' }, async t => {
+  const tmpDir = await fs.mkdtemp(path.join(process.env.FEIBO_TMP || os.tmpdir(), 'installer-handoff-'));
+  t.after(() => fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 150 }).catch(() => {}));
+  const cacheDir = path.join(tmpDir, "cache a & b's ! 100%");
+  const installDir = path.join(tmpDir, 'App Dir');
+  await fs.mkdir(cacheDir, { recursive: true });
+  await fs.mkdir(installDir, { recursive: true });
+
+  const setupMarker = path.join(tmpDir, 'setup-ran.txt');
+  const relaunchMarker = path.join(tmpDir, 'relaunch-ran.txt');
+  const fakeSetup = path.join(cacheDir, 'ShineAI-1.0.99-windows-x64-setup.cmd');
+  const fakeApp = path.join(installDir, 'ShineAI.cmd');
+  await fs.writeFile(fakeSetup, `@echo off\r\necho ARGS=%* > "${setupMarker}"\r\nexit /b 0\r\n`, 'utf8');
+  await fs.writeFile(fakeApp, `@echo off\r\necho RELAUNCHED CWD=%CD% > "${relaunchMarker}"\r\nexit /b 0\r\n`, 'utf8');
+
+  const checksum = crypto.createHash('sha256').update(await fs.readFile(fakeSetup)).digest('hex');
+  const logFile = path.join(cacheDir, 'last-install-error.log');
+  const modulePath = path.resolve(__dirname, '../src/main/extensions/installer-update.cjs');
+  const parentScript = `
+    const { launchInstaller } = require(${JSON.stringify(modulePath)});
+    launchInstaller({
+      file: ${JSON.stringify(fakeSetup)},
+      checksum: ${JSON.stringify(checksum)},
+      executable: ${JSON.stringify(fakeApp)},
+      pid: process.pid,
+      logFile: ${JSON.stringify(logFile)},
+    }).then(() => setTimeout(() => process.exit(0), 150), err => {
+      console.error(err);
+      process.exit(1);
+    });
+  `;
+  const parentExit = await new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, ['-e', parentScript], { windowsHide: true, stdio: 'pipe' });
+    let stderr = '';
+    p.stderr.on('data', chunk => { stderr += chunk; });
+    p.once('error', reject);
+    p.once('exit', code => resolve({ code, stderr }));
+  });
+  assert.equal(parentExit.code, 0, `parent process failed: ${parentExit.stderr}`);
+
+  const deadline = Date.now() + 45000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    try {
+      await fs.access(setupMarker);
+      await fs.access(relaunchMarker);
+      ready = true;
+      break;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  const trace = await fs.readFile(path.join(cacheDir, 'install-helper.log'), 'utf8').catch(() => '');
+  assert.equal(ready, true, `helper did not finish installer + relaunch in time; trace:\n${trace}`);
+  const setupArgs = (await fs.readFile(setupMarker, 'utf8')).trim();
+  assert.match(setupArgs, /^ARGS=--force-run \/D=.*App Dir$/);
+  const relaunchOut = (await fs.readFile(relaunchMarker, 'utf8')).trim();
+  assert.match(relaunchOut, /^RELAUNCHED CWD=.*App Dir$/);
+  assert.match(trace, /helper started; waiting for pid=/);
+  assert.match(trace, /installer exited with code 0/);
+  assert.match(trace, /relaunching /);
 });

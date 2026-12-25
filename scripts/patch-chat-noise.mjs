@@ -49,16 +49,22 @@ ${extract}
         return jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id);
       }
       const isOpen = Boolean(expandedSearchRuns[entry.id]);
-      const baseVerb = entry.category === "content_search" ? (zh ? "搜索内容" : "Search content") : (zh ? "搜索文件" : "Find files");
-      const preview = entry.patterns.length > 0 ? (entry.patterns.slice(0, 3).join("、") + (entry.count > 3 ? (zh ? " 等" : " …") : "")) : "";
-      return jsxRuntimeExports.jsxs("div", { className: "wb-search-batch my-0.5 mx-1", "data-shine-search-batch": entry.count, children: [
+      const isToolDiscovery = entry.category === "tool_discovery";
+      const baseVerb = isToolDiscovery
+        ? (zh ? "查找可用工具" : "Find available tools")
+        : entry.category === "content_search"
+          ? (zh ? "搜索内容" : "Search content")
+          : (zh ? "搜索文件" : "Find files");
+      const BatchIcon = isToolDiscovery ? Wrench : FolderOpen;
+      const preview = entry.patterns.length > 0 ? (entry.patterns.slice(0, 3).join("、") + (entry.patterns.length > 3 ? (zh ? " 等" : " …") : "")) : "";
+      return jsxRuntimeExports.jsxs("div", { className: "wb-search-batch my-0.5 mx-1", "data-shine-search-batch": entry.count, "data-shine-search-category": entry.category, children: [
         jsxRuntimeExports.jsxs("button", {
           type: "button",
           "aria-expanded": isOpen,
           onClick: () => setExpandedSearchRuns((prev) => ({ ...prev, [entry.id]: !prev[entry.id] })),
           className: "wb-tool-row wb-search-batch-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors bg-bg-tertiary/60 text-text-secondary border border-border-faint",
           children: [
-            jsxRuntimeExports.jsx(FolderOpen, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
+            jsxRuntimeExports.jsx(BatchIcon, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
             jsxRuntimeExports.jsx("span", { className: "wb-tool-row-label truncate", children: \`\${baseVerb} ×\${entry.count}\` }),
             preview && jsxRuntimeExports.jsx("span", { className: "wb-search-batch-preview truncate", children: preview }),
             jsxRuntimeExports.jsx(isOpen ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
@@ -294,7 +300,7 @@ export function patchChatNoiseRenderer(source) {
     'hide redundant streaming turn product summary');
 
   // 7. 老版本上的工具组会被逐行视图整体替换，不再挂载组级计时器和摘要。
-  if (!source.includes('"data-shine-tool-flow": true') || !source.includes('groupConsecutiveSearchRuns(annotatedOperations)')) {
+  if (!source.includes('"data-shine-tool-flow": true') || !source.includes('groupConsecutiveSearchRuns(annotatedOperations)') || !source.includes('entry.category === "tool_discovery"')) {
     source = patchStepList(source);
   }
 

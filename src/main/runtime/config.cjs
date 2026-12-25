@@ -12,7 +12,7 @@ function readPackageVersion(root) {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     if (typeof pkg?.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '1.0.16';
+  return '1.0.17';
 }
 function createConfig(root, env = process.env, runtime = {}) {
   // Installed applications must never write their profile into Program Files.

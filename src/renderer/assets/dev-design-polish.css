@@ -3980,3 +3980,16 @@ html.theme-dark .shine-selection-pill {
 .shine-update-switch.is-on .shine-update-switch-thumb {
   transform: translateX(14px);
 }
+
+/* ============================================================================
+ * Harness v4 UI Polish:
+ * Deduplicate ViewTabBar Split / Preview / Browser buttons when unified
+ * top canvas bar (`.shine-ag2-canvas-tabs` / `[data-shine-canvas-header]`)
+ * already renders them above.
+ * ============================================================================ */
+[data-shine-ag2-canvas="true"]:has([data-shine-canvas-header="true"]) .shine-split-toggle-btn,
+[data-shine-ag2-canvas="true"]:has([data-shine-canvas-header="true"]) .shine-sidepane-toggles,
+[data-shine-desktop]:has(.shine-ag2-canvas-tabs) .shine-split-toggle-btn,
+[data-shine-desktop]:has(.shine-ag2-canvas-tabs) .shine-sidepane-toggles {
+  display: none !important;
+}

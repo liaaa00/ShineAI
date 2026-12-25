@@ -180,7 +180,8 @@ function injectionHeader(a02, a03, a04 = 0xdac, a05 = 0x12) {
     a06 = a04 > 0x0 ? a04 : MEMORY_BUDGET_CHARS;
   return "热记忆用量 " + Math["round"](Math["max"](0x0, a02) / a06 * 0x64) + "% — " + a02["toLocaleString"]("en-US") + '/' + a06["toLocaleString"]("en-US") + " 字 · " + a03 + '/' + a05 + '\x20条';
 }
-const xO = ["- 记忆是候选提示（hint），不是必须执行的命令。", "- 与当轮用户指令、代码库现状冲突时以现状为准。", "- 默认只使用 active 记忆；pending / resolved / obsolete 不当作硬规则。", "- 勿用记忆重复处理已修 bug 或已解决任务。", "- 仅当用户明确问以前的约定/偏好，或说「按以前规则」「先查记忆」时才调用 memory_recall。新开会话和事实问答不要先召回。", "- 需要「记住/忘掉」时调用 memory_save / memory_forget，禁止只口头确认。", "- 保存结果以 outcome/action/pending/persisted 为准，不能只看 ok。只有 saved/updated 且 persisted=true 才能说本次已保存；pending、duplicate、rejected、error 不得冒称本次已保存。", "- 事实已失效时调 memory_update(status=resolved|obsolete) 或 memory_forget，禁止 memory_save 完成句。", "- 不要把不相关的记忆硬套到当前任务；无关则不引用。"];
+const xO = ["- 记忆仅为参考提示（仅用 active，冲突以当轮指令/代码现状为准，勿重复处理已修任务或硬套无关项）。", "- 仅当用户明确问旧约定/说「先查记忆」时才调 memory_recall；需记住/忘掉时调 memory_save / memory_forget（失效事实用 memory_update 或 memory_forget，勿口头确认或保存完成句）。", "- 保存结果以 outcome/action/pending/persisted 为准（非 ok）：仅 saved/updated 且 persisted=true 才算已保存；pending/duplicate/rejected/error 不得冒称已记住。"];
+const xOEmpty = ["- 仅当用户明确问旧约定/偏好或说「先查记忆」时调 memory_recall，新开会话和常规问答勿先召回。", "- 需记住/忘掉时调 memory_save / memory_forget（失效事实调 memory_update 或 memory_forget，禁止只口头确认）；结果以 outcome/action/pending/persisted 为准，仅 saved/updated 且 persisted=true 才说已保存。"];
 class MemoryContextBuilder {
   constructor(a02) {
     const aM4 = a7J;
@@ -295,7 +296,7 @@ class MemoryContextBuilder {
   ["buildEmptyInjectionResult"]() {
     const aM9 = a7J;
     return {
-      'context': "<memory-tools>\n" + injectionHeader(0x0, 0x0) + '\x0a' + xO['join']('\x0a') + "\n</memory-tools>",
+      'context': "<memory-tools>\n" + injectionHeader(0x0, 0x0) + '\x0a' + xOEmpty['join']('\x0a') + "\n</memory-tools>",
       'injectedMemories': [],
       'injectedItems': [],
       'skippedItems': [],

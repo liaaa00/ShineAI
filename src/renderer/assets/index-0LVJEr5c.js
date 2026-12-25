@@ -4,6 +4,7 @@ import { matchesDirPath, collectDirSessions, resolveDirMenuWorkDir } from "./dev
 import { createSendModeControl, getSendShortcutCopy } from "./dev-composer-send-mode.mjs";
 import { agentTurns, createAgentUI, turnInitiallyOpen } from "./dev-agent-presentation.mjs";
 import { shouldAcceptSessionEvent, resolveAdaptiveDeltaFlushDelay } from "./dev-stream-isolation.mjs";
+/* shine-stream-smooth-import */import { scheduleSmoothDeltaFlush, clearSmoothDeltaFlush, splitMarkdownBlocks } from "./dev-stream-smooth.mjs";
 import { createRichComposerEditor } from "./dev-rich-composer.mjs";
 import { canProviderFetchModels, isCliFetchModelsAdapter as isCliFetchModelsAdapterDev, resolveFetchMode, isLocalEndpointUrl, partitionFetchedModels, addModelsToSelection } from "./dev-provider-fetch.mjs";
 import { createLiveStatusUI } from "./dev-live-status-card.mjs";
@@ -57,6 +58,7 @@ function getShineToolDetailUI() {
 }
 import { deriveTaskProgress, displayRuntimeActivity, turnEndedWithError } from "./dev-task-progress.mjs";
 import { renderInstallerUpdateCard, renderInstallerUpdateTitlebarPill } from "./dev-installer-update.mjs";
+import { renderMobileRemoteCard } from "./dev-remote-control.mjs";
 import { createStreamRecoveryUI, formatTransientRecoveryLabel, formatTransientRecoveryHint, isTransientExhaustedMessage } from "./dev-stream-recovery.mjs";
 import { createSplitPaneUI, pickSecondaryCandidates, extractLatestAssistantSummary, formatSideChatHandoffText, toggleSplitPaneState, invokeContextSideChat } from "./dev-split-pane.mjs";
 import { createBrandIcons } from "./dev-brand-icons.mjs";
@@ -64401,6 +64403,7 @@ let _unknownSessionRefreshInFlight = false;
 let _unknownSessionRefreshGeneration = 0;
 const _pendingConversationDeltas = /* @__PURE__ */ new Map();
 let _deltaFlushTimer = null;
+/* shine-stream-smooth-state */let _lastDeltaFlushAt = 0;
 const STREAMING_CLEAR_DEBOUNCE_MS = 1500;
 const MAX_MAP_SIZE = 500;
 const TERMINAL_STATUSES$1 = /* @__PURE__ */ new Set([
@@ -64493,6 +64496,12 @@ function clearToolStatus(sessionId, set2) {
   });
 }
 function clearThinkingDrafts(sessionId, set2) {
+  /* shine-clear-pending-thinking-deltas */const pendingThinking = _pendingConversationDeltas.get(sessionId);
+  if (pendingThinking?.length) {
+    const kept = pendingThinking.filter((m2) => !(m2.isThinking || String(m2.id || "").startsWith("thinking-")));
+    if (kept.length) _pendingConversationDeltas.set(sessionId, kept);
+    else _pendingConversationDeltas.delete(sessionId);
+  }
   set2((state2) => {
     const existing = state2.conversations[sessionId];
     if (!existing?.length) return state2;
@@ -64584,7 +64593,7 @@ function createListeners(set2, get2) {
     }
     _pendingConversationDeltas.delete(targetSessionId);
     if (_pendingConversationDeltas.size === 0 && _deltaFlushTimer) {
-      clearTimeout(_deltaFlushTimer);
+      /* shine-stream-smooth-clear1 */clearSmoothDeltaFlush(_deltaFlushTimer);
       _deltaFlushTimer = null;
     }
     set2((state2) => {
@@ -64602,9 +64611,10 @@ function createListeners(set2, get2) {
   };
   const flushPendingConversationDeltas = () => {
     if (_deltaFlushTimer) {
-      clearTimeout(_deltaFlushTimer);
+      /* shine-stream-smooth-clear2 */clearSmoothDeltaFlush(_deltaFlushTimer);
       _deltaFlushTimer = null;
     }
+    _lastDeltaFlushAt = Date.now();
     if (_pendingConversationDeltas.size === 0) {
       return;
     }
@@ -64663,13 +64673,20 @@ function createListeners(set2, get2) {
       _pendingConversationDeltas.set(sessionId, [{ ...msg }]);
     }
     if (!_deltaFlushTimer) {
+      const __streamCount = get2().streamingSessions.size;
+      const __isHidden = typeof document !== "undefined" && document.hidden;
       const delayMs = resolveAdaptiveDeltaFlushDelay({
-        activeStreamCount: get2().streamingSessions.size,
-        isHidden: typeof document !== "undefined" && document.hidden
+        activeStreamCount: __streamCount,
+        isHidden: __isHidden
       });
-      _deltaFlushTimer = setTimeout(() => {
+      /* shine-stream-smooth-sched */_deltaFlushTimer = scheduleSmoothDeltaFlush(() => {
         flushPendingConversationDeltas();
-      }, delayMs);
+      }, {
+        activeStreamCount: __streamCount,
+        isHidden: __isHidden,
+        fallbackDelayMs: delayMs,
+        lastFlushAt: _lastDeltaFlushAt
+      });
     }
   };
   return {
@@ -64733,6 +64750,10 @@ function createListeners(set2, get2) {
             }
             const timer2 = setTimeout(() => {
               _pendingStreamingClearTimers.delete(sessionId);
+              /* shine-debounce-clear-thinking */const curSt = get2().sessions.find((s2) => s2.id === sessionId)?.status;
+              if (!curSt || (curSt !== "running" && curSt !== "starting")) {
+                clearThinkingDrafts(sessionId, set2);
+              }
               clearStreamingSession(sessionId, set2);
               set2((state2) => {
                 if (!state2.heartbeats[sessionId]) return state2;
@@ -65050,6 +65071,10 @@ function createListeners(set2, get2) {
       }
       if (msg.isDelta) {
         if (isShineManuallyStopped(sessionId)) return;
+        /* shine-drop-late-thinking-delta */if (msg.isThinking) {
+          const curSt = get2().sessions.find((s2) => s2.id === sessionId)?.status;
+          if (curSt && curSt !== "running" && curSt !== "starting" && (_pendingStreamingClearTimers.has(sessionId) || !get2().streamingSessions.has(sessionId))) return;
+        }
         queueConversationDelta(sessionId, msg);
         return;
       }
@@ -149605,6 +149630,7 @@ function hasTrailingStreamingDraft(messages2) {
 function resolveConversationIsStreaming(input2) {
   const { sessionId, messages: messages2, status: status2, agents, streamingSessions } = input2;
   if (isShineManuallyStopped(sessionId)) return false;
+  /* shine-settled-no-stale-stream */if (status2 && status2 !== "running" && status2 !== "starting" && !streamingSessions.has(sessionId)) return false;
   if (hasTrailingStreamingDraft(messages2)) return true;
   if (hasSettledFinalAssistant(messages2) && !hasActiveChildAgents(agents)) return false;
   if (streamingSessions.has(sessionId)) return true;
@@ -153701,6 +153727,15 @@ const createMarkdownComponents = (variant, decisionTable) => ({
     );
   }
 });
+/* shine-stream-smooth-md-memo */const MemoMarkdownChunk = React$1.memo(function MemoMarkdownChunk({ content: blockContent, remarkPlugins: rp, rehypePlugins: rhp, components: comps, urlTransform: ut }) {
+  return jsxRuntimeExports.jsx(Markdown, {
+    urlTransform: ut,
+    remarkPlugins: rp,
+    rehypePlugins: rhp,
+    components: comps,
+    children: blockContent
+  });
+});
 const EMPTY_REHYPE_PLUGINS = [];
 const MarkdownRenderer = ({
   content: content2,
@@ -153730,13 +153765,19 @@ const MarkdownRenderer = ({
     [variant, enableDecisionTable, onDecisionTableTrigger]
   );
   const activeRehypePlugins = streaming && normalizedContent.length >= 1200 ? EMPTY_REHYPE_PLUGINS : rehypePlugins$1;
-  const markdownBody = reactExports.useMemo(() => jsxRuntimeExports.jsx(Markdown, {
-    urlTransform: chatImageUrlTransform,
-    remarkPlugins: remarkPlugins$2,
-    rehypePlugins: activeRehypePlugins,
-    components: markdownComponents2,
-    children: normalizedContent
-  }), [markdownComponents2, normalizedContent, activeRehypePlugins]);
+  /* shine-stream-smooth-md-body */const markdownBlocks = reactExports.useMemo(() => splitMarkdownBlocks(normalizedContent), [normalizedContent]);
+  const markdownBody = reactExports.useMemo(() => {
+    const lastIdx = markdownBlocks.length - 1;
+    return jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, {
+      children: markdownBlocks.map((blockText, idx) => jsxRuntimeExports.jsx(MemoMarkdownChunk, {
+        content: blockText,
+        remarkPlugins: remarkPlugins$2,
+        rehypePlugins: idx === lastIdx ? activeRehypePlugins : rehypePlugins$1,
+        components: markdownComponents2,
+        urlTransform: chatImageUrlTransform
+      }, idx))
+    });
+  }, [markdownBlocks, markdownComponents2, activeRehypePlugins]);
   const handleBodyRef = reactExports.useCallback((node2) => {
     setBodyElement(node2);
   }, []);
@@ -205571,16 +205612,22 @@ const ToolOperationGroup = React$1.memo(function ToolOperationGroup2({ messages:
         return jsxRuntimeExports.jsx(ToolUseCard$1, { operation, compact: true, backgroundReveal, stepLive: !!isActive2 && isSessionStreaming !== false }, operation.id);
       }
       const isOpen = Boolean(expandedSearchRuns[entry.id]);
-      const baseVerb = entry.category === "content_search" ? (zh ? "搜索内容" : "Search content") : (zh ? "搜索文件" : "Find files");
-      const preview = entry.patterns.length > 0 ? (entry.patterns.slice(0, 3).join("、") + (entry.count > 3 ? (zh ? " 等" : " …") : "")) : "";
-      return jsxRuntimeExports.jsxs("div", { className: "wb-search-batch my-0.5 mx-1", "data-shine-search-batch": entry.count, children: [
+      const isToolDiscovery = entry.category === "tool_discovery";
+      const baseVerb = isToolDiscovery
+        ? (zh ? "查找可用工具" : "Find available tools")
+        : entry.category === "content_search"
+          ? (zh ? "搜索内容" : "Search content")
+          : (zh ? "搜索文件" : "Find files");
+      const BatchIcon = isToolDiscovery ? Wrench : FolderOpen;
+      const preview = entry.patterns.length > 0 ? (entry.patterns.slice(0, 3).join("、") + (entry.patterns.length > 3 ? (zh ? " 等" : " …") : "")) : "";
+      return jsxRuntimeExports.jsxs("div", { className: "wb-search-batch my-0.5 mx-1", "data-shine-search-batch": entry.count, "data-shine-search-category": entry.category, children: [
         jsxRuntimeExports.jsxs("button", {
           type: "button",
           "aria-expanded": isOpen,
           onClick: () => setExpandedSearchRuns((prev) => ({ ...prev, [entry.id]: !prev[entry.id] })),
           className: "wb-tool-row wb-search-batch-row w-full text-left flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-mono transition-colors bg-bg-tertiary/60 text-text-secondary border border-border-faint",
           children: [
-            jsxRuntimeExports.jsx(FolderOpen, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
+            jsxRuntimeExports.jsx(BatchIcon, { size: 13, className: "wb-tool-row-icon flex-shrink-0", "aria-hidden": true }),
             jsxRuntimeExports.jsx("span", { className: "wb-tool-row-label truncate", children: `${baseVerb} ×${entry.count}` }),
             preview && jsxRuntimeExports.jsx("span", { className: "wb-search-batch-preview truncate", children: preview }),
             jsxRuntimeExports.jsx(isOpen ? ChevronDown : ChevronRight, { size: 13, className: "shine-tool-step-caret", "aria-hidden": true })
@@ -407927,9 +407974,8 @@ const buildNavCategories = (t2) => [
     id: "cat-remote",
     label: t2("nav.categories.remote"),
     icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Send, { className: "w-4 h-4" }),
-    proOnly: true,
     subTabs: [
-      { id: "bot", label: t2("nav.tabs.bot") }
+      { id: "bot", label: "手机远程控制" }
     ]
   },
   {
@@ -412738,14 +412784,7 @@ function SettingsSurface({ onClose, initialTab, variant = "modal" }) {
           activeNav === "hooks" && /* @__PURE__ */ jsxRuntimeExports.jsx(HookContent, {}),
           activeNav === "xiaoguang" && /* @__PURE__ */ jsxRuntimeExports.jsx(XiaoguangContent, {}),
           activeNav === "memory" && /* @__PURE__ */ jsxRuntimeExports.jsx(MemoryContent, {}),
-          activeNav === "bot" && /* @__PURE__ */ jsxRuntimeExports.jsx(
-            BotContent,
-            {
-              platform: botPlatform,
-              onChangePlatform: setBotPlatform,
-              onNavigate: (nav2) => setActiveNav(nav2)
-            }
-          ),
+          activeNav === "bot" && /* shine-mobile-remote-tab */ renderMobileRemoteCard(reactExports),
           activeNav === "logs" && /* @__PURE__ */ jsxRuntimeExports.jsx(SystemLogsPanel, {}),
           activeNav === "feedback" && /* @__PURE__ */ jsxRuntimeExports.jsx(FeedbackContent, {}),
           activeNav === "recorder" && /* @__PURE__ */ jsxRuntimeExports.jsx(RecorderPage, {})

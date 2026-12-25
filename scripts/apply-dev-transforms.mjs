@@ -237,4 +237,11 @@ await import('./patch-resilience-v7.mjs').then(module => module.patchResilienceV
 await import('./patch-frontend-v2.mjs').then(module => module.patchFrontendV2Files());
 await import('./patch-backend-v2.mjs').then(module => module.patchBackendV2Files());
 await import('./patch-resilience-v8.mjs').then(module => module.patchResilienceV8Files());
+await import('./patch-codex-error-guard.mjs').then(module => module.patchCodexErrorGuardFiles());
+await import('./patch-codex-runtime-polish.mjs').then(module => module.patchCodexRuntimePolishFiles());
+await import('./patch-stream-smooth.mjs').then(module => module.patchStreamSmoothFiles());
+await import('./patch-harness-v4.mjs').then(module => module.patchHarnessV4Files());
+await import('./patch-mobile-remote.mjs').then(module => module.patchMobileRemoteFiles());
+await import('./patch-directory-access.mjs').then(module => module.patchDirectoryAccessFiles());
+await import('./patch-media-attachments.mjs').then(module => module.patchMediaAttachmentsFiles());
 

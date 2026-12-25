@@ -11,6 +11,12 @@
 //    system prompt tool lists until the user explicitly configures them in Settings.
 
 const { parseToolArgumentsJson } = require('./tool-json-repair.cjs');
+const {
+  normalizePlanStep,
+  saveSessionPlanSnapshot,
+  loadSessionPlanSnapshot,
+  formatPlanResumeSummary,
+} = require('./continuation-engine.cjs');
 
 const PLAN_TOOL_NAMES = new Set(['update_plan', 'todo_write', 'todowrite', 'todo-write']);
 const SUBSTANTIAL_WORK_TOOLS = new Set([
@@ -54,19 +60,18 @@ function parsePlanArgs(rawArgs) {
   let total = 0;
   let completed = 0;
   let inProgress = 0;
-  for (const row of rows) {
-    if (!row) continue;
-    const label = typeof row === 'string'
-      ? row.trim()
-      : [row.step, row.content, row.subject, row.title, row.text, row.description, row.activeForm]
-          .find((v) => typeof v === 'string' && v.trim());
-    if (!label) continue;
+  const steps = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const norm = normalizePlanStep(row, i);
+    if (!norm) continue;
+    steps.push(norm);
     total += 1;
-    const status = normalizeStepStatus(typeof row === 'object' ? row.status : 'pending');
-    if (status === 'completed' || status === 'cancelled') completed += 1;
-    else if (status === 'in_progress') inProgress += 1;
+    if (norm.status === 'completed' || norm.status === 'cancelled') completed += 1;
+    else if (norm.status === 'in_progress') inProgress += 1;
   }
-  return { total, completed, inProgress };
+  const explanation = typeof obj.explanation === 'string' ? obj.explanation.trim() : '';
+  return { total, completed, inProgress, steps, explanation };
 }
 
 class PlanProgressTracker {
@@ -74,14 +79,71 @@ class PlanProgressTracker {
     this.syncInterval = Math.max(3, Number(options.syncInterval) || 6);
     this.createThreshold = Math.max(2, Number(options.createThreshold) || 4);
     this.maxNudges = Math.max(1, Number(options.maxNudges) || 5);
+    this.sessionId = typeof options.sessionId === 'string' ? options.sessionId.trim() : '';
+    this.workspaceRoot = typeof options.workspaceRoot === 'string' ? options.workspaceRoot.trim() : '';
+    this.userDataDir = options.userDataDir;
+    this.maxPlanAgeMs = options.maxPlanAgeMs;
+    this.nowFn = typeof options.now === 'function' ? options.now : null;
     this.hasPlan = false;
     this.total = 0;
     this.completed = 0;
     this.inProgress = 0;
+    this.steps = [];
+    this.explanation = '';
+    this.updatedInCurrentTurn = false;
+    this.isStale = false;
     this.actionsSinceUpdate = 0;
     this.substantialWorkCount = 0;
     this.nudgesSent = 0;
     this.createNudged = false;
+
+    if (this.sessionId && options.hydrateFromDisk !== false) {
+      this._hydrateFromDisk();
+    }
+  }
+
+  _hydrateFromDisk() {
+    const snap = loadSessionPlanSnapshot(this.sessionId, this.userDataDir, {
+      maxAgeMs: this.maxPlanAgeMs,
+      now: this.nowFn ? this.nowFn() : Date.now(),
+    });
+    if (!snap || !Array.isArray(snap.steps) || snap.steps.length === 0) return;
+    if (snap.isStale) {
+      this.isStale = true;
+      return;
+    }
+    const total = snap.steps.length;
+    const completed = snap.steps.filter((s) => s.status === 'completed' || s.status === 'cancelled').length;
+    const inProgress = snap.steps.filter((s) => s.status === 'in_progress').length;
+    // Only revive an active unfinished fresh plan so finished or stale plans don't leak into new tasks.
+    if (completed < total) {
+      this.hasPlan = true;
+      this.total = total;
+      this.completed = completed;
+      this.inProgress = inProgress;
+      this.steps = snap.steps;
+      this.explanation = snap.explanation || '';
+      this.updatedInCurrentTurn = false;
+      this.isStale = false;
+    }
+  }
+
+  getState() {
+    return {
+      hasPlan: this.hasPlan,
+      total: this.total,
+      completed: this.completed,
+      inProgress: this.inProgress,
+      steps: this.steps.slice(),
+      explanation: this.explanation,
+      updatedInCurrentTurn: this.updatedInCurrentTurn,
+      isStale: this.isStale,
+    };
+  }
+
+  getCompactionResumeHint() {
+    if (!this.hasPlan || this.completed >= this.total || this.steps.length === 0) return '';
+    return formatPlanResumeSummary({ steps: this.steps });
   }
 
   observeBatch(results) {
@@ -102,8 +164,21 @@ class PlanProgressTracker {
             this.total = parsed.total;
             this.completed = parsed.completed;
             this.inProgress = parsed.inProgress;
+            this.steps = parsed.steps;
+            this.explanation = parsed.explanation || '';
+            this.updatedInCurrentTurn = true;
+            this.isStale = false;
             this.actionsSinceUpdate = 0;
             sawPlanUpdate = true;
+            if (this.sessionId) {
+              saveSessionPlanSnapshot({
+                sessionId: this.sessionId,
+                steps: parsed.steps,
+                workspaceRoot: this.workspaceRoot,
+                explanation: this.explanation,
+                userDataDir: this.userDataDir,
+              });
+            }
           }
         }
         continue;

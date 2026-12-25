@@ -140,7 +140,7 @@ try {
   const lookups=page.locator('[data-tool-use-id^="lookup-"] .wb-tool-row');
   await lookups.nth(2).waitFor();
   assert.equal(await details.locator(':scope > button').count(),0);
-  assert.deepEqual(await lookups.locator('.wb-tool-row-label').allTextContents(),['查找可用工具','查找可用技能','获取当前时间']);
+  assert.deepEqual(await lookups.locator('.wb-tool-row-label').allTextContents(),['查找可用工具 · skills','查找可用技能 · skills','获取当前时间']);
   assert.equal(await page.locator('.sa-plan,[data-testid="agent-progress"]').count(),0);
   assert.doesNotMatch(await page.locator('[data-shine-transcript]').first().innerText(),/已完成\s*\d+\s*步/);
   assert.doesNotMatch((await lookups.allTextContents()).join(' '),/ToolSearch|Get-Date|\[|执行完成/);

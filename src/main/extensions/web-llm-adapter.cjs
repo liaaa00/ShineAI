@@ -71,6 +71,8 @@ class WebLlmAdapter extends EventEmitter {
         workspaceRoot: root,
         sessionKey: sessionId,
         permissionMode: this.resolvePermissionMode({ permissionMode }),
+        directoryAccessMode: session?.config?.directoryAccessMode,
+        additionalDirectories: session?.config?.additionalDirectories,
         planMode: planModeEnabled === true,
         disallowedTools,
         approvals: null,
@@ -101,6 +103,8 @@ class WebLlmAdapter extends EventEmitter {
       workspaceRoot: root,
       sessionKey: session.id,
       permissionMode: this.resolvePermissionMode(session.config),
+      directoryAccessMode: session.config.directoryAccessMode,
+      additionalDirectories: session.config.additionalDirectories,
       approvals: this.approvals,
       planMode: session.config.planModeEnabled === true || session.config.sessionMode === 'plan',
       disallowedTools: session.config.disallowedTools,
@@ -108,6 +112,14 @@ class WebLlmAdapter extends EventEmitter {
       allowlist: Array.isArray(store?.sensitiveAllowlist) ? store.sensitiveAllowlist : [],
       beforeTool: (name, signal) => require('./turn-snapshot.cjs').beforeTool(session.id, name, signal),
     });
+  }
+
+  updateDirectoryAccessMode(sessionId, mode) {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    session.config.directoryAccessMode = mode;
+    session.pendingAccessModeNotice = mode;
+    return true;
   }
 
   pushMessage(session, message) {
@@ -246,6 +258,13 @@ class WebLlmAdapter extends EventEmitter {
       if (!session.systemPromptSent) {
         if (sysPrompt) firstSections.push(`[系统指令]\n${sysPrompt}`);
         if (tools) firstSections.push(tools.protocolPrompt());
+        session.pendingAccessModeNotice = null;
+      } else if (session.pendingAccessModeNotice) {
+        const note = require('./directory-access.cjs').buildAdapterDirectoryAccessNote({
+          directoryAccessMode: session.pendingAccessModeNotice,
+        });
+        session.pendingAccessModeNotice = null;
+        if (note) firstSections.push(`[系统更新]\n${note}`);
       }
       let prompt = firstSections.length ? `${firstSections.join('\n\n')}\n\n[用户消息]\n${text}` : text;
       const resultBudget = Math.max(4000, Math.min(60000, Math.floor((site.maxChars || presets.DEFAULT_MAX_CHARS) * 0.4)));
