@@ -148,7 +148,7 @@ export function patchResilienceV8Main(source) {
     ],
     [
       'a13=gJe(a12),a14=pJe(a12),a15=Boolean(a11["is_error"])&&!a14;',
-      'a13=gJe(a12),a14=pJe(a12),a15=Boolean(a11["is_error"])&&!a14;/* shine-v8-claude-err-hint */a15&&(a13={...a13,toolResult:require("./extensions/shell-encoding.cjs").appendShellErrorHint(a13["toolResult"],{isError:!0x0})});',
+      'a13=gJe(a12),a14=pJe(a12),a15=Boolean(a11["is_error"])&&!a14;/* shine-v8-claude-err-hint */a15&&a13&&(a13["toolResult"]=require("./extensions/shell-encoding.cjs").appendShellErrorHint(a13["toolResult"],{isError:!0x0}));',
       '/* shine-v8-claude-err-hint */',
       'ClaudeSdkAdapter tool_result appends Windows Exit code 49 hint',
     ],
