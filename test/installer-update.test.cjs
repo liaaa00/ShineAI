@@ -91,7 +91,7 @@ test('overlapping requests are rejected and helper safely quotes install paths',
   const first = f.updater.check(); assert.equal((await f.updater.check()).success, false);
   finish(new Response('[]')); await first;
   const script = installScript({ file: "C:\\User's folder\\setup.exe", checksum: digest, executable: 'D:\\应用 目录\\ShineAI.exe', pid: 42, logFile: 'D:\\logs\\update.log' });
-  assert.match(script, /WaitForExit\(60000\)/); assert.match(script, /Get-FileHash/); assert.match(script, /User''s folder/); assert.match(script, /--force-run/); assert.doesNotMatch(script, /"\/D=/); assert.doesNotMatch(script, /Stop-Process/);
+  assert.match(script, /WaitForExit\(60000\)/); assert.match(script, /Cryptography\.SHA256/); assert.match(script, /User''s folder/); assert.match(script, /--force-run/); assert.doesNotMatch(script, /"\/D=/); assert.doesNotMatch(script, /Stop-Process/);
 });
 test('rebuild patches are idempotent and keep legacy cloud APIs disabled', async () => {
   const { patchInstallerRenderer, patchInstallerPreload } = await import('../scripts/patch-installer-update.mjs');
@@ -336,7 +336,12 @@ test('launchInstaller survives parent exit on Windows, verifies checksum, runs i
     });
   `;
   const parentExit = await new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, ['-e', parentScript], { windowsHide: true, stdio: 'pipe' });
+    const p = spawn(process.execPath, ['-e', parentScript], {
+      windowsHide: true,
+      stdio: 'pipe',
+      // Reproduce PowerShell 7 / GitHub Actions runner env where PSModulePath breaks PS 5.1 module autoloading
+      env: { ...process.env, PSModulePath: 'C:\\nonexistent\\pwsh7-modules' },
+    });
     let stderr = '';
     p.stderr.on('data', chunk => { stderr += chunk; });
     p.once('error', reject);

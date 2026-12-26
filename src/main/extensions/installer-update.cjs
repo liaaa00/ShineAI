@@ -171,7 +171,7 @@ function installScript({ file, checksum, executable, pid, logFile }) {
   // A separate process waits for normal app shutdown (main + helper processes);
   // it never kills the app, launches the visible installer UI so progress is clear,
   // and relaunches the installed executable after a successful upgrade.
-  return `$ErrorActionPreference = 'Stop'\n$traceFile = ${quote(traceFile)}\nfunction Write-Trace($msg) { try { Add-Content -LiteralPath $traceFile -Value ('[' + (Get-Date).ToString('o') + '] ' + $msg) -Encoding utf8 } catch {} }\nWrite-Trace ('helper started; waiting for pid=' + ${Number(pid)})\ntry {\n  $parent = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue\n  if ($parent -and -not $parent.WaitForExit(60000)) { throw 'ShineAI did not exit; installation cancelled.' }\n  $exeName = [System.IO.Path]::GetFileNameWithoutExtension(${quote(executable)})\n  $deadline = (Get-Date).AddSeconds(15)\n  while ((Get-Date) -lt $deadline) {\n    $others = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n    if ($others.Count -eq 0) { break }\n    Start-Sleep -Milliseconds 300\n  }\n  Write-Trace 'parent exited; verifying installer sha256'\n  if ((Get-FileHash -LiteralPath ${quote(file)} -Algorithm SHA256).Hash.ToLowerInvariant() -ne ${quote(checksum)}) { throw 'Installer checksum mismatch.' }\n  Write-Trace ('launching installer: ' + ${quote(file)})\n  $installer = Start-Process -FilePath ${quote(file)} -ArgumentList @('--force-run', ${quote('/D=' + directory)}) -WindowStyle Normal -Wait -PassThru\n  Write-Trace ('installer exited with code ' + $installer.ExitCode)\n  if ($installer.ExitCode -ne 0) { throw ('Installer failed: ' + $installer.ExitCode) }\n  Start-Sleep -Milliseconds 400\n  $running = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n  if ($running.Count -eq 0 -and (Test-Path -LiteralPath ${quote(executable)})) {\n    Write-Trace ('relaunching ' + ${quote(executable)})\n    Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(directory)} -WindowStyle Normal | Out-Null\n  }\n} catch {\n  Write-Trace ('error: ' + $_.Exception.Message)\n  $_.Exception.Message | Out-File -LiteralPath ${quote(logFile)} -Encoding utf8\n  Add-Type -AssemblyName PresentationFramework\n  [System.Windows.MessageBox]::Show('更新未完成或已取消，原会话数据未被更新器修改。请重新打开 ShineAI 后重试。详情：' + ${quote(logFile)}, 'ShineAI 更新') | Out-Null\n  exit 1\n}\n`;
+  return `$ErrorActionPreference = 'Stop'\n$traceFile = ${quote(traceFile)}\nfunction Write-Trace($msg) { try { Add-Content -LiteralPath $traceFile -Value ('[' + (Get-Date).ToString('o') + '] ' + $msg) -Encoding utf8 } catch {} }\nWrite-Trace ('helper started; waiting for pid=' + ${Number(pid)})\ntry {\n  $parent = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue\n  if ($parent -and -not $parent.WaitForExit(60000)) { throw 'ShineAI did not exit; installation cancelled.' }\n  $exeName = [System.IO.Path]::GetFileNameWithoutExtension(${quote(executable)})\n  $deadline = (Get-Date).AddSeconds(15)\n  while ((Get-Date) -lt $deadline) {\n    $others = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n    if ($others.Count -eq 0) { break }\n    Start-Sleep -Milliseconds 300\n  }\n  Write-Trace 'parent exited; verifying installer sha256'\n  $sha = [System.Security.Cryptography.SHA256]::Create()\n  $fs = [System.IO.File]::OpenRead(${quote(file)})\n  try { $actualHash = [System.BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '').ToLowerInvariant() } finally { $fs.Dispose(); $sha.Dispose() }\n  if ($actualHash -ne ${quote(checksum)}) { throw 'Installer checksum mismatch.' }\n  Write-Trace ('launching installer: ' + ${quote(file)})\n  $installer = Start-Process -FilePath ${quote(file)} -ArgumentList @('--force-run', ${quote('/D=' + directory)}) -WindowStyle Normal -Wait -PassThru\n  Write-Trace ('installer exited with code ' + $installer.ExitCode)\n  if ($installer.ExitCode -ne 0) { throw ('Installer failed: ' + $installer.ExitCode) }\n  Start-Sleep -Milliseconds 400\n  $running = @(Get-Process -Name $exeName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(executable)} })\n  if ($running.Count -eq 0 -and (Test-Path -LiteralPath ${quote(executable)})) {\n    Write-Trace ('relaunching ' + ${quote(executable)})\n    Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(directory)} -WindowStyle Normal | Out-Null\n  }\n} catch {\n  Write-Trace ('error: ' + $_.Exception.Message)\n  $_.Exception.Message | Out-File -LiteralPath ${quote(logFile)} -Encoding utf8\n  Add-Type -AssemblyName PresentationFramework\n  [System.Windows.MessageBox]::Show('更新未完成或已取消，原会话数据未被更新器修改。请重新打开 ShineAI 后重试。详情：' + ${quote(logFile)}, 'ShineAI 更新') | Out-Null\n  exit 1\n}\n`;
 }
 async function launchInstaller(payload) {
   const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -187,6 +187,12 @@ async function launchInstaller(payload) {
   // start "" /b` gives PowerShell a hidden console (CREATE_NO_WINDOW) while
   // letting it outlive Electron's shutdown, and delayed `!VAR!` expansion safely
   // preserves paths containing spaces, `&`, `'`, `!`, or `%`.
+  // Strip inherited PSModulePath (e.g. from PowerShell 7 / pwsh on CI or dev machines)
+  // so Windows PowerShell 5.1 always resolves its own built-in system modules cleanly.
+  const childEnv = { ...process.env, SHINEAI_PS_EXE: psExe, SHINEAI_UPDATER_SCRIPT: scriptFile };
+  for (const key of Object.keys(childEnv)) {
+    if (key.toLowerCase() === 'psmodulepath') delete childEnv[key];
+  }
   const child = spawn(
     cmdExe,
     [
@@ -201,7 +207,7 @@ async function launchInstaller(payload) {
       windowsHide: true,
       windowsVerbatimArguments: true,
       stdio: 'ignore',
-      env: { ...process.env, SHINEAI_PS_EXE: psExe, SHINEAI_UPDATER_SCRIPT: scriptFile },
+      env: childEnv,
     },
   );
   await new Promise((resolve, reject) => {
