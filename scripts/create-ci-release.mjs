@@ -10,9 +10,9 @@ if (!/^[a-f0-9]{40}$/.test(commit)) throw Error('Missing source commit');
 fs.mkdirSync('artifacts', { recursive: true });
 const notes = `ShineAI ${date} 桌面体验版。内部兼容版本 ${version}，源码提交：${commit}。
 
-本次更新（${version} 热修版）：
-- 修复严重崩溃（Assignment to constant variable.）：修复 Claude Code 工具返回错误时因主进程补丁重赋 const 变量导致会话循环中断与反复重试的问题，同时一并修复子 Agent 派发中同类 const 重赋值隐患，并新增全库 AST 静态检查单测杜绝回归。
-- 包含 1.0.17 全套升级：手机端到端加密远程控制（多用户隔离 + 生成文件一键预览 + 历史会话续跑）、目录访问权限三档全链路修复、原生视频与音频多模态附件支持（OpenAI / Responses / Codex CLI）、Harness v4 能力升级与 Windows 更新器跨环境 SHA-256 校验加固。
+本次更新（${version}）：
+- 国内免翻墙自动更新镜像：Windows 安装版更新器默认优先连接国内更新镜像检测新版本并支持 HTTP Range 断点续传下载，采用 Ed25519 签名清单 + SHA-256 双重防篡改校验，镜像异常时自动无缝回退 GitHub Releases；升级至 1.0.19 后，后续版本在国内无需代理即可完成检查与后台静默更新。
+- 包含 1.0.18 重要修复与 1.0.17 全套升级：彻底修复 Claude Code 工具报错导致的 Assignment to constant variable. 崩溃（并新增全库 AST 防回归检查），包含端到端加密手机远程控制、目录访问权限三档全链路修复、原生视频/音频多模态附件支持与 Harness v4 能力升级。
 
 安装文件：Windows x64 安装程序；Mac M 系列 DMG / ZIP；Mac Intel ZIP。Mac 解压或打开 DMG 后，将 ShineAI.app 移至“应用程序”。
 
