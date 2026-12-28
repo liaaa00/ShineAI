@@ -101,7 +101,6 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
         run: node scripts/publish-ci-release.mjs
       - name: Sync verified Windows installer to domestic update mirror
-        if: ${{ secrets.SHINEAI_MIRROR_UPLOAD_TOKEN != '' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
