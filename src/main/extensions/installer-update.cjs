@@ -8,6 +8,14 @@ const { Readable } = require('node:stream');
 const { spawn } = require('node:child_process');
 const REPO = 'liaaa00/ShineAI';
 const RELEASES = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+const DEFAULT_MIRROR_BASE_URL = 'http://192.144.191.108:18765';
+const DEFAULT_MIRROR_PUBLIC_KEY = [
+  '-----BEGIN PUBLIC KEY-----',
+  'MCowBQYDK2VwAyEAW+Z87TmNKtavlYANYOJnb5JBQXiI9MM2s3nFCJQAVjA=',
+  '-----END PUBLIC KEY-----',
+].join('\n');
+const MIRROR_CHECK_TIMEOUT_MS = 12 * 1000;
+const GITHUB_ALLOWED_HOSTS = new Set(['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
 const MAX_PACKAGE = 4 * 1024 ** 3;
 const CHANNEL = 'dev:installer-update:';
 const PREFS_FILE = 'update-prefs.json';
@@ -28,6 +36,116 @@ function compareVersions(a, b) {
   if (!aa || !bb) throw Error('版本号无效');
   for (let i = 0; i < 3; i++) if (aa[i] !== bb[i]) return aa[i] > bb[i] ? 1 : -1;
   return 0;
+}
+function resolveMirrorConfig(options = {}) {
+  const hasExplicit = Object.prototype.hasOwnProperty.call(options, 'mirrorBaseUrl');
+  const raw = hasExplicit
+    ? options.mirrorBaseUrl
+    : (process.env.SHINEAI_UPDATE_MIRROR_URL !== undefined ? process.env.SHINEAI_UPDATE_MIRROR_URL : DEFAULT_MIRROR_BASE_URL);
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /^(?:off|none|false|0|disabled)$/i.test(trimmed)) return null;
+  let parsed;
+  try { parsed = new URL(trimmed); } catch { return null; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return null;
+  }
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  const publicKey = options.mirrorPublicKey || process.env.SHINEAI_UPDATE_MIRROR_PUBKEY || DEFAULT_MIRROR_PUBLIC_KEY;
+  if (!publicKey || typeof publicKey !== 'string') return null;
+  return {
+    origin: parsed.origin,
+    hostname: parsed.hostname,
+    basePath,
+    manifestUrl: `${parsed.origin}${basePath}/updates/releases.json`,
+    downloadPrefix: `${basePath}/updates/download/`,
+    publicKey,
+  };
+}
+function isTrustedRequestTarget(target, mirror) {
+  if (mirror && target.origin === mirror.origin && !target.username && !target.password) {
+    if (target.pathname.startsWith(`${mirror.basePath}/updates/`)) return true;
+  }
+  return target.protocol === 'https:'
+    && !target.username
+    && !target.password
+    && !target.port
+    && GITHUB_ALLOWED_HOSTS.has(target.hostname);
+}
+function verifyMirrorManifest(rawText, publicKey) {
+  let envelope;
+  try { envelope = JSON.parse(String(rawText || '')); }
+  catch { throw Error('更新镜像返回的清单格式无效'); }
+  if (
+    !envelope
+    || envelope.version !== 1
+    || envelope.algorithm !== 'ed25519'
+    || typeof envelope.payload !== 'string'
+    || typeof envelope.signature !== 'string'
+    || !envelope.signature.trim()
+  ) {
+    throw Error('更新镜像清单缺少有效签名封装');
+  }
+  let verified = false;
+  try {
+    verified = crypto.verify(
+      null,
+      Buffer.from(envelope.payload, 'utf8'),
+      publicKey,
+      Buffer.from(envelope.signature, 'base64')
+    );
+  } catch {
+    verified = false;
+  }
+  if (!verified) throw Error('更新镜像签名校验失败');
+  let manifest;
+  try { manifest = JSON.parse(envelope.payload); }
+  catch { throw Error('更新镜像清单正文解析失败'); }
+  if (!manifest || manifest.repo !== REPO || !Array.isArray(manifest.releases)) {
+    throw Error('更新镜像清单不属于本项目发布仓库');
+  }
+  return manifest;
+}
+function mirrorAssetUrl(downloadPath, mirror, tag, filename) {
+  const raw = String(downloadPath || '');
+  const expected = `/updates/download/${tag}/${filename}`;
+  if (raw !== expected || raw.includes('..') || raw.includes('?') || raw.includes('#')) {
+    throw Error('更新镜像文件路径无效');
+  }
+  return `${mirror.origin}${mirror.basePath}${raw}`;
+}
+function selectMirrorRelease(manifest, currentVersion, mirror) {
+  if (!manifest || !Array.isArray(manifest.releases)) throw Error('更新镜像返回了无效的版本列表');
+  const candidates = [];
+  for (const release of manifest.releases) {
+    if (release.draft || !release.published_at || !Array.isArray(release.assets)) continue;
+    const tag = String(release.tag_name || '').trim();
+    if (!/^v\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?$/.test(tag)) continue;
+    if (release.prerelease && !/^v\d+\.\d+\.\d+-local\./.test(tag)) continue;
+    for (const asset of release.assets) {
+      const match = /^ShineAI-(\d+\.\d+\.\d+)-windows-x64-setup\.exe$/.exec(asset.name || '');
+      if (!match || !versionParts(match[1]) || compareVersions(match[1], currentVersion) <= 0) continue;
+      const checksum = release.assets.find(item => item.name === asset.name + '.sha256');
+      // On the HTTP mirror, an Ed25519-signed SHA-256 digest is strictly mandatory.
+      if (!/^sha256:[a-f0-9]{64}$/i.test(asset.digest || '')) continue;
+      if (!checksum || asset.state !== 'uploaded' || checksum.state !== 'uploaded' || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > MAX_PACKAGE || checksum.size > 2048) continue;
+      const url = mirrorAssetUrl(asset.download_path, mirror, tag, asset.name);
+      const checksumUrl = mirrorAssetUrl(checksum.download_path, mirror, tag, checksum.name);
+      candidates.push({
+        version: match[1],
+        name: asset.name,
+        size: asset.size,
+        url,
+        checksumUrl,
+        digest: asset.digest.slice(7).toLowerCase(),
+        notes: typeof release.body === 'string' ? release.body.slice(0, 12000) : '',
+        publishedAt: release.published_at,
+        tag,
+        via: 'mirror',
+      });
+    }
+  }
+  return candidates.sort((a, b) => compareVersions(b.version, a.version) || String(b.publishedAt).localeCompare(String(a.publishedAt)))[0] || null;
 }
 function assetUrl(value, name) {
   const url = new URL(value);
@@ -237,7 +355,7 @@ function formatUpdateError(error) {
 // Use Electron's Chromium network stack (`net.request`) so updater downloads
 // automatically follow Windows/macOS system proxy and PAC rules while keeping
 // manual redirect inspection intact.
-function createElectronNetFetch(electronNet, directFetch = globalThis.fetch) {
+function createElectronNetFetch(electronNet, directFetch = globalThis.fetch, mirrorOrigin = '') {
   function rawElectronFetch(url, { signal, headers } = {}) {
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -310,12 +428,17 @@ function createElectronNetFetch(electronNet, directFetch = globalThis.fetch) {
     });
   }
   return async function electronNetFetch(url, options = {}) {
-    const isGithubApi = (() => { try { return new URL(url).hostname === 'api.github.com'; } catch { return false; } })();
+    const parsed = (() => { try { return new URL(url); } catch { return null; } })();
+    const isGithubApi = parsed?.hostname === 'api.github.com';
+    const isMirror = Boolean(mirrorOrigin && parsed && parsed.origin === mirrorOrigin);
     try {
       const response = await rawElectronFetch(url, options);
       // Shared proxy exit IPs frequently hit GitHub's 60/hr unauthenticated API limit;
-      // fall back to direct fetch (user's own IP) when api.github.com returns 403/429.
-      if (isGithubApi && (response.status === 403 || response.status === 429) && typeof directFetch === 'function') {
+      // and misconfigured system proxies can reject direct domestic mirror IPs with 502/503/504.
+      // Fall back to direct fetch (user's own network) in both cases.
+      const shouldDirectFallback = (isGithubApi && (response.status === 403 || response.status === 429))
+        || (isMirror && (response.status === 502 || response.status === 503 || response.status === 504));
+      if (shouldDirectFallback && typeof directFetch === 'function') {
         try {
           const direct = await directFetch(url, options);
           if (direct.ok) {
@@ -327,21 +450,21 @@ function createElectronNetFetch(electronNet, directFetch = globalThis.fetch) {
       }
       return response;
     } catch (error) {
-      if (isGithubApi && typeof directFetch === 'function' && !options.signal?.aborted) {
+      if ((isGithubApi || isMirror) && typeof directFetch === 'function' && !options.signal?.aborted) {
         try { return await directFetch(url, options); } catch {}
       }
       throw error;
     }
   };
 }
-function resolveDefaultFetch(explicitFetch, explicitNet) {
+function resolveDefaultFetch(explicitFetch, explicitNet, mirrorOrigin = '') {
   if (typeof explicitFetch === 'function') return explicitFetch;
   let electronNet = explicitNet;
   if (!electronNet && process.versions?.electron) {
     try { electronNet = require('electron')?.net; } catch {}
   }
   if (electronNet && typeof electronNet.request === 'function') {
-    return createElectronNetFetch(electronNet);
+    return createElectronNetFetch(electronNet, globalThis.fetch, mirrorOrigin);
   }
   return globalThis.fetch;
 }
@@ -349,7 +472,8 @@ class InstallerUpdater extends EventEmitter {
   constructor(options) {
     super();
     this.options = options;
-    this.fetch = resolveDefaultFetch(options.fetch, options.net);
+    this.mirror = resolveMirrorConfig(options);
+    this.fetch = resolveDefaultFetch(options.fetch, options.net, this.mirror?.origin || '');
     const autoUpdateEnabled = typeof options.autoUpdateEnabled === 'boolean'
       ? options.autoUpdateEnabled
       : readAutoUpdatePref(options.cacheDir);
@@ -420,8 +544,7 @@ class InstallerUpdater extends EventEmitter {
       this.operation = 'silent-check';
       appendAutoLog(this.options.cacheDir, `silent check started (current=${this.options.version})`);
       try {
-        const releases = JSON.parse(await this.text(RELEASES, 2 * 1024 ** 2));
-        const selected = selectRelease(releases, this.options.version);
+        const { selected } = await this.fetchLatestCandidate({ silent: true });
         if (!selected) {
           this.selected = null;
           this.downloaded = null;
@@ -473,13 +596,33 @@ class InstallerUpdater extends EventEmitter {
     }
     return checkRes;
   }
+  async fetchLatestCandidate({ silent = false } = {}) {
+    if (this.mirror) {
+      try {
+        const raw = await this.text(this.mirror.manifestUrl, 2 * 1024 ** 2, MIRROR_CHECK_TIMEOUT_MS);
+        const manifest = verifyMirrorManifest(raw, this.mirror.publicKey);
+        const selected = selectMirrorRelease(manifest, this.options.version, this.mirror);
+        if (selected || manifest.releases.length > 0) {
+          if (silent) appendAutoLog(this.options.cacheDir, `mirror check ok (latest=${selected?.version || 'up-to-date'})`);
+          return { selected, via: 'mirror' };
+        }
+      } catch (err) {
+        if (silent) appendAutoLog(this.options.cacheDir, `mirror check fallback to GitHub: ${err?.message || err}`);
+      }
+    }
+    const releases = JSON.parse(await this.text(RELEASES, 2 * 1024 ** 2));
+    const selected = selectRelease(releases, this.options.version);
+    return { selected, via: 'github' };
+  }
   async request(url, signal, extraHeaders = null) {
     for (let redirects = 0; redirects < 6; redirects++) {
       const target = new URL(url);
-      if (target.protocol !== 'https:' || target.username || target.password || target.port || !['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname)) throw Error('更新下载重定向地址不可信');
+      if (!isTrustedRequestTarget(target, this.mirror)) throw Error('更新下载重定向地址不可信');
       const headers = {
         'User-Agent': 'ShineAI-Updater',
-        'Accept': target.hostname === 'api.github.com' ? 'application/vnd.github+json' : 'application/octet-stream',
+        'Accept': target.hostname === 'api.github.com'
+          ? 'application/vnd.github+json'
+          : (target.pathname.endsWith('.json') ? 'application/json' : 'application/octet-stream'),
         ...(extraHeaders && target.hostname !== 'api.github.com' ? extraHeaders : {}),
       };
       const response = await this.fetch(target.href, { signal, redirect: 'manual', headers });
@@ -500,8 +643,8 @@ class InstallerUpdater extends EventEmitter {
     }
     throw Error('下载服务重定向次数过多');
   }
-  async text(url, limit) {
-    const response = await this.request(url, AbortSignal.timeout(30000));
+  async text(url, limit, timeoutMs = 30000) {
+    const response = await this.request(url, AbortSignal.timeout(timeoutMs));
     const chunks = []; let size = 0;
     for await (const chunk of response.body) {
       size += chunk.length;
@@ -528,8 +671,7 @@ class InstallerUpdater extends EventEmitter {
     return this.perform(async () => {
       this.setState({ status: 'checking', message: '正在检查新版本…', percent: 0 });
       if ((this.options.platform || process.platform) !== 'win32' || (this.options.arch || process.arch) !== 'x64') throw Error('当前更新入口仅支持 Windows x64 安装版。');
-      const releases = JSON.parse(await this.text(RELEASES, 2 * 1024 ** 2));
-      const selected = selectRelease(releases, this.options.version);
+      const { selected } = await this.fetchLatestCandidate({ silent: false });
       this.selected = selected;
       const cached = selected?.digest ? await findCachedInstaller(this.options.cacheDir, selected, selected.digest) : null;
       this.downloaded = cached;
@@ -745,4 +887,4 @@ function registerInstallerUpdate({ app, ipcMain, BrowserWindow, ...overrides }) 
   }
   return service;
 }
-module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, compareVersions, parseChecksum, busySessions, installScript, launchInstaller, findCachedInstaller, pruneStaleCachedInstallers, createElectronNetFetch, formatUpdateError, CHANNEL, DEFAULT_INITIAL_CHECK_DELAY_MS, DEFAULT_CHECK_INTERVAL_MS };
+module.exports = { InstallerUpdater, registerInstallerUpdate, selectRelease, selectMirrorRelease, verifyMirrorManifest, resolveMirrorConfig, compareVersions, parseChecksum, busySessions, installScript, launchInstaller, findCachedInstaller, pruneStaleCachedInstallers, createElectronNetFetch, formatUpdateError, CHANNEL, DEFAULT_MIRROR_BASE_URL, DEFAULT_MIRROR_PUBLIC_KEY, DEFAULT_INITIAL_CHECK_DELAY_MS, DEFAULT_CHECK_INTERVAL_MS };

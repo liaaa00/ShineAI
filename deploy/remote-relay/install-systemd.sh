@@ -21,6 +21,7 @@ NODE_BIN="$(command -v node)"
 echo "[1/5] 准备目录 ${INSTALL_DIR}..."
 mkdir -p "${INSTALL_DIR}/public"
 cp "${SCRIPT_DIR}/server.mjs" "${INSTALL_DIR}/server.mjs"
+cp "${SCRIPT_DIR}/update-mirror.mjs" "${INSTALL_DIR}/update-mirror.mjs"
 cp "${SCRIPT_DIR}/package.json" "${INSTALL_DIR}/package.json"
 
 if [ -d "${REPO_ROOT}/src/remote-mobile" ]; then

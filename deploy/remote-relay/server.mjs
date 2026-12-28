@@ -21,6 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { createUpdateMirror } from './update-mirror.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -97,9 +98,21 @@ export function createRelayServer({
   maxPhones = Number(process.env.MAX_PHONES || 1500),
   maxConnectionsPerIp = Number(process.env.MAX_CONN_PER_IP || 40),
   heartbeatMs = 30000,
+  updatesMirror = null,
+  updatesMirrorEnabled = String(process.env.UPDATES_MIRROR_ENABLED || '').trim() === '1',
+  updatesDir = process.env.UPDATES_DIR || path.join(__dirname, 'updates'),
+  updatesSigningKeyPath = process.env.UPDATES_SIGNING_KEY || path.join(__dirname, 'keys', 'update-signing.pem'),
+  updatesSyncIntervalMs = Number(process.env.UPDATES_SYNC_INTERVAL_MS || 15 * 60 * 1000),
   logger = console,
 } = {}) {
   const startedAt = Date.now();
+  const mirror = updatesMirror || createUpdateMirror({
+    enabled: updatesMirrorEnabled,
+    updatesDir,
+    signingKeyPath: updatesSigningKeyPath,
+    syncIntervalMs: updatesSyncIntervalMs,
+    logger,
+  });
   const normalizedAuthMode = String(authMode || '').trim().toLowerCase() === 'open' ? 'open' : 'token';
   const configuredTokens = [
     ...String(relayTokens || '').split(',').map((s) => s.trim()).filter(Boolean),
@@ -246,7 +259,12 @@ export function createRelayServer({
         uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
         hostsOnline: hosts.size,
         phonesOnline: phones.size,
+        updatesMirror: mirror.getStatus(),
       }));
+      return;
+    }
+
+    if (mirror.handleHttpRequest(req, res, url.pathname)) {
       return;
     }
 
@@ -258,6 +276,8 @@ export function createRelayServer({
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Method Not Allowed');
   });
+  // Allow long-running ~1GB installer uploads and Range downloads on modest bandwidth.
+  server.requestTimeout = 0;
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes });
 
@@ -672,6 +692,7 @@ export function createRelayServer({
   return {
     server,
     wss,
+    mirror,
     authMode: normalizedAuthMode,
     relayToken: effectiveToken,
     async start() {
@@ -682,10 +703,12 @@ export function createRelayServer({
           resolve();
         });
       });
+      mirror.start();
       const addr = server.address();
       return { host: addr.address, port: addr.port, authMode: normalizedAuthMode, relayToken: effectiveToken };
     },
     async close() {
+      mirror.stop();
       clearInterval(heartbeat);
       for (const ws of wss.clients) {
         try { ws.terminate(); } catch {}
