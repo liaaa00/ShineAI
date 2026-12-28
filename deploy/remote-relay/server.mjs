@@ -264,7 +264,7 @@ export function createRelayServer({
       return;
     }
 
-    if (mirror.handleHttpRequest(req, res, url.pathname)) {
+    if (mirror.handleHttpRequest(req, res, url.pathname, url.searchParams)) {
       return;
     }
 

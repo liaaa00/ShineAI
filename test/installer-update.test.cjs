@@ -661,4 +661,55 @@ test('mirror authenticated streaming PUT upload + finalize verifies token, SHA-2
   assert.equal(updater.getState().latestVersion, '1.0.88');
   assert.equal((await updater.download()).success, true);
   assert.deepEqual(await fs.readFile(updater.downloaded.file), data);
+
+  // Parallel out-of-order chunked PUT upload + per-chunk SHA-256 verification + finalize
+  const tag2 = 'v1.0.89-local.20261228.r89';
+  const name2 = 'ShineAI-1.0.89-windows-x64-setup.exe';
+  const data2 = Buffer.from('MZ-CHUNKED-PAYLOAD-' + 'A'.repeat(2000) + 'B'.repeat(2000) + 'C'.repeat(1234));
+  const sha2 = crypto.createHash('sha256').update(data2).digest('hex');
+  const slices = [
+    { offset: 2000, buf: data2.subarray(2000, 4000) },
+    { offset: 4000, buf: data2.subarray(4000) },
+    { offset: 0, buf: data2.subarray(0, 2000) },
+  ];
+  // Bad chunk hash rejected with 422
+  const badChunk = await globalThis.fetch(`${origin}/updates/chunk/${tag2}/${name2}?offset=0&total=${data2.length}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${uploadToken}`, 'X-Chunk-Sha256': '0'.repeat(64) },
+    body: slices[2].buf,
+  });
+  assert.equal(badChunk.status, 422);
+  // Out-of-order parallel chunks assemble exact file
+  await Promise.all(slices.map(async (s) => {
+    const cSha = crypto.createHash('sha256').update(s.buf).digest('hex');
+    const r = await globalThis.fetch(`${origin}/updates/chunk/${tag2}/${name2}?offset=${s.offset}&total=${data2.length}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${uploadToken}`, 'X-Chunk-Sha256': cSha },
+      body: s.buf,
+    });
+    assert.equal(r.status, 200);
+  }));
+  const fin2 = await globalThis.fetch(`${origin}/updates/finalize`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${uploadToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag: tag2, name: name2, sha256: sha2, publishedAt: '2026-12-28T10:00:00Z', prerelease: true }),
+  });
+  assert.equal(fin2.status, 200);
+  const updater2 = new InstallerUpdater({
+    version: '1.0.88',
+    packaged: true,
+    platform: 'win32',
+    arch: 'x64',
+    cacheDir: path.join(tmpDir, 'cache2'),
+    mirrorBaseUrl: origin,
+    mirrorPublicKey: pubPem,
+    fetch: globalThis.fetch,
+    busy: () => 0,
+    launch: async () => {},
+    quit: () => {},
+  });
+  assert.equal((await updater2.check()).success, true);
+  assert.equal(updater2.getState().latestVersion, '1.0.89');
+  assert.equal((await updater2.download()).success, true);
+  assert.deepEqual(await fs.readFile(updater2.downloaded.file), data2);
 });

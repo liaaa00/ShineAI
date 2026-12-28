@@ -585,6 +585,140 @@ export function createUpdateMirror({
     return true;
   }
 
+  const chunkProgress = new Map(); // uploadKey -> { total, offsets: Map<number, number> }
+
+  function handleChunkPut(req, res, pathname, searchParams) {
+    if (!verifyUploadAuth(req, res)) return;
+    const prefix = '/updates/chunk/';
+    const parts = pathname.slice(prefix.length).split('/');
+    if (parts.length !== 2) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'invalid_chunk_path' }));
+      return;
+    }
+    let tag;
+    let fileName;
+    try {
+      tag = decodeURIComponent(parts[0]);
+      fileName = decodeURIComponent(parts[1]);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'bad_encoding' }));
+      return;
+    }
+    if (!TAG_RE.test(tag) || !SERVABLE_FILE_RE.test(fileName)) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'invalid_tag_or_filename' }));
+      return;
+    }
+    const offset = Number(searchParams.get('offset'));
+    const total = Number(searchParams.get('total'));
+    if (
+      !Number.isSafeInteger(offset)
+      || !Number.isSafeInteger(total)
+      || offset < 0
+      || total <= 0
+      || total > MAX_PACKAGE_BYTES
+      || offset >= total
+    ) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'invalid_chunk_bounds' }));
+      return;
+    }
+    const rootPartial = path.resolve(partialDir);
+    const destDir = path.resolve(rootPartial, tag);
+    const destPath = path.resolve(destDir, `${fileName}.upload`);
+    if (!destPath.startsWith(rootPartial + path.sep)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'forbidden' }));
+      return;
+    }
+    const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
+    const chunks = [];
+    let len = 0;
+    let failed = false;
+    req.on('data', (chunk) => {
+      if (failed) return;
+      len += chunk.length;
+      if (len > MAX_CHUNK_BYTES || offset + len > total) {
+        failed = true;
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'chunk_too_large' }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('error', (err) => {
+      if (failed) return;
+      failed = true;
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'chunk_stream_error', detail: err?.message || String(err) }));
+      }
+    });
+    req.on('end', async () => {
+      if (failed || res.writableEnded || res.destroyed) return;
+      try {
+        const buf = Buffer.concat(chunks, len);
+        const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
+        const expectedChunkSha = String(req.headers['x-chunk-sha256'] || '').trim().toLowerCase();
+        if (expectedChunkSha && actualSha !== expectedChunkSha) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'chunk_sha256_mismatch', expected: expectedChunkSha, actual: actualSha }));
+          return;
+        }
+        await fsp.mkdir(destDir, { recursive: true });
+        let handle;
+        try {
+          handle = await fsp.open(destPath, 'r+');
+        } catch (openErr) {
+          if (openErr?.code === 'ENOENT') {
+            try {
+              handle = await fsp.open(destPath, 'wx+');
+            } catch (raceErr) {
+              if (raceErr?.code === 'EEXIST') handle = await fsp.open(destPath, 'r+');
+              else throw raceErr;
+            }
+          } else {
+            throw openErr;
+          }
+        }
+        try {
+          let written = 0;
+          while (written < buf.length) {
+            const w = await handle.write(buf, written, buf.length - written, offset + written);
+            written += w.bytesWritten;
+          }
+        } finally {
+          await handle.close();
+        }
+        const key = `${tag}/${fileName}`;
+        let rec = chunkProgress.get(key);
+        if (!rec || rec.total !== total) {
+          rec = { total, offsets: new Map() };
+          chunkProgress.set(key, rec);
+        }
+        rec.offsets.set(offset, buf.length);
+        let receivedSum = 0;
+        for (const sz of rec.offsets.values()) receivedSum += sz;
+        state.syncing = receivedSum < total;
+        state.totalBytes = total;
+        state.receivedBytes = Math.min(total, receivedSum);
+        state.progressPct = Math.min(100, Math.round((state.receivedBytes / total) * 1000) / 10);
+        state.lastError = null;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, offset, length: buf.length, sha256: actualSha }));
+      } catch (err) {
+        state.lastError = String(err?.message || err);
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'chunk_write_failed', detail: state.lastError }));
+        }
+      }
+    });
+  }
+
   function handleUploadPut(req, res, pathname) {
     if (!verifyUploadAuth(req, res)) return;
     const prefix = '/updates/upload/';
@@ -746,6 +880,11 @@ export function createUpdateMirror({
         }, null, 2) + '\n');
 
         await rebuildSignedManifest();
+        chunkProgress.delete(`${tag}/${name}`);
+        state.syncing = false;
+        state.totalBytes = st.size;
+        state.receivedBytes = st.size;
+        state.progressPct = 100;
         state.lastSyncAt = new Date().toISOString();
         state.lastError = null;
         logger?.info?.(`[update-mirror] finalized & signed ${version} (${tag}, ${st.size} bytes)`);
@@ -759,8 +898,12 @@ export function createUpdateMirror({
     });
   }
 
-  function handleHttpRequest(req, res, pathname) {
+  function handleHttpRequest(req, res, pathname, searchParams = new URLSearchParams()) {
     if (!pathname.startsWith('/updates/')) return false;
+    if (req.method === 'PUT' && pathname.startsWith('/updates/chunk/')) {
+      handleChunkPut(req, res, pathname, searchParams);
+      return true;
+    }
     if (req.method === 'PUT' && pathname.startsWith('/updates/upload/')) {
       handleUploadPut(req, res, pathname);
       return true;
