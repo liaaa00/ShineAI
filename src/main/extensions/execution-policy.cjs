@@ -4,6 +4,7 @@ const approvals = require('./approval-request.cjs');
 const policy = require('./tool-gate-policy.cjs');
 const turnSnapshot = require('./turn-snapshot.cjs');
 const bashCommandGuard = require('./bash-command-guard.cjs');
+const shadowCheckpoint = require('./shadow-checkpoint.cjs');
 const modes = new Set(['manual', 'balanced', 'full_auto']);
 function permission(config = {}) {
   const mode = modes.has(config.permissionMode) ? config.permissionMode : config.autoAccept === false ? 'manual' : 'full_auto';
@@ -85,25 +86,40 @@ function latestSessionUserText(adapter, id) {
   } catch {}
   return '';
 }
+async function maybeCaptureShadowCheckpoint(adapter, id, input) {
+  try {
+    const toolNameStr = String(input?.tool_name || '');
+    if (!shadowCheckpoint.isMutatingToolName(toolNameStr)) return;
+    const ws = sessionWorkspace(adapter, id);
+    if (!ws) return;
+    const msgs = adapter.sessionManager?.getSession?.(id)?.messages || [];
+    let genuineUsers = 0;
+    for (const m of msgs) {
+      if (!m || m.role !== 'user') continue;
+      const raw = typeof m.content === 'string'
+        ? m.content.trim()
+        : Array.isArray(m.content)
+          ? m.content.map((p) => (typeof p === 'string' ? p : (p?.text || ''))).join(' ').trim()
+          : '';
+      if (raw && !/^\[(SYSTEM|TOOL|AUTO|REMINDER|Persistent Task Plan)|^（系统自动恢复）|^你刚才只预告了下一步操作/i.test(raw)) {
+        genuineUsers += 1;
+      }
+    }
+    await shadowCheckpoint.captureBeforeMutation({
+      sessionId: id,
+      workspaceRoot: ws,
+      turnKey: `claude:${genuineUsers}`,
+      toolNames: [toolNameStr],
+      toolCalls: [{ name: toolNameStr, input: input?.tool_input || {} }],
+    });
+  } catch {}
+}
 function permissionHook(adapter, id, config) {
   const check=adapter.createPermissionHandler(id,config.autoAccept,config.sessionMode,config.permissionMode,config.disallowedTools,config.planModeEnabled);
   return {matcher:'.*',hooks:[async input=>{
     // The snapshot barrier stays outside the gate: a cancelled turn must still
     // fail loudly instead of being reduced to a permission denial.
     await turnSnapshot.beforeTool(id,input.tool_name);
-    // Also capture a shadow checkpoint for Claude SDK mutating tools so the File Backup UI works across adapters.
-    try {
-      const ws = sessionWorkspace(adapter, id);
-      if (ws) {
-        const turnCount = adapter.sessionManager?.getSession?.(id)?.messages?.filter?.((m) => m?.role === 'user')?.length || 0;
-        await require('./shadow-checkpoint.cjs').captureBeforeMutation({
-          sessionId: id,
-          workspaceRoot: ws,
-          turnKey: `claude:${turnCount}`,
-          toolNames: [String(input.tool_name || '')],
-        });
-      }
-    } catch {}
     // Interactive questions and plan approval keep their dedicated SDK callbacks.
     if (['AskUserQuestion','ExitPlanMode'].includes(input.tool_name)) return {continue:true};
     // 规则表与 SDK 的判定一起聚合（deny > ask > grant）。
@@ -152,8 +168,17 @@ function permissionHook(adapter, id, config) {
       });
       return policy.aggregate([rule,sdk]);
     });
-    if (decision.allow) return verdict('allow');
-    if (decision.decision==='ask') return confirm(adapter,id,input,decision.reason,workspaceRoot,dirAccess);
+    if (decision.allow) {
+      await maybeCaptureShadowCheckpoint(adapter, id, input);
+      return verdict('allow');
+    }
+    if (decision.decision==='ask') {
+      const out = await confirm(adapter,id,input,decision.reason,workspaceRoot,dirAccess);
+      if (out?.hookSpecificOutput?.permissionDecision === 'allow') {
+        await maybeCaptureShadowCheckpoint(adapter, id, input);
+      }
+      return out;
+    }
     return verdict('deny',decision.reason);
   }]};
 }

@@ -5,7 +5,9 @@ function registerWindowMaterial({app,BrowserWindow,isEnabled,ready}) {
   const track=window=>{
     if(windows.has(window)||typeof window.setTitleBarOverlay!=='function')return;
     const native=window.setTitleBarOverlay.bind(window);
-    const entry={native,normal:{color:window.getBackgroundColor?.()||'#ffffff',symbolColor:'#1f2328',height:36}};
+    const bg=String(window.getBackgroundColor?.()||'').toLowerCase();
+    const isDarkSplash=bg==='#000000';
+    const entry={native,normal:{color:'#00000000',symbolColor:isDarkSplash?'#eeeeee':'#1f2328',height:isDarkSplash?36:40}};
     windows.set(window,entry);
     window.setTitleBarOverlay=options=>{
       entry.normal={...entry.normal,...options};

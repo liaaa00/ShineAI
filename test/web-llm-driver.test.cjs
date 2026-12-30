@@ -93,7 +93,7 @@ test('isPromptEcho rejects literal echoes while keeping assistant replies mentio
   );
 });
 
-test('injected window.__swl v9 runtime falls back cleanly, tolerates null body, and ignores Gemini shells', () => {
+test('injected window.__swl v11 runtime avoids body.innerText reflow in bodyLen while skipping trailing scripts in bodyTail', () => {
   const src = fs.readFileSync(path.join(root, 'src/main/upstream108/presets.cjs'), 'utf8');
   const start = src.indexOf('("/*\\r\\n * web-llm');
   assert.ok(start > 0, 'injected runtime literal must exist in presets.cjs');
@@ -154,13 +154,22 @@ test('injected window.__swl v9 runtime falls back cleanly, tolerates null body, 
     children: [genericMd],
   });
 
+  let innerTextReads = 0;
+  const makeSpaBody = (visibleText, trailingScriptText) => ({
+    textContent: visibleText + trailingScriptText,
+    get innerText() {
+      innerTextReads += 1;
+      return visibleText;
+    },
+  });
+
   const sandbox = {
     window: { innerHeight: 900 },
     getComputedStyle: () => ({ visibility: 'visible', display: 'block' }),
     document: {
       title: 'Gemini',
       documentElement: { clientHeight: 900 },
-      body: { innerText: 'hello', textContent: 'hello' },
+      body: makeSpaBody('hello world', 'self.__next_f.push([1,"giant trailing hydration script"])'),
       querySelectorAll(sel) {
         if (sel === 'legacy-missing-stop') return [];
         if (sel === 'legacy-hidden-stop') return [hiddenLegacyStop];
@@ -176,11 +185,15 @@ test('injected window.__swl v9 runtime falls back cleanly, tolerates null body, 
   vm.runInNewContext(`(${runtimeCode})();`, sandbox);
 
   const swl = sandbox.window.__swl;
-  assert.equal(swl.v, 9);
-  assert.equal(swl.bodyLen(), 5);
+  assert.equal(swl.v, 11);
+  assert.equal(swl.bodyLen(), ('hello world' + 'self.__next_f.push([1,"giant trailing hydration script"])').length);
+  assert.equal(innerTextReads, 0, '1Hz bodyLen() must read textContent and NEVER trigger document.body.innerText reflow');
+  assert.equal(swl.bodyTail(5), 'world', 'bodyTail() must read visible innerText so Next.js trailing <script> payloads never mask error banners');
+  assert.ok(innerTextReads > 0);
   sandbox.document.body = null;
   assert.equal(swl.bodyLen(), 0, 'bodyLen must return 0 instead of throwing when document.body is null mid-navigation');
-  sandbox.document.body = { innerText: 'hello', textContent: 'hello' };
+  assert.equal(swl.bodyTail(5), '', 'bodyTail must return empty string when document.body is null');
+  sandbox.document.body = makeSpaBody('hello world', '');
   assert.equal(swl.busy('legacy-missing-stop'), true, 'busy must fall back to generic stop scan when override misses');
   assert.equal(swl.busy('legacy-hidden-stop'), true, 'busy must fall back when override matches only hidden elements');
   assert.equal(swl.hasCopyButton('model-response message-actions copy-button button'), true, 'copy button lookup must fall back to generic copy button');
@@ -201,7 +214,10 @@ test('patchWebLlmDriverSource and patchBrowserUaSource are applied and idempoten
   const presetsSrc = fs.readFileSync(path.join(root, 'src/main/upstream108/presets.cjs'), 'utf8');
   assert.ok(presetsSrc.includes('/* shine-web-llm-eval-retry */'));
   assert.ok(presetsSrc.includes('/* shine-web-llm-txt-guard */'));
-  assert.ok(presetsSrc.includes('/* shine-web-llm-wait-extract-v10 */'));
+  assert.ok(presetsSrc.includes('/* shine-web-llm-bodylen-noreflow-v2 */'));
+  assert.ok(presetsSrc.includes('/* shine-web-llm-wait-extract-v11 */'));
+  assert.ok(presetsSrc.includes('/* shine-web-llm-too-long-hint */'));
+  assert.ok(presetsSrc.includes('/* shine-web-llm-too-long-extract */'));
   assert.equal(patchWebLlmDriverSource(presetsSrc).changed, false);
 
   const mainSrc = fs.readFileSync(path.join(root, 'src/main/index.js'), 'utf8');

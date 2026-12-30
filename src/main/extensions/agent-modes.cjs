@@ -189,26 +189,36 @@ function filterToolDefinitionsForMode(toolDefs, agentMode) {
   });
 }
 
-function buildModePromptSection(agentMode, { language = 'zh', sessionId = '', userDataDir } = {}) {
+function buildModePromptSection(agentMode, { language = 'zh', sessionId = '', userDataDir, adapterType = '', providerId = '' } = {}) {
   const mode = normalizeAgentMode(agentMode);
   const en = String(language || 'zh').toLowerCase().startsWith('en');
+  const isClaudeSdk =
+    String(adapterType || '').trim().toLowerCase() === 'claude-sdk' ||
+    String(providerId || '').trim().toLowerCase() === 'claude-code';
   const planSnap = sessionId ? loadSessionPlanSnapshot(sessionId, userDataDir) : null;
   const planSummary = planSnap ? formatPlanResumeSummary(planSnap) : '';
 
   if (mode === 'plan') {
+    const readTools = isClaudeSdk
+      ? '`Read`, `Grep`, `Glob`'
+      : '`repo_map`, `read_file`, `grep`, `glob`';
+    const readToolsZh = isClaudeSdk
+      ? '`Read`、`Grep`、`Glob`'
+      : '`repo_map`、`read_file`、`grep`、`glob`';
+    const planTool = isClaudeSdk ? '`TodoWrite` / `TaskCreate`' : '`update_plan`';
     const body = en
       ? [
           'Active mode: **Plan / Architect (Read-Only)**.',
           '- Do NOT modify repository files or run mutating shell commands.',
-          '- Explore the codebase first (`repo_map`, `read_file`, `grep`, `glob`), analyze root causes and trade-offs, and produce a clear, concrete step-by-step implementation plan.',
-          '- Record the executable checklist via `update_plan` (steps persist across compaction and carry directly into Code mode).',
+          `- Explore the codebase first (${readTools}), analyze root causes and trade-offs, and produce a clear, concrete step-by-step implementation plan.`,
+          `- Record the executable checklist via ${planTool} (steps persist across compaction and carry directly into Code mode).`,
           '- End with key decisions, touched file paths, verification strategy, and invite the user to switch to **Code** mode to execute.',
         ].join('\n')
       : [
           '当前工作模式：**规划模式（Plan / 只读架构）**。',
           '- 严禁修改项目代码文件或执行写操作/安装类 Shell 命令。',
-          '- 先充分只读调研（优先 `repo_map`、`read_file`、`grep`、`glob`），厘清架构影响、边界与风险。',
-          '- 用 `update_plan` 沉淀清晰可执行的分步清单（会自动落盘持久化，切回「执行模式」时无缝衔接）。',
+          `- 先充分只读调研（优先 ${readToolsZh}），厘清架构影响、边界与风险。`,
+          `- 用 ${planTool} 沉淀清晰可执行的分步清单（会自动落盘持久化，切回「执行模式」时无缝衔接）。`,
           '- 结尾列出待改动文件清单、关键取舍与验收方法，提醒用户确认后切到「执行模式」落地。',
         ].join('\n');
     return planSummary ? `${body}\n\n${planSummary}` : body;

@@ -6,6 +6,7 @@ const aliases = {
   write: '写入文件', write_file: '写入文件', shineai_write_file: '写入文件',
   edit: '修改文件', edit_file: '修改文件', apply_patch: '修改文件', shineai_edit_file: '修改文件',
   bash: '执行命令', powershell: '执行命令', shell: '执行命令', exec_command: '执行命令', execute_command: '执行命令', execute: '执行命令', run_command: '执行命令',
+  run_guarded_sequence: '按条件连跑步骤', runguardedsequence: '按条件连跑步骤', guarded_sequence: '按条件连跑步骤',
   grep: '搜索内容', search: '搜索内容', search_content: '搜索内容', search_files: '搜索内容', glob: '查找文件', search_file: '查找文件', list_dir: '查看目录',
   websearch: '搜索网页', web_search: '搜索网页', webfetch: '读取网页', web_fetch: '读取网页',
   agent: '运行子任务', task: '运行子任务', spawn_agent: '启动子任务', consult_experts: '咨询专家',
@@ -107,7 +108,10 @@ export function formatOperationStepLabel(op, zh = true) {
   const url = input.url;
   const desc = input.description || input.subagent_name || input.agent;
   let target = '';
-  if (typeof skill === 'string' && skill.trim()) target = truncateStepText(skill, 32);
+  if (Array.isArray(input.steps) && input.steps.length > 0 && short(op?.name).toLowerCase().includes('guarded')) {
+    const stepTools = input.steps.slice(0, 5).map(s => short(s?.tool ?? s?.name)).filter(Boolean);
+    target = truncateStepText(`${input.steps.length} 步${stepTools.length ? ` (${stepTools.join(' → ')})` : ''}`, 42);
+  } else if (typeof skill === 'string' && skill.trim()) target = truncateStepText(skill, 32);
   else if (typeof cmd === 'string' && cmd.trim()) target = truncateStepText(formatCommandSummary(stripLeadingCd(cmd), 64), 42);
   else if (typeof filePath === 'string' && filePath.trim()) target = compactPathTail(filePath);
   else if (typeof query === 'string' && query.trim()) target = truncateStepText(query, 32);

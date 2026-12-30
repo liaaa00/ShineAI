@@ -55,15 +55,25 @@ function buildModelIdentitySection({ modelId = '', modelName = '', providerId = 
   return `当前运行模型：${name}${details ? `（${details}）` : ''}。`;
 }
 
-function buildModelFamilyGuidance(family, language = 'zh') {
+function buildModelFamilyGuidance(family, language = 'zh', { hasHashlineTools = true } = {}) {
   const en = String(language || 'zh').toLowerCase().startsWith('en');
   switch (family) {
     case 'gemini':
+      if (!hasHashlineTools) {
+        return en
+          ? '- Never end a turn with a promise of a next step ("Now editing X...") without emitting the tool call in the same response.'
+          : '- 禁止只预告下一步（如“下面修改 X”）却不发出工具调用；要在同一轮直接发起工具调用。';
+      }
       return en
         ? '- Never end a turn with a promise of a next step ("Now editing X...") without emitting the tool call in the same response.\n- Prefer Hashline anchors (`start_anchor`/`end_anchor`) for multi-line edits instead of copying long `old_string` blocks.'
         : '- 禁止只预告下一步（如“下面修改 X”）却不发出工具调用；要在同一轮直接发起工具调用。\n- 多行修改优先使用 `read_file` 返回的 Hashline 行锚点（`start_anchor`/`end_anchor`），避免大段复制 `old_string` 失配。';
     case 'deepseek':
     case 'glm':
+      if (!hasHashlineTools) {
+        return en
+          ? '- Always read target lines before editing so replacements match cleanly.\n- Keep tool-call JSON concise and valid; split huge file writes instead of overflowing one call.'
+          : '- 编辑前先读目标行确保替换精准匹配。\n- 保持工具参数 JSON 精简完整，大文件拆分或分段写入，避免单次输出截断。';
+      }
       return en
         ? '- Always read target lines first and prefer Hashline `start_anchor`/`end_anchor` (e.g. `"42#k9"`) for edits to eliminate copy/indentation mismatches.\n- Keep tool-call JSON concise and valid; split huge file writes instead of overflowing one call.'
         : '- 编辑前先读目标行，优先用 Hashline 行锚点（如 `start_anchor: "42#k9"`）精准替换，避免长文本拷贝失配。\n- 保持工具参数 JSON 精简完整，大文件拆分或分段写入，避免单次输出截断。';
@@ -257,6 +267,7 @@ function buildAdaptiveHarnessAugmentation({
   modelId = '',
   modelName = '',
   providerId = '',
+  adapterType = '',
   language = 'zh',
   agentMode = 'code',
   sessionId = '',
@@ -270,11 +281,50 @@ function buildAdaptiveHarnessAugmentation({
 } = {}) {
   const mode = normalizeAgentMode(agentMode);
   const family = detectModelFamily(modelId || modelName, providerId);
+  const normalizedAdapter = String(adapterType || '').trim().toLowerCase();
+  const normalizedProvider = String(providerId || '').trim().toLowerCase();
+  const isClaudeSdk = normalizedAdapter === 'claude-sdk' || normalizedProvider === 'claude-code';
   const raw = {};
+
+  // Claude Code CLI (`claude-sdk` or built-in `claude-code` where DB `adapter_type` is null)
+  // already ships its own native system prompt, native Read/Edit tools (WITHOUT OpenAI-API
+  // Hashline `read_file`/`start_anchor`), and native `CLAUDE.md` loader.
+  // Injecting `<model>` overrides, Hashline rules, duplicated `CLAUDE.md`, or query-dependent
+  // `<instincts>` bloats `--append-system-prompt`, breaks relay KV-cache prefixes, and confuses
+  // third-party models (such as Gemini behind an Anthropic relay) into trying non-existent tools.
+  // Keep `claude-sdk` lean: only attach an explicit mode directive when non-default (`plan`/`debug`
+  // or resuming a persisted plan).
+  if (isClaudeSdk) {
+    const modeText = buildModePromptSection(mode, {
+      language,
+      sessionId,
+      userDataDir,
+      adapterType: 'claude-sdk',
+      providerId: normalizedProvider,
+    });
+    if (modeText) raw.mode = modeText;
+    const sections = buildStructuredSections(raw);
+    return {
+      family,
+      mode,
+      sections,
+      text: renderStructuredSections(sections),
+    };
+  }
+
+  const declaredNames = new Set(
+    (declaredTools || []).map((t) => {
+      const r = typeof t === 'string' ? t : (t?.name || t?.function?.name || '');
+      return String(r).trim().split('__').pop().toLowerCase();
+    }).filter(Boolean)
+  );
+  const hasHashlineTools = declaredNames.size > 0
+    ? (declaredNames.has('read_file') && declaredNames.has('edit_file'))
+    : (normalizedAdapter === '' || normalizedAdapter === 'openai-api');
 
   // 1. Explicit model identity + family behavioral tuning
   const modelIdText = buildModelIdentitySection({ modelId, modelName, providerId, language });
-  const familyText = buildModelFamilyGuidance(family, language);
+  const familyText = buildModelFamilyGuidance(family, language, { hasHashlineTools });
   if (modelIdText || familyText) {
     raw.model = [modelIdText, familyText].filter(Boolean).join('\n');
   }

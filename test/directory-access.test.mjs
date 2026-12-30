@@ -134,8 +134,36 @@ test('ClaudeSdkAdapter additionalDirectories + tool-gate-policy + execution-poli
       directoryAccessMode: 'extended',
       homeDir: fakeHome,
     });
-    assert.ok(extDirs.includes(fakeHome));
     assert.ok(extDirs.includes(fakeDesktop));
+    assert.equal(extDirs.includes(fakeHome), false, 'must prefer concrete user subdirs over raw homeDir root to avoid Claude CLI scanning entire home/.claude');
+
+    const minimalHome = path.join(tmpBase, 'minimal-home');
+    fs.mkdirSync(minimalHome, { recursive: true });
+    const minimalDirs = directoryAccess.resolveClaudeAdditionalDirectories({
+      workingDirectory: workspace,
+      directoryAccessMode: 'extended',
+      homeDir: minimalHome,
+    });
+    assert.ok(minimalDirs.includes(minimalHome), 'falls back to homeDir when no standard user subdirs exist');
+
+    // Preserves claude_code preset when systemPrompt is initially undefined
+    const presetPrompt = directoryAccess.appendDirectoryAccessToSystemPrompt(undefined, {
+      directoryAccessMode: 'full',
+      adapterType: 'claude-sdk',
+    });
+    assert.deepEqual(presetPrompt.type, 'preset');
+    assert.equal(presetPrompt.preset, 'claude_code');
+    assert.match(presetPrompt.append, /目录访问权限（完全访问）/);
+
+    // Built-in `claude-code` provider has DB `adapter_type = NULL` (`adapterType: undefined`): must STILL preserve preset!
+    const builtinPresetPrompt = directoryAccess.appendDirectoryAccessToSystemPrompt(undefined, {
+      directoryAccessMode: 'full',
+      adapterType: undefined,
+      providerId: 'claude-code',
+    });
+    assert.deepEqual(builtinPresetPrompt.type, 'preset');
+    assert.equal(builtinPresetPrompt.preset, 'claude_code');
+    assert.match(builtinPresetPrompt.append, /目录访问权限（完全访问）/);
 
     // tool-gate-policy orientation
     assert.equal(
@@ -264,7 +292,9 @@ test('src/main/index.js has all directory-access patches applied and idempotent'
     '/* shine-dir-access-oai-hot */',
     '/* shine-dir-access-claude-dirs */',
     '/* shine-dir-access-claude-sp */',
+    '/* shine-dir-access-claude-sp-preset */',
     '/* shine-dir-access-cli-sp */',
+    '/* shine-dir-access-cli-sp-preset */',
     '/* shine-dir-access-hot-status */',
   ]) {
     assert.ok(main.includes(marker), `Missing marker ${marker}`);

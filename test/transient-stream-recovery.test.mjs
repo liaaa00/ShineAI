@@ -371,3 +371,164 @@ test('Codex recovery rebuild patch is idempotent and removes chat heartbeat/fall
   assert.ok(!source.includes('Codex 仍在工作中……'));
   assert.ok(!source.includes('Codex WebSocket 连接受限，正在自动切换为 HTTP 协议'));
 });
+
+test('Claude 502 hang regression: second assistant error cannot neuter watchdog, dead streams rebuild instead of zombie-enqueuing, and post-dispatch stream death advances attempt', async () => {
+  // 1. Second interceptClaudeAssistantError must NOT kill active responseTimer
+  {
+    const timers = [];
+    const aborted = [];
+    const ctrl = recovery.createRecoveryController({
+      maxAttempts: 3,
+      delays: [5, 10, 15],
+      claudeResponseTimeoutMs: 50,
+      setTimeout: (fn, delay) => { const h = { fn, delay, cancelled: false }; timers.push(h); return h; },
+      clearTimeout: (h) => { if (h) h.cancelled = true; },
+    });
+    const sessionObj = { status: 'running', messages: [] };
+    const ctx = {
+      sessions: new Map([['s-wd-live', sessionObj]]),
+      inputStreams: new Map([['s-wd-live', { enqueue: () => true, close: () => {} }]]),
+      sdkQueries: new Map([['s-wd-live', { close: () => {} }]]),
+      softAbortSessions: new Set(),
+      abortHungRecovery: (id) => { aborted.push(id); ctx.inputStreams.delete(id); ctx.sdkQueries.delete(id); },
+      sendInternalAutoContinue: async () => {},
+      emit: () => {},
+    };
+    assert.equal(ctrl.handleClaudeResult(ctx, 's-wd-live', sessionObj, { is_error: true, result: 'API Error: 502 Bad Gateway' }), 'scheduled');
+    await timers[0].fn(); // dispatches attempt 1 and arms 50ms responseTimer
+    assert.equal(timers[1].delay, 50);
+
+    // Another 502 assistant error arrives (bumps UI version) and CLI stalls without emitting result
+    assert.equal(
+      ctrl.interceptClaudeAssistantError(ctx, 's-wd-live', sessionObj, { isApiErrorMessage: true }, 'API Error: 502 Bad Gateway', []),
+      true,
+    );
+    // Watchdog MUST still fire and advance to attempt 2/3 instead of freezing at 1/3 forever!
+    timers[1].fn();
+    assert.equal(aborted.length, 1);
+    assert.equal(ctrl.snapshot('s-wd-live').attempt, 2);
+  }
+
+  // 2. Premature close BEFORE 1.5s backoff timer closes dead inputStream so timer rebuilds via sendInternalAutoContinue
+  {
+    const timers = [];
+    const enqueued = [];
+    const rebuilt = [];
+    const closed = [];
+    const ctrl = recovery.createRecoveryController({
+      maxAttempts: 3,
+      delays: [5, 10, 15],
+      claudeResponseTimeoutMs: 50,
+      setTimeout: (fn, delay) => { const h = { fn, delay, cancelled: false }; timers.push(h); return h; },
+      clearTimeout: (h) => { if (h) h.cancelled = true; },
+    });
+    const sessionObj = { status: 'running', messages: [] };
+    const ctx = {
+      sessions: new Map([['s-dead-pre', sessionObj]]),
+      inputStreams: new Map([['s-dead-pre', { enqueue: () => { enqueued.push(1); return true; }, close: () => closed.push('stream') }]]),
+      sdkQueries: new Map([['s-dead-pre', { close: () => closed.push('query') }]]),
+      softAbortSessions: new Set(),
+      sendInternalAutoContinue: async (_id, prompt) => { rebuilt.push(prompt); },
+      emit: () => {},
+    };
+    assert.equal(ctrl.handleClaudeResult(ctx, 's-dead-pre', sessionObj, { is_error: true, result: 'API Error: 502 Bad Gateway' }), 'scheduled');
+    // CLI exits right before backoff timer runs
+    assert.equal(ctrl.handleClaudePrematureClose(ctx, 's-dead-pre', sessionObj), true);
+    assert.deepEqual(closed, ['stream', 'query']);
+    assert.equal(ctx.inputStreams.has('s-dead-pre'), false);
+    // Backoff timer runs -> must rebuild instead of zombie-enqueuing!
+    await timers[0].fn();
+    assert.equal(enqueued.length, 0);
+    assert.equal(rebuilt.length, 1);
+  }
+
+  // 3. Stream exception or premature close AFTER Attempt 1 dispatch advances to Attempt 2 immediately (never swallowed)
+  {
+    const timers = [];
+    const rebuilt = [];
+    const ctrl = recovery.createRecoveryController({
+      maxAttempts: 3,
+      delays: [5, 10, 15],
+      claudeResponseTimeoutMs: 50,
+      setTimeout: (fn, delay) => { const h = { fn, delay, cancelled: false }; timers.push(h); return h; },
+      clearTimeout: (h) => { if (h) h.cancelled = true; },
+    });
+    const sessionObj = { status: 'running', messages: [] };
+    const ctx = {
+      sessions: new Map([['s-post-death', sessionObj]]),
+      inputStreams: new Map([['s-post-death', { enqueue: () => true, close: () => {} }]]),
+      sdkQueries: new Map([['s-post-death', { close: () => {} }]]),
+      softAbortSessions: new Set(),
+      sendInternalAutoContinue: async (_id, prompt) => { rebuilt.push(prompt); },
+      emit: () => {},
+    };
+    assert.equal(ctrl.handleClaudeResult(ctx, 's-post-death', sessionObj, { is_error: true, result: 'API Error: 502 Bad Gateway' }), 'scheduled');
+    await timers[0].fn(); // Attempt 1 dispatched; entry.active=true, entry.timer=null
+    assert.equal(ctrl.snapshot('s-post-death').attempt, 1);
+
+    // Now CLI crashes with generic exit code 1 -> must NOT be swallowed as 'already_scheduled'; must advance to Attempt 2!
+    assert.equal(
+      ctrl.handleClaudeStreamException(ctx, 's-post-death', sessionObj, new Error('Claude Code process exited with code 1'), ''),
+      'scheduled',
+    );
+    assert.equal(ctrl.snapshot('s-post-death').attempt, 2);
+    const attempt2Timer = timers.find(t => t.delay === 10 && !t.cancelled);
+    assert.ok(attempt2Timer);
+    await attempt2Timer.fn();
+    assert.equal(rebuilt.length, 1);
+  }
+
+  // 4. Hung sendInternalAutoContinue still trips watchdog, and observeClaudeStreamEvent ignores API Error deltas while clearing on real thinking/tool/text
+  {
+    const timers = [];
+    const aborted = [];
+    const ctrl = recovery.createRecoveryController({
+      maxAttempts: 2,
+      delays: [5, 10],
+      claudeResponseTimeoutMs: 50,
+      setTimeout: (fn, delay) => { const h = { fn, delay, cancelled: false }; timers.push(h); return h; },
+      clearTimeout: (h) => { if (h) h.cancelled = true; },
+    });
+    const sessionObj = { status: 'running', messages: [] };
+    const ctx = {
+      sessions: new Map([['s-hung-send', sessionObj]]),
+      inputStreams: new Map(),
+      sdkQueries: new Map(),
+      softAbortSessions: new Set(),
+      abortHungRecovery: (id) => { aborted.push(id); },
+      sendInternalAutoContinue: () => new Promise(() => {}), // hangs forever
+      emit: () => {},
+    };
+    assert.equal(ctrl.handleClaudeResult(ctx, 's-hung-send', sessionObj, { is_error: true, result: 'API Error: 502 Bad Gateway' }), 'scheduled');
+    const hungCall = timers[0].fn();
+    const wd = timers.find(t => t.delay === 50 && !t.cancelled);
+    assert.ok(wd, 'watchdog must be armed BEFORE awaiting sendInternalAutoContinue');
+    wd.fn();
+    assert.equal(aborted.length, 1);
+    assert.equal(ctrl.snapshot('s-hung-send').attempt, 2);
+    void hungCall;
+
+    // observeClaudeStreamEvent ignores API Error text_delta but clears active state on thinking_delta / tool_use
+    const ctrl2 = recovery.createRecoveryController({
+      maxAttempts: 3,
+      delays: [5],
+      claudeResponseTimeoutMs: 50,
+      setTimeout: (fn, delay) => { const h = { fn, delay, cancelled: false }; timers.push(h); return h; },
+      clearTimeout: (h) => { if (h) h.cancelled = true; },
+    });
+    const s2 = { status: 'running', messages: [] };
+    const ctx2 = {
+      sessions: new Map([['s-evt', s2]]),
+      inputStreams: new Map([['s-evt', { enqueue: () => true }]]),
+      softAbortSessions: new Set(),
+      emit: () => {},
+    };
+    ctrl2.handleClaudeResult(ctx2, 's-evt', s2, { is_error: true, result: 'API Error: 502 Bad Gateway' });
+    await timers.at(-1).fn();
+    assert.equal(ctrl2.snapshot('s-evt').active, true);
+    ctrl2.observeClaudeStreamEvent('s-evt', { type: 'content_block_delta', delta: { type: 'text_delta', text: 'API Error: 502 Bad Gateway (upstream failed)' } }, 'API Error: 502 Bad Gateway (upstream failed)');
+    assert.equal(ctrl2.snapshot('s-evt').active, true, 'streamed API Error text must not falsely clear recovery');
+    ctrl2.observeClaudeStreamEvent('s-evt', { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: '继续处理第 22 集' } }, '');
+    assert.equal(ctrl2.snapshot('s-evt').active, false, 'real thinking_delta clears recovery promptly');
+  }
+});

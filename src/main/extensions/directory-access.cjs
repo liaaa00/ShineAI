@@ -195,10 +195,15 @@ function checkPathAccess(targetPath, options = {}) {
   };
 }
 
+const USER_HOME_STANDARD_SUBDIRS = ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Videos', 'Music'];
+
 /**
  * Resolves `additionalDirectories` passed to Claude Code SDK (`--add-dir`).
- * In `extended` or `full` mode, adds the user's home directory so Claude's native
- * directory checks recognize Desktop / Documents / Downloads immediately.
+ * In `extended` or `full` mode, prefer concrete user folders (`Desktop`, `Documents`,
+ * `Downloads`, etc.) instead of passing the entire `os.homedir()` root (which forces
+ * Claude CLI to treat `C:\Users\<name>` / `~/.claude` as an extra project root and adds
+ * startup/permission scan latency on Windows). Falls back to `homeDir` only when none
+ * of the standard folders exist.
  */
 function resolveClaudeAdditionalDirectories({
   workingDirectory,
@@ -212,9 +217,18 @@ function resolveClaudeAdditionalDirectories({
   const rawList = Array.isArray(additionalDirectories) ? additionalDirectories : [];
   const candidates = [...rawList];
   if ((mode === 'extended' || mode === 'full') && homeDir) {
-    candidates.push(homeDir);
-    const desktopDir = path.join(homeDir, 'Desktop');
-    if (fs.existsSync(desktopDir)) candidates.push(desktopDir);
+    const existingSubdirs = [];
+    for (const sub of USER_HOME_STANDARD_SUBDIRS) {
+      const subPath = path.join(homeDir, sub);
+      try {
+        if (fs.existsSync(subPath)) existingSubdirs.push(subPath);
+      } catch {}
+    }
+    if (existingSubdirs.length > 0) {
+      candidates.push(...existingSubdirs);
+    } else {
+      candidates.push(homeDir);
+    }
   }
   const normalizedWorkDir = workingDirectory ? normCase(path.resolve(String(normalizeDir(workingDirectory) || workingDirectory)), platform) : '';
   const seen = new Set(normalizedWorkDir ? [normalizedWorkDir] : []);
@@ -295,7 +309,15 @@ function buildAdapterDirectoryAccessNote({
 function appendDirectoryAccessToSystemPrompt(systemPrompt, options = {}) {
   const note = buildAdapterDirectoryAccessNote(options);
   if (!note) return systemPrompt;
-  if (!systemPrompt) return note;
+  const isClaudeSdk =
+    String(options?.adapterType || '').trim().toLowerCase() === 'claude-sdk' ||
+    String(options?.providerId || '').trim().toLowerCase() === 'claude-code';
+  if (!systemPrompt) {
+    if (isClaudeSdk) {
+      return { type: 'preset', preset: 'claude_code', append: note };
+    }
+    return note;
+  }
   if (typeof systemPrompt === 'string') {
     if (systemPrompt.includes('# 目录访问权限（')) return systemPrompt;
     return `${systemPrompt}\n\n${note}`;

@@ -86,8 +86,14 @@ const workspaceLocks = new Map(); // workspaceKey -> Promise chain
 const capturedTurnKeys = new Map(); // `${sessionId}::${turnKey}` -> timestampMs
 const lastAutoCaptureBySession = new Map(); // sessionId -> { ts, turnKey }
 const commitFilesCache = new Map(); // `${gitDir}::${headHash}` -> Map<hash, string[]>
+const oversizedScanCache = new Map(); // workspaceKey -> { ts, large }
+const slowWorkspaceCooldown = new Map(); // workspaceKey -> expiresAtMs
 const AUTO_SAME_TURN_COOLDOWN_MS = 5 * 60 * 1000; // within the same long turn, snapshot at most once every 5 min
 const AUTO_MIN_INTERVAL_MS = 15 * 1000; // prevent rapid-fire burst backups across synthetic turns
+const OVERSIZED_SCAN_TTL_MS = 10 * 60 * 1000; // cache 4000-file stat walk per workspace for 10 min
+const SLOW_WORKSPACE_COOLDOWN_MS = 10 * 60 * 1000; // skip blocking auto-snapshots for 10 min after a slow/timed-out repo
+const AUTO_CAPTURE_BUDGET_MS = 900; // tight PreToolUse budget so Claude/OpenAI tools never stall 3.5s per turn
+const AUTO_CAPTURE_GIT_TIMEOUT_MS = 3500;
 const TOOL_ACTION_LABELS = {
   apply_patch: '批量改代码',
   edit_file: '编辑文件',
@@ -159,6 +165,9 @@ function withWorkspaceLock(key, fn) {
 }
 
 function execGit(args, options = {}) {
+  if (options.signal?.aborted) {
+    return Promise.resolve({ ok: false, code: 'ABORT_ERR', stdout: '', stderr: '', error: 'aborted' });
+  }
   return new Promise((resolve) => {
     const env = {
       ...process.env,
@@ -177,6 +186,7 @@ function execGit(args, options = {}) {
         maxBuffer: 4 * 1024 * 1024,
         env,
         cwd: options.cwd,
+        ...(options.signal ? { signal: options.signal } : {}),
       },
       (err, stdout, stderr) => {
         resolve({
@@ -205,6 +215,36 @@ async function isGitAvailable() {
 
 function shadowGitArgs(gitDir, workspaceRoot, extraArgs) {
   return ['--git-dir', gitDir, '--work-tree', workspaceRoot, ...extraArgs];
+}
+
+/**
+ * Remove orphaned lock files inside ShineAI's private shadow repo (`repo.git`).
+ * Safe because callers MUST hold `withWorkspaceLock(wsKey)` so no other git process
+ * legitimately operates on this shadow repo; prevents an aborted timeout from leaving
+ * `index.lock` / `HEAD.lock` behind and permanently breaking future backups/restores.
+ */
+function clearStaleShadowLocks(gitDir) {
+  if (!gitDir) return;
+  const directLocks = [
+    path.join(gitDir, 'index.lock'),
+    path.join(gitDir, 'HEAD.lock'),
+    path.join(gitDir, 'packed-refs.lock'),
+  ];
+  for (const lockFile of directLocks) {
+    try {
+      if (fs.existsSync(lockFile)) fs.unlinkSync(lockFile);
+    } catch {}
+  }
+  const refsHeadsDir = path.join(gitDir, 'refs', 'heads');
+  try {
+    if (fs.existsSync(refsHeadsDir)) {
+      for (const name of fs.readdirSync(refsHeadsDir)) {
+        if (name.endsWith('.lock')) {
+          try { fs.unlinkSync(path.join(refsHeadsDir, name)); } catch {}
+        }
+      }
+    }
+  } catch {}
 }
 
 async function ensureShadowRepo(workspaceRoot, userDataDir) {
@@ -287,14 +327,22 @@ const SKIP_SCAN_DIRS = new Set([
   '.next', '.nuxt', 'build', 'target', '.cache', '.turbo', '.runtime', '.data', '.test-data',
 ]);
 
-async function excludeOversizedUntracked(gitDir, workspaceRoot) {
+async function excludeOversizedUntracked(gitDir, workspaceRoot, options = {}) {
+  const wsKey = workspaceHash(workspaceRoot);
+  const now = Date.now();
+  const cached = oversizedScanCache.get(wsKey);
+  if (!options.force && cached && (now - cached.ts) < OVERSIZED_SCAN_TTL_MS) {
+    return { skipped: true, large: cached.large };
+  }
   // Async in-process scan (avoids blocking the Electron main thread or spawning an extra git.exe).
   const fsp = fs.promises;
   const oversized = [];
   const queue = [''];
   let visited = 0;
-  const deadline = Date.now() + 1500;
+  const scanBudgetMs = Number.isFinite(options.scanBudgetMs) ? options.scanBudgetMs : 1200;
+  const deadline = now + scanBudgetMs;
   while (queue.length > 0 && visited < 4000 && Date.now() < deadline) {
+    if (options.signal?.aborted) return { aborted: true, large: false };
     const relDir = queue.shift();
     const absDir = relDir ? path.join(workspaceRoot, relDir) : workspaceRoot;
     let entries;
@@ -314,7 +362,7 @@ async function excludeOversizedUntracked(gitDir, workspaceRoot) {
       if (visited >= 4000 || Date.now() >= deadline) break;
     }
   }
-  if (oversized.length > 0) {
+  if (oversized.length > 0 && !options.signal?.aborted) {
     const excludeFile = path.join(gitDir, 'info', 'exclude');
     let cur = '';
     try { cur = await fsp.readFile(excludeFile, 'utf8'); } catch {}
@@ -323,6 +371,13 @@ async function excludeOversizedUntracked(gitDir, workspaceRoot) {
       await fsp.appendFile(excludeFile, `\n${additions.map((p) => `/${p}`).join('\n')}\n`, 'utf8');
     }
   }
+  const large = visited >= 4000 || Date.now() >= deadline;
+  if (oversizedScanCache.size > 128) {
+    const first = oversizedScanCache.keys().next().value;
+    if (first !== undefined) oversizedScanCache.delete(first);
+  }
+  oversizedScanCache.set(wsKey, { ts: Date.now(), large });
+  return { skipped: false, large, visited };
 }
 
 function readHeadHashFast(gitDir) {
@@ -544,12 +599,25 @@ async function createCheckpointUnlocked({
   skipIfUnchanged = false,
   silent = false,
   userDataDir,
+  signal,
+  gitTimeoutMs,
 }) {
+  const gitOpts = {
+    ...(gitTimeoutMs ? { timeout: gitTimeoutMs } : {}),
+    ...(signal ? { signal } : {}),
+  };
   const { gitDir, manifestPath } = await ensureShadowRepo(normRoot, userDataDir);
-  await excludeOversizedUntracked(gitDir, normRoot);
+  clearStaleShadowLocks(gitDir);
+  if (signal?.aborted) return { ok: false, aborted: true };
+  await excludeOversizedUntracked(gitDir, normRoot, {
+    signal,
+    ...(kind === 'auto' ? { scanBudgetMs: 450 } : {}),
+  });
+  if (signal?.aborted) return { ok: false, aborted: true };
 
-  const addRes = await execGit(shadowGitArgs(gitDir, normRoot, ['add', '-A']));
+  const addRes = await execGit(shadowGitArgs(gitDir, normRoot, ['add', '-A']), gitOpts);
   if (!addRes.ok) {
+    if (signal?.aborted) clearStaleShadowLocks(gitDir);
     return { ok: false, error: `影子暂存失败: ${addRes.error}` };
   }
 
@@ -567,9 +635,11 @@ async function createCheckpointUnlocked({
         '--no-gpg-sign',
         '-m',
         label || 'Initial checkpoint',
-      ])
+      ]),
+      gitOpts
     );
     if (!commitRes.ok) {
+      if (signal?.aborted) clearStaleShadowLocks(gitDir);
       return { ok: false, error: `影子快照提交失败: ${commitRes.error}` };
     }
     commitHash = await hasHeadCommit(gitDir);
@@ -580,13 +650,15 @@ async function createCheckpointUnlocked({
         '--no-gpg-sign',
         '-m',
         label || 'Workspace checkpoint',
-      ])
+      ]),
+      gitOpts
     );
     if (commitRes.ok) {
       commitHash = await hasHeadCommit(gitDir);
       const m = commitRes.stdout.match(/(\d+)\s+files?\s+changed/i);
       changedCount = m ? Number(m[1]) : 1;
     } else {
+      if (signal?.aborted) clearStaleShadowLocks(gitDir);
       const out = `${commitRes.stdout}\n${commitRes.stderr}`.toLowerCase();
       if (!out.includes('nothing to commit') && !out.includes('nothing added to commit')) {
         return { ok: false, error: `影子快照提交失败: ${commitRes.error}` };
@@ -663,6 +735,8 @@ async function createCheckpoint({
   targetFiles = [],
   skipIfUnchanged = false,
   userDataDir,
+  signal,
+  gitTimeoutMs,
 } = {}) {
   const normRoot = normalizeWorkspaceRoot(workspaceRoot);
   if (!normRoot || !fs.existsSync(normRoot)) {
@@ -684,10 +758,12 @@ async function createCheckpoint({
     targetFiles,
     skipIfUnchanged,
     userDataDir,
+    signal,
+    gitTimeoutMs,
   }));
 }
 
-async function listCheckpoints({ sessionId = '', workspaceRoot, userDataDir } = {}) {
+async function listCheckpoints({ sessionId = '', workspaceRoot, userDataDir, includeFileDetails = true } = {}) {
   const normRoot = normalizeWorkspaceRoot(workspaceRoot);
   if (!normRoot) return { ok: true, checkpoints: [], workspaceRoot: '', workspaceName: '' };
   const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
@@ -697,8 +773,10 @@ async function listCheckpoints({ sessionId = '', workspaceRoot, userDataDir } = 
     ? all.filter((cp) => !cp.sessionId || cp.sessionId === sessionId)
     : all;
 
-  // Lazily enrich legacy entries missing changed-file summaries in one batched git log call.
-  const needsEnrich = filtered.some((cp) => !Array.isArray(cp.files) && !Array.isArray(cp.targetFiles) && cp.commitHash);
+  // Lazily enrich legacy entries missing changed-file summaries in one batched git log call
+  // only when the popover actually needs detailed file previews (never spawn git log for closed badge counts).
+  const needsEnrich = includeFileDetails !== false
+    && filtered.some((cp) => !Array.isArray(cp.files) && !Array.isArray(cp.targetFiles) && cp.commitHash);
   let commitFilesMap = null;
   if (needsEnrich && (await isGitAvailable())) {
     commitFilesMap = await loadCommitFilesMap(gitDir, Math.max(60, all.length + 10));
@@ -759,6 +837,7 @@ async function diffCheckpoint({ workspaceRoot, checkpointId, userDataDir } = {})
 
   return withWorkspaceLock(workspaceHash(normRoot), async () => {
     const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
+    clearStaleShadowLocks(gitDir);
     const manifest = readManifest(manifestPath);
     const cp = (manifest.checkpoints || []).find((c) => c.id === checkpointId);
     if (!cp || !cp.commitHash) {
@@ -870,6 +949,7 @@ async function deleteCheckpoint({ workspaceRoot, checkpointId, userDataDir } = {
 
   return withWorkspaceLock(workspaceHash(normRoot), async () => {
     const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
+    clearStaleShadowLocks(gitDir);
     const manifest = readManifest(manifestPath);
     const before = manifest.checkpoints.length;
     const target = manifest.checkpoints.find((c) => c.id === checkpointId);
@@ -906,6 +986,7 @@ async function clearCheckpoints({
 
   return withWorkspaceLock(workspaceHash(normRoot), async () => {
     const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
+    clearStaleShadowLocks(gitDir);
     const manifest = readManifest(manifestPath);
     const all = Array.isArray(manifest.checkpoints) ? manifest.checkpoints : [];
     const sid = String(sessionId || '');
@@ -984,6 +1065,7 @@ async function restoreCheckpoint({
 
   return withWorkspaceLock(workspaceHash(normRoot), async () => {
     const { gitDir, manifestPath } = getShadowPaths(normRoot, userDataDir);
+    clearStaleShadowLocks(gitDir);
     const manifest = readManifest(manifestPath);
     // Resolve target checkpoint BEFORE taking safety backup so manifest trimming
     // at MAX_CHECKPOINTS_PER_WORKSPACE can never evict the target being restored.
@@ -1084,6 +1166,7 @@ async function captureBeforeMutation({
   toolNames = [],
   toolCalls = [],
   userDataDir,
+  budgetMs = AUTO_CAPTURE_BUDGET_MS,
 } = {}) {
   if (!workspaceRoot) return null;
   const effectiveNames = Array.isArray(toolNames) && toolNames.length > 0
@@ -1092,7 +1175,15 @@ async function captureBeforeMutation({
   const mutating = effectiveNames.filter(isMutatingToolName);
   if (mutating.length === 0) return null;
 
+  const normRoot = normalizeWorkspaceRoot(workspaceRoot);
+  if (!normRoot) return null;
+  const wsKey = workspaceHash(normRoot);
   const now = Date.now();
+  const slowUntil = slowWorkspaceCooldown.get(wsKey);
+  if (slowUntil && now < slowUntil) {
+    return { ok: false, skippedSlowWorkspace: true };
+  }
+
   const sid = String(sessionId || 'anon');
   const normTurnKey = String(turnKey || '0');
   const dedupeKey = `${sid}::${normTurnKey}`;
@@ -1123,30 +1214,42 @@ async function captureBeforeMutation({
     if (first !== undefined) lastAutoCaptureBySession.delete(first);
   }
 
-  const targetFiles = extractTargetFilesFromToolCalls(toolCalls, normalizeWorkspaceRoot(workspaceRoot));
+  const targetFiles = extractTargetFilesFromToolCalls(toolCalls, normRoot);
   const commandPreview = extractCommandPreviewFromToolCalls(toolCalls);
   const label = buildAutoCheckpointLabel({ toolNames: mutating, targetFiles, commandPreview });
 
+  const effectiveBudget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : AUTO_CAPTURE_BUDGET_MS;
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
   try {
-    const budgetMs = 3500;
     let timer;
     const result = await Promise.race([
       createCheckpoint({
         sessionId,
-        workspaceRoot,
+        workspaceRoot: normRoot,
         toolName: mutating[0],
         kind: 'auto',
         label,
         targetFiles,
         skipIfUnchanged: true,
         userDataDir,
+        signal: ac?.signal,
+        gitTimeoutMs: AUTO_CAPTURE_GIT_TIMEOUT_MS,
       }),
       new Promise((resolve) => {
-        timer = setTimeout(() => resolve({ ok: false, timedOut: true }), budgetMs);
+        timer = setTimeout(() => {
+          // Kill the in-flight git.exe subprocess immediately on timeout so it never keeps
+          // churning disk/CPU/Windows Defender in the background after PreToolUse moves on.
+          try { ac?.abort(); } catch {}
+          slowWorkspaceCooldown.set(wsKey, Date.now() + SLOW_WORKSPACE_COOLDOWN_MS);
+          resolve({ ok: false, timedOut: true });
+        }, effectiveBudget);
         if (typeof timer.unref === 'function') timer.unref();
       }),
     ]);
     clearTimeout(timer);
+    if (oversizedScanCache.get(wsKey)?.large) {
+      slowWorkspaceCooldown.set(wsKey, Date.now() + SLOW_WORKSPACE_COOLDOWN_MS);
+    }
     return result;
   } catch {
     return null;
@@ -1175,6 +1278,7 @@ function registerShadowCheckpoints({ ipcMain, BrowserWindow, config, enforceTrus
     return listCheckpoints({
       sessionId: params?.sessionId,
       workspaceRoot: params?.workspaceRoot,
+      includeFileDetails: params?.includeFileDetails !== false,
       userDataDir: configuredUserDataDir,
     });
   });

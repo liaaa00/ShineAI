@@ -22,20 +22,28 @@ export function formatTransientRecoveryLabel(recovery, zh = true) {
   const code = recovery.code && /^\d{3}$/.test(String(recovery.code)) ? ` (${recovery.code})` : '';
   const max = Number(recovery.maxAttempts) > 0 ? Number(recovery.maxAttempts) : 3;
   const attempt = Number(recovery.attempt) > 0 ? Number(recovery.attempt) : 0;
+  const isRetry = recovery.mode === 'retry';
   if (zh) {
     const reason = recovery.zhReason || '上游连接瞬时中断';
+    const verb = isRetry ? '自动重试' : '自动续接';
     return attempt > 0
-      ? `${reason}${code}，正在自动续接 (${attempt}/${max})`
-      : `${reason}${code}，准备自动续接`;
+      ? `${reason}${code}，正在${verb} (${attempt}/${max})`
+      : `${reason}${code}，准备${verb}`;
   }
   const reason = recovery.enReason || 'Upstream connection interrupted';
+  const verb = isRetry ? 'retrying' : 'auto-resuming';
   return attempt > 0
-    ? `${reason}${code}, auto-resuming (${attempt}/${max})`
-    : `${reason}${code}, preparing to resume`;
+    ? `${reason}${code}, ${verb} (${attempt}/${max})`
+    : `${reason}${code}, preparing to ${isRetry ? 'retry' : 'resume'}`;
 }
 
 export function formatTransientRecoveryHint(recovery, zh = true) {
   if (!recovery || !recovery.active) return '';
+  if (recovery.mode === 'retry') {
+    return zh
+      ? '上下文完整保留，等待上游 API 响应后将自动继续'
+      : 'Context preserved — continuing automatically once upstream responds';
+  }
   return zh
     ? '上下文完整保留，断流恢复后将从中断处自动继续'
     : 'Context preserved — resuming seamlessly from where it stopped';

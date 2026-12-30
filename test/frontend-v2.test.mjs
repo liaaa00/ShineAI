@@ -33,6 +33,23 @@ import {
   clearSideAskParentStoreForTests,
   resolveSecondarySessionForPrimary,
 } from '../src/renderer/assets/dev-side-ask.mjs';
+import {
+  isUnifiedPreviewKind,
+  isPureUnifiedPreviewPane,
+  dedupeUnifiedPaneTabs,
+  isBlankBrowserTab,
+  formatBrowserTabLabel,
+  normalizeQuickUrlInput,
+  filterVisibleBrowserTabs,
+  mergeUnifiedTabs,
+  resolveActiveUnifiedKey,
+  resolveNextKeyAfterClose,
+  resolveToggleUnifiedPaneAction,
+  notifyUnifiedSurfaceIntent,
+  getUnifiedSurfaceIntent,
+  subscribeUnifiedSurfaceIntent,
+  clearUnifiedSurfaceIntentForTests,
+} from '../src/renderer/assets/dev-unified-preview.mjs';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
 
@@ -102,11 +119,23 @@ test('patch-frontend-v2 is applied to renderer bundle and idempotent', () => {
     '/* shine-fe-v2-side-ask-mount */',
     '/* shine-fe-v2-side-ask-submit */',
     '/* shine-fe-v2-side-ask-scoped-submit */',
+    '/* shine-fe-v2-unified-preview-import */',
+    '/* shine-fe-v2-unified-open-intent */',
+    '/* shine-fe-v2-unified-filepane */',
+    '/* shine-fe-v2-unified-browserhost */',
+    '/* shine-fe-v2-unified-pane-strip */',
+    '/* shine-fe-v2-unified-pane-toggle */',
+    '/* shine-fe-v2-unified-pane-body */',
+    '/* shine-fe-v2-unified-maximize */',
+    '/* shine-fe-v2-unified-topbar-btn */',
+    '/* shine-fe-v2-unified-titlebar-btn */',
   ]) {
     assert.ok(renSrc.includes(marker), `renderer bundle missing marker ${marker}`);
   }
   assert.ok(!renSrc.includes('src: preparingArtwork'), 'ConversationPreparingNotice must not render mascot artwork');
   assert.ok(renSrc.includes('canvas-header-actions'), 'Unified canvas header must render right-side actions in one row');
+  assert.ok(!renSrc.includes('"data-testid": "canvas-toggle-browser-pane"'), 'Separate topbar browser toggle must be merged into unified preview button');
+  assert.ok(!renSrc.includes('"data-testid": "toggle-browser-pane"'), 'Separate pane browser toggle must be merged into unified preview button');
 });
 
 test('CSS theme scoping preserves non-monochrome palettes and avoids hiding composer chips on narrow panes', () => {
@@ -124,6 +153,7 @@ test('CSS theme scoping preserves non-monochrome palettes and avoids hiding comp
   assert.ok(polishCss.includes('--shine-status-waiting-bg') && polishCss.includes('--shine-r-composer: 18px'), 'unified status and 4-tier radius tokens must be defined');
   assert.ok(!polishCss.includes('#e8edf5') && !polishCss.includes('#27272f') && !polishCss.includes('#fde8e8') && !polishCss.includes('#e9eef6'), 'hardcoded cool-blue/pink selection & status hex values must not regress');
   assert.ok(polishCss.includes('@keyframes shine-popover-in') && polishCss.includes('.shine-tool-error-banner'), 'popover entrance motion and scannable tool error banner CSS must be defined');
+  assert.ok(polishCss.includes('.shine-unified-tabbar') && polishCss.includes('.shine-unified-tab.is-active'), 'unified preview mixed tab bar CSS must be defined');
   assert.ok(shellCss.includes('.shine-pet-trigger') && shellCss.includes('background: transparent !important;') && shellCss.includes('border: none !important;'), 'floating desktop pet trigger must remain borderless with no circular white backdrop');
 });
 
@@ -211,6 +241,211 @@ test('computePromptCacheMetrics calculates exact latest-round and cumulative hit
   assert.equal(cold.hasAnyCacheActivity, false);
   assert.equal(cold.tier, 'cold');
   assert.equal(cold.hitPct, 0);
+
+  // Historical session reload: liveUsage & store.contextInfos empty, persisted session.context.metadata.lifetimeUsage present
+  const historical = computePromptCacheMetrics({
+    liveUsage: null,
+    contextInfo: null,
+    session: {
+      id: 'hist-1',
+      cacheReadTokens: 45000,
+      context: {
+        metadata: {
+          usageMode: 'live_context',
+          lifetimeUsage: { inputTokens: 15000, outputTokens: 3000, cacheReadTokens: 45000, cacheCreationTokens: 10000 },
+          tokenUsage: {
+            lastRoundInputTokens: 1000,
+            lastRoundCacheReadTokens: 19000,
+            lastRoundCacheCreationTokens: 0,
+            roundCount: 4,
+            turnInFlight: false,
+          },
+        },
+      },
+    },
+  });
+  assert.equal(historical.hasData, true);
+  assert.equal(historical.latest.hitPct, 95);
+  assert.equal(historical.cumulative.uncached, 15000, 'reloaded session must never zero out uncached input');
+  assert.equal(historical.cumulative.cacheRead, 45000);
+  assert.equal(historical.cumulative.cacheWrite, 10000);
+  assert.equal(historical.cumulative.totalPrompt, 70000);
+  assert.equal(historical.cumulative.hitPct, 64);
+
+  // Legacy session with ONLY cacheReadTokens (no inputTokens / no lifetimeUsage) must NOT fabricate 100%
+  const legacyIncomplete = computePromptCacheMetrics({
+    liveUsage: null,
+    contextInfo: null,
+    session: { id: 'legacy-1', cacheReadTokens: 12000 },
+  });
+  assert.equal(legacyIncomplete.hasData, false);
+  assert.equal(legacyIncomplete.hitPct, null);
+  assert.equal(legacyIncomplete.cumulative, null);
+
+  // Turn 2 mid-turn (`turnInFlight: true`): adds in-flight turn totals onto committed Turn 1 baseline
+  const turn2InFlight = computePromptCacheMetrics({
+    liveUsage: { inputTokens: 8000, cacheReadTokens: 42000, cacheCreationTokens: 0 },
+    contextInfo: {
+      metadata: {
+        usageMode: 'live_context',
+        tokenUsage: {
+          lastRoundInputTokens: 1000,
+          lastRoundCacheReadTokens: 24000,
+          lastRoundCacheCreationTokens: 0,
+          turnInputTokens: 2500,
+          turnCacheReadTokens: 45000,
+          turnCacheCreationTokens: 0,
+          turnInFlight: true,
+          roundCount: 2,
+        },
+      },
+    },
+  });
+  assert.equal(turn2InFlight.hitPct, 96);
+  assert.equal(turn2InFlight.cumulative.uncached, 10500);
+  assert.equal(turn2InFlight.cumulative.cacheRead, 87000);
+  assert.equal(turn2InFlight.cumulative.totalPrompt, 97500);
+  assert.equal(turn2InFlight.cumulative.hitPct, 89);
+
+  // Turn 2 settled (`turnInFlight: false` + updated liveUsage): must NOT double-count turn totals
+  const turn2Settled = computePromptCacheMetrics({
+    liveUsage: { inputTokens: 10500, cacheReadTokens: 87000, cacheCreationTokens: 0 },
+    contextInfo: {
+      metadata: {
+        usageMode: 'live_context',
+        tokenUsage: {
+          lastRoundInputTokens: 1000,
+          lastRoundCacheReadTokens: 24000,
+          lastRoundCacheCreationTokens: 0,
+          turnInputTokens: 2500,
+          turnCacheReadTokens: 45000,
+          turnCacheCreationTokens: 0,
+          turnInFlight: false,
+          roundCount: 2,
+        },
+      },
+    },
+  });
+  assert.equal(turn2Settled.hitPct, 96);
+  assert.equal(turn2Settled.cumulative.uncached, 10500);
+  assert.equal(turn2Settled.cumulative.cacheRead, 87000);
+  assert.equal(turn2Settled.cumulative.totalPrompt, 97500);
+  assert.equal(turn2Settled.cumulative.hitPct, 89);
+
+  // Codex Turn 2 mid-turn: aligned metaUsage.cumulative* ahead of Turn 1 liveUsage reflects Turn 2 progress
+  const codexTurn2Live = computePromptCacheMetrics({
+    liveUsage: { inputTokens: 10000, cacheReadTokens: 40000, cacheCreationTokens: 0 },
+    contextInfo: {
+      metadata: {
+        usageMode: 'live_context',
+        tokenUsage: {
+          lastTurnInputTokens: 7000,
+          lastTurnCacheReadTokens: 48000,
+          lastTurnCacheCreationTokens: 0,
+          cumulativeInputTokens: 17000,
+          cumulativeCacheReadTokens: 88000,
+          cumulativeCacheCreationTokens: 0,
+        },
+      },
+    },
+  });
+  assert.equal(codexTurn2Live.hitPct, 87);
+  assert.equal(codexTurn2Live.cumulative.totalPrompt, 105000);
+  assert.equal(codexTurn2Live.cumulative.hitPct, 84);
+
+  // Deferred-cache multi-step relay (`lastRoundTelemetryIncomplete: true`): falls back cleanly to truthful cumulative hit rate
+  const deferredRelay = computePromptCacheMetrics({
+    liveUsage: { inputTokens: 37489, cacheReadTokens: 9131, cacheCreationTokens: 0 },
+    contextInfo: {
+      metadata: {
+        usageMode: 'live_context',
+        tokenUsage: {
+          inputTokens: 37489,
+          cacheReadTokens: 9131,
+          cacheCreationTokens: 0,
+          turnInputTokens: 37489,
+          turnCacheReadTokens: 9131,
+          turnCacheCreationTokens: 0,
+          turnInFlight: false,
+          roundCount: 2,
+          lastRoundTelemetryIncomplete: true,
+        },
+      },
+    },
+  });
+  assert.equal(deferredRelay.latest, null, 'incomplete per-step cache telemetry must not fabricate a 0% single-request block');
+  assert.equal(deferredRelay.hitPct, 20);
+  assert.equal(deferredRelay.cumulative.hitPct, 20);
+
+  // Mid-turn 0% flash suppression:
+  // (a) Turn 1 Step 1 running with 0 cache so far -> calm `pending` ("缓存 统计中") instead of alarming `0%`
+  const midTurnStep1 = computePromptCacheMetrics({
+    isRunning: true,
+    contextInfo: {
+      metadata: {
+        usageMode: 'live_context',
+        tokenUsage: {
+          lastRoundInputTokens: 17304,
+          lastRoundCacheReadTokens: 0,
+          lastRoundCacheCreationTokens: 0,
+          turnInputTokens: 17304,
+          turnCacheReadTokens: 0,
+          turnInFlight: true,
+          roundCount: 1,
+        },
+      },
+    },
+  });
+  assert.equal(midTurnStep1.hasData, true);
+  assert.equal(midTurnStep1.pendingMidTurn, true);
+  assert.equal(midTurnStep1.tier, 'pending');
+  assert.equal(midTurnStep1.hitPct, null);
+
+  // (b) Turn 2 running on deferred-cache relay (Turn 1 already had 20% hit, Turn 2 message_start temporarily 0) ->
+  //     holds steady at committed 20% instead of dropping to 0% mid-turn
+  const midTurnHold = computePromptCacheMetrics({
+    isRunning: true,
+    liveUsage: { inputTokens: 37489, cacheReadTokens: 9131, cacheCreationTokens: 0 },
+    contextInfo: {
+      metadata: {
+        usageMode: 'live_context',
+        tokenUsage: {
+          lastRoundInputTokens: 24266,
+          lastRoundCacheReadTokens: 0,
+          lastRoundCacheCreationTokens: 0,
+          turnInputTokens: 24266,
+          turnCacheReadTokens: 0,
+          turnInFlight: true,
+          roundCount: 1,
+        },
+      },
+    },
+  });
+  assert.equal(midTurnHold.pendingMidTurn, true);
+  assert.equal(midTurnHold.holdingCommitted, true);
+  assert.equal(midTurnHold.hitPct, 20);
+  assert.equal(midTurnHold.tier, 'low');
+
+  // (c) Once the turn finishes with genuine 0 cache -> honestly shows cold 0%
+  const settledCold = computePromptCacheMetrics({
+    isRunning: false,
+    liveUsage: { inputTokens: 17304, cacheReadTokens: 0, cacheCreationTokens: 0 },
+    contextInfo: {
+      metadata: {
+        usageMode: 'live_context',
+        tokenUsage: {
+          lastRoundInputTokens: 17304,
+          lastRoundCacheReadTokens: 0,
+          lastRoundCacheCreationTokens: 0,
+          turnInFlight: false,
+          roundCount: 1,
+        },
+      },
+    },
+  });
+  assert.equal(settledCold.pendingMidTurn, false);
+  assert.equal(settledCold.tier, 'cold');
+  assert.equal(settledCold.hitPct, 0);
 });
 
 test('summarizeToolSegment handles large batches in O(N) and avoids stringifying giant write_file payloads', () => {
@@ -517,4 +752,184 @@ test('dev-side-ask scopes side-ask sessions strictly per parent conversation and
   );
 
   clearSideAskParentStoreForTests();
+});
+
+test('dev-unified-preview merges file and browser tabs, filters implicit blank tabs, handles cross-kind close fallback, and deduplicates secondary panes', () => {
+  clearUnifiedSurfaceIntentForTests();
+
+  assert.equal(isUnifiedPreviewKind('files'), true);
+  assert.equal(isUnifiedPreviewKind('browser'), true);
+  assert.equal(isUnifiedPreviewKind('terminal'), false);
+
+  // Pure secondary preview pane hides redundant outer chrome; mixed with terminal keeps outer strip; main pane is never pure unified
+  assert.equal(isPureUnifiedPreviewPane({ id: 'pane-2', tabs: [{ kind: 'files' }] }), true);
+  assert.equal(isPureUnifiedPreviewPane({ id: 'pane-2', tabs: [{ kind: 'files' }, { kind: 'browser' }] }), true);
+  assert.equal(isPureUnifiedPreviewPane({ id: 'pane-2', tabs: [{ kind: 'files' }, { kind: 'terminal' }] }), false);
+  assert.equal(isPureUnifiedPreviewPane({ id: 'main', tabs: [{ kind: 'files' }] }), false);
+
+  // Secondary pane with legacy persisted [files, browser, terminal] collapses files+browser to one unified slot
+  const deduped = dedupeUnifiedPaneTabs([{ kind: 'files' }, { kind: 'browser' }, { kind: 'terminal' }]);
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped[0].__unifiedPreviewSlot, true);
+  assert.equal(deduped[1].kind, 'terminal');
+
+  // Quick URL normalization
+  assert.equal(normalizeQuickUrlInput('localhost:5173'), 'http://localhost:5173');
+  assert.equal(normalizeQuickUrlInput(':3000/api'), 'http://localhost:3000/api');
+  assert.equal(normalizeQuickUrlInput('github.com/openai'), 'https://github.com/openai');
+  assert.equal(normalizeQuickUrlInput('https://example.com'), 'https://example.com');
+  assert.match(normalizeQuickUrlInput('electron webcontentsview'), /^https:\/\/www\.bing\.com\/search\?q=/);
+
+  // Blank tab filtering: implicit about:blank auto-created by attachEmbed/closeTab stays hidden unless explicitly requested
+  const blankTab = { tabId: 'b0', url: 'about:blank', title: '' };
+  const liveTab = { tabId: 'b1', url: 'http://localhost:5173/dashboard', title: '' };
+  const aiBlankTab = { tabId: 'b2', url: 'about:blank', title: '', owner: { kind: 'session', sessionId: 's1' } };
+  assert.equal(isBlankBrowserTab(blankTab), true);
+  assert.equal(formatBrowserTabLabel(blankTab, true), '新标签页');
+  assert.equal(formatBrowserTabLabel(liveTab, true), 'localhost:5173');
+  assert.equal(formatBrowserTabLabel({ tabId: 'b3', url: 'shineai-html://tok/demo%20page.html', title: '' }, true), 'demo page.html');
+
+  assert.deepEqual(
+    filterVisibleBrowserTabs({ browserTabs: [blankTab, liveTab], fileTabsCount: 1, allowImplicitBlank: false }).map((t) => t.tabId),
+    ['b1'],
+  );
+  assert.deepEqual(
+    filterVisibleBrowserTabs({ browserTabs: [blankTab, aiBlankTab], fileTabsCount: 1, allowImplicitBlank: false }).map((t) => t.tabId),
+    ['b2'],
+  );
+  assert.deepEqual(
+    filterVisibleBrowserTabs({ browserTabs: [blankTab], fileTabsCount: 1, allowImplicitBlank: true }).map((t) => t.tabId),
+    ['b0'],
+  );
+
+  // Mixed tab merging preserves user open order across interleaved file + browser tabs
+  const file1 = { id: 'f1', name: 'App.tsx', path: 'd:\\work\\App.tsx', isDirty: true, language: 'typescript' };
+  const file2 = { id: 'f2', name: 'index.html', path: 'd:\\work\\index.html', isDirty: false, language: 'html' };
+  const first = mergeUnifiedTabs({ fileTabs: [file1], browserTabs: [liveTab], tabOrder: [], zh: true });
+  assert.deepEqual(first.items.map((x) => x.key), ['file:f1', 'browser:b1']);
+  const second = mergeUnifiedTabs({ fileTabs: [file1, file2], browserTabs: [liveTab], tabOrder: first.nextOrder, zh: true });
+  assert.deepEqual(second.items.map((x) => x.key), ['file:f1', 'browser:b1', 'file:f2']);
+
+  // Active key resolution respects explicit file/browser intent
+  assert.equal(
+    resolveActiveUnifiedKey({ currentKey: 'file:f1', items: second.items, preferredKind: 'browser', activeFileTabId: 'f1', activeBrowserTabId: 'b1' }),
+    'browser:b1',
+  );
+  assert.equal(
+    resolveActiveUnifiedKey({ currentKey: 'browser:b1', items: second.items, preferredKind: 'file', activeFileTabId: 'f2', activeBrowserTabId: 'b1' }),
+    'file:f2',
+  );
+
+  // Closing an active browser tab falls back seamlessly to its adjacent file tab (and vice versa)
+  assert.equal(resolveNextKeyAfterClose(second.items, 'browser:b1'), 'file:f2');
+  assert.equal(resolveNextKeyAfterClose(second.items, 'file:f2'), 'browser:b1');
+  assert.equal(resolveNextKeyAfterClose([second.items[0]], 'file:f1'), null);
+
+  // Single topbar toggle action: collapses if open, expands preserving last active surface if collapsed, opens otherwise
+  assert.deepEqual(
+    resolveToggleUnifiedPaneAction({ secPane: { id: 'pane-2', active: 'browser' }, secOpen: true }),
+    { action: 'collapse', paneId: 'pane-2' },
+  );
+  assert.deepEqual(
+    resolveToggleUnifiedPaneAction({ secPane: { id: 'pane-2', active: 'browser' }, secOpen: false }),
+    { action: 'expand', paneId: 'pane-2' },
+  );
+  assert.deepEqual(
+    resolveToggleUnifiedPaneAction({ secPane: null, secOpen: false, activeFileCount: 0, activeBrowserCount: 0 }),
+    { action: 'open', kind: 'files' },
+  );
+
+  // Intent bus notifies subscribers monotonically
+  const seen = [];
+  const off = subscribeUnifiedSurfaceIntent((i) => seen.push(i));
+  notifyUnifiedSurfaceIntent('file');
+  notifyUnifiedSurfaceIntent('browser', { allowBlank: true });
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].kind, 'file');
+  assert.equal(seen[1].kind, 'browser');
+  assert.equal(seen[1].allowBlank, true);
+  assert.equal(getUnifiedSurfaceIntent().seq, 2);
+  off();
+  clearUnifiedSurfaceIntentForTests();
+});
+
+test('ProviderModelSection syncs defaultModel when removing active default and keys picker state by provider', () => {
+  const rendererCode = fs.readFileSync(path.join(root, 'src/renderer/assets/index-0LVJEr5c.js'), 'utf8');
+  assert.ok(rendererCode.includes('/* shine-fe-v2-picker-default-sync */'));
+  assert.ok(rendererCode.includes('/* shine-fe-v2-model-sec-key-simple */'));
+  assert.ok(rendererCode.includes('/* shine-fe-v2-model-sec-key-full */'));
+});
+
+test('unified running state and in-flight retry labels stay consistent across >4m upstream retries', async () => {
+  const { formatTransientRecoveryLabel, formatTransientRecoveryHint } = await import('../src/renderer/assets/dev-stream-recovery.mjs');
+  const retryState = { active: true, mode: 'retry', attempt: 2, maxAttempts: 3, code: 'timeout', zhReason: '上游 API 响应超时', enReason: 'Upstream API request timed out' };
+  assert.equal(formatTransientRecoveryLabel(retryState, true), '上游 API 响应超时，正在自动重试 (2/3)');
+  assert.equal(formatTransientRecoveryLabel(retryState, false), 'Upstream API request timed out, retrying (2/3)');
+  assert.match(formatTransientRecoveryHint(retryState, true), /等待上游 API 响应后将自动继续/);
+
+  // Existing resume wording remains intact for Claude/Codex stream recovery
+  const resumeState = { active: true, mode: 'resume', attempt: 1, maxAttempts: 3, code: '499', zhReason: '上游连接瞬时中断', enReason: 'Upstream connection closed' };
+  assert.equal(formatTransientRecoveryLabel(resumeState, true), '上游连接瞬时中断 (499)，正在自动续接 (1/3)');
+
+  const rendererCode = fs.readFileSync(path.join(root, 'src/renderer/assets/index-0LVJEr5c.js'), 'utf8');
+  for (const marker of [
+    '/* shine-fe-v2-settled-tool-guard */',
+    '/* shine-fe-v2-unified-running-truth */',
+    '/* shine-fe-v2-unified-html-preview-import */',
+    '/* shine-fe-v2-hide-unified-collapsed-strip */',
+    '/* shine-fe-v2-retire-artifact-dock */',
+    '/* shine-fe-v2-product-preview-unified */',
+    '/* shine-fe-v2-plan-auto-hide-done */',
+  ]) {
+    assert.ok(rendererCode.includes(marker), `missing marker ${marker}`);
+  }
+});
+
+test('openHtmlFileInUnifiedPreview reuses matching or blank browser tabs and falls back safely when unavailable', async () => {
+  const { openHtmlFileInUnifiedPreview } = await import('../src/renderer/assets/dev-unified-preview.mjs');
+  const calls = [];
+  const fakeUI = { getState: () => ({ openViewBesideMain: (k) => calls.push(['open', k]) }) };
+  const fakeSess = { getState: () => ({ selectedSessionId: 's-1' }) };
+
+  // Reuse existing tab with matching preview URL
+  const bridgeReuse = {
+    getState: async () => ({ tabs: [{ tabId: 't1', url: 'shineai-html://preview/miku.html' }] }),
+    activateTab: async (id) => calls.push(['activate', id]),
+    createTab: async (u) => calls.push(['create', u]),
+  };
+  const ok1 = await openHtmlFileInUnifiedPreview({
+    filePath: 'c:\\work\\miku.html',
+    useUIStore: fakeUI,
+    useSessionStore: fakeSess,
+    getBrowserBridge: () => bridgeReuse,
+    htmlPreviewUrl: async () => ({ success: true, url: 'shineai-html://preview/miku.html' }),
+  });
+  assert.equal(ok1, true);
+  assert.deepEqual(calls, [['open', 'browser'], ['activate', 't1']]);
+
+  // Create new tab when none matches
+  calls.length = 0;
+  const bridgeNew = {
+    getState: async () => ({ tabs: [{ tabId: 't1', url: 'https://example.com' }] }),
+    createTab: async (u, o) => calls.push(['create', u, o?.sessionId]),
+  };
+  const ok2 = await openHtmlFileInUnifiedPreview({
+    filePath: 'c:\\work\\miku2.html',
+    useUIStore: fakeUI,
+    useSessionStore: fakeSess,
+    getBrowserBridge: () => bridgeNew,
+    htmlPreviewUrl: async () => ({ success: true, url: 'shineai-html://preview/miku2.html' }),
+  });
+  assert.equal(ok2, true);
+  assert.deepEqual(calls, [['open', 'browser'], ['create', 'shineai-html://preview/miku2.html', 's-1']]);
+
+  // Returns false cleanly if preview URL fails
+  const ok3 = await openHtmlFileInUnifiedPreview({
+    filePath: 'c:\\work\\missing.html',
+    useUIStore: fakeUI,
+    useSessionStore: fakeSess,
+    getBrowserBridge: () => bridgeNew,
+    htmlPreviewUrl: async () => ({ success: false }),
+  });
+  assert.equal(ok3, false);
 });

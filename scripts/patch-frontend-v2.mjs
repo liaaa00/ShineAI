@@ -1392,6 +1392,579 @@ export function patchFrontendV2Renderer(source) {
       '/* shine-fe-v2-side-ask-primary-nav */',
       'Route sidebar and new-session navigation to the primary pane so side-ask automatically follows the active main conversation',
     ],
+    // 17. Perf: prevent MessageNavRail from rebinding scroll listeners on every streaming delta
+    //     and throttle getBoundingClientRect() layout reads to avoid 30fps forced reflow jank
+    [
+      `  /* shine-fe-v2-navrail */reactExports.useEffect(() => {
+    const container = scrollContainerRef?.current;
+    if (!container || ticks2.length < 3) return;
+    let rafId = null;
+    const syncActive = () => {
+      rafId = null;
+      const cRect = container.getBoundingClientRect();
+      const anchorY = cRect.top + cRect.height * 0.35;
+      let bestId = null;
+      let bestDist = Infinity;
+      for (const item of ticks2) {
+        const el2 = container.querySelector(\`[data-message-id="\${escapeSelectorValue(item.id)}"]\`);
+        if (!el2) continue;
+        const dist = Math.abs(el2.getBoundingClientRect().top - anchorY);
+        if (dist < bestDist) { bestDist = dist; bestId = item.id; }
+      }
+      if (bestId) setActiveId((prev) => (prev === bestId ? prev : bestId));
+    };
+    const onScroll = () => { if (rafId == null) rafId = requestAnimationFrame(syncActive); };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => { container.removeEventListener("scroll", onScroll); if (rafId != null) cancelAnimationFrame(rafId); };
+  }, [scrollContainerRef, ticks2]);`,
+      `  /* shine-fe-v2-navrail *//* shine-fe-v2-navrail-perf */const navTicksKey = ticks2.map((item) => item.id).join("\\0");
+  const navTicksRef = reactExports.useRef(ticks2);
+  navTicksRef.current = ticks2;
+  reactExports.useEffect(() => {
+    const container = scrollContainerRef?.current;
+    if (!container || navTicksRef.current.length < 3) return;
+    let rafId = null;
+    let throttleTimer = null;
+    let lastRunAt = 0;
+    const nodeCache = /* @__PURE__ */ new Map();
+    const syncActive = () => {
+      rafId = null;
+      lastRunAt = Date.now();
+      const liveTicks = navTicksRef.current;
+      if (liveTicks.length < 3) return;
+      const cRect = container.getBoundingClientRect();
+      const anchorY = cRect.top + cRect.height * 0.35;
+      let bestId = null;
+      let bestDist = Infinity;
+      for (const item of liveTicks) {
+        let el2 = nodeCache.get(item.id);
+        if (!el2 || !el2.isConnected) {
+          el2 = container.querySelector(\`[data-message-id="\${escapeSelectorValue(item.id)}"]\`);
+          if (el2) nodeCache.set(item.id, el2);
+        }
+        if (!el2) continue;
+        const dist = Math.abs(el2.getBoundingClientRect().top - anchorY);
+        if (dist < bestDist) { bestDist = dist; bestId = item.id; }
+      }
+      if (bestId) setActiveId((prev) => (prev === bestId ? prev : bestId));
+    };
+    const scheduleSync = () => {
+      if (rafId != null || throttleTimer != null) return;
+      const wait = Math.max(0, 180 - (Date.now() - lastRunAt));
+      if (wait === 0) {
+        rafId = requestAnimationFrame(syncActive);
+      } else {
+        throttleTimer = setTimeout(() => {
+          throttleTimer = null;
+          if (rafId == null) rafId = requestAnimationFrame(syncActive);
+        }, wait);
+      }
+    };
+    container.addEventListener("scroll", scheduleSync, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", scheduleSync);
+      if (throttleTimer != null) clearTimeout(throttleTimer);
+      if (rafId != null) cancelAnimationFrame(rafId);
+    };
+  }, [scrollContainerRef, navTicksKey]);`,
+      '/* shine-fe-v2-navrail-perf */',
+      'Debounce MessageNavRail scroll active tracking and stabilize listener dependencies across streaming deltas',
+    ],
+    // 17a. Import Antigravity-style Unified Preview & Browser Workbench (`dev-unified-preview.mjs`)
+    [
+      '/* shine-fe-v2-side-ask-import *//* shine-fe-v2-side-ask-scoped-import */import { createSideAskSelectionUI, buildSideAskMessage, buildCurrentSessionSideAskContext, requestSideAskFocus, isSideAskSession, listSideAskSessionsForParent, setSideAskSessionForParent, resolveSecondarySessionForPrimary, getPendingSideAskState, clearPendingSideAskQuote } from "./dev-side-ask.mjs";',
+      '/* shine-fe-v2-side-ask-import *//* shine-fe-v2-side-ask-scoped-import */import { createSideAskSelectionUI, buildSideAskMessage, buildCurrentSessionSideAskContext, requestSideAskFocus, isSideAskSession, listSideAskSessionsForParent, setSideAskSessionForParent, resolveSecondarySessionForPrimary, getPendingSideAskState, clearPendingSideAskQuote } from "./dev-side-ask.mjs";\n/* shine-fe-v2-unified-preview-import */import { createUnifiedPreviewUI, isUnifiedPreviewKind, isPureUnifiedPreviewPane, dedupeUnifiedPaneTabs, resolveToggleUnifiedPaneAction, notifyUnifiedSurfaceIntent } from "./dev-unified-preview.mjs";\nlet __shineUnifiedPreviewUI = null;\nfunction getShineUnifiedPreviewUI() {\n  if (!__shineUnifiedPreviewUI) {\n    __shineUnifiedPreviewUI = createUnifiedPreviewUI({\n      React: reactExports,\n      jsxRuntime: jsxRuntimeExports,\n      useUIStore,\n      useFileTabStore,\n      useFileManagerStore,\n      useSessionStore,\n      FilePane,\n      BrowserPaneHost,\n      FileIcon,\n      ContextMenu: ContextMenu$2,\n      Icons: {\n        PanelRightOpen,\n        Globe,\n        Plus: Plus$1,\n        X: X$1,\n        ChevronsRight,\n        Maximize2,\n        FolderTree,\n        FolderOpen,\n        Copy,\n        SquareX,\n        RefreshCw,\n        ExternalLink,\n        Circle\n      },\n      getBrowserBridge,\n      filterTabsForSession,\n      collectSessionFamilyIds,\n      countOtherSessionTabs,\n      useEmbeddedBrowserSuppression,\n      openInBuiltinBrowser,\n      toPlatformShortcutLabel,\n      getLanguage: () => instance.language,\n      tFileManager: (key, opts) => instance.t(`fileManager:${key}`, opts),\n      tKanban: (key, opts) => instance.t(`kanban:${key}`, opts)\n    });\n  }\n  return __shineUnifiedPreviewUI;\n}',
+      '/* shine-fe-v2-unified-preview-import */',
+      'Import and memoize Antigravity-style UnifiedPreviewUI module',
+    ],
+    // 17b. Broadcast unified surface intent whenever openViewBesideMain targets files or browser
+    [
+      '  openViewBesideMain: (content2, dir = "row") => {\n    set2((state2) => {',
+      '  openViewBesideMain: (content2, dir = "row") => {\n    /* shine-fe-v2-unified-open-intent */if (content2 === "files") notifyUnifiedSurfaceIntent("file");\n    else if (content2 === "browser") notifyUnifiedSurfaceIntent("browser", { allowBlank: true });\n    set2((state2) => {',
+      '/* shine-fe-v2-unified-open-intent */',
+      'Emit unified workbench surface intent when openViewBesideMain opens files or browser',
+    ],
+    // 17c. Suppress duplicate inner FileTabs when FilePane is hosted inside UnifiedPreviewWorkbench
+    [
+      'function FilePane() {\n  const { t: t2 } = useTranslation("fileManager");\n  const { tabs: tabs2, activeTabId } = useFileTabStore();\n  const mountedTabsRef = reactExports.useRef(/* @__PURE__ */ new Set());\n  if (activeTabId) mountedTabsRef.current.add(activeTabId);\n  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "h-full flex flex-col bg-bg-primary", children: [\n    /* @__PURE__ */ jsxRuntimeExports.jsx(FileTabs, {}),',
+      'function FilePane() {\n  /* shine-fe-v2-unified-filepane */const __unifiedHost = getShineUnifiedPreviewUI().useUnifiedPreviewHost();\n  const { t: t2 } = useTranslation("fileManager");\n  const { tabs: tabs2, activeTabId } = useFileTabStore();\n  const mountedTabsRef = reactExports.useRef(/* @__PURE__ */ new Set());\n  if (activeTabId) mountedTabsRef.current.add(activeTabId);\n  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "h-full flex flex-col bg-bg-primary", children: [\n    !__unifiedHost?.hideTabStrip && /* @__PURE__ */ jsxRuntimeExports.jsx(FileTabs, {}),',
+      '/* shine-fe-v2-unified-filepane */',
+      'Hide inner FileTabs strip when FilePane is hosted inside UnifiedPreviewWorkbench',
+    ],
+    // 17d. Bridge BrowserPaneHost occlusion suppression, session scope, actions, and tab-strip hiding to UnifiedPreviewWorkbench
+    [
+      '  ] }) : void 0;\n  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", "data-shine-browser-pane": "true", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [\n    /* @__PURE__ */ jsxRuntimeExports.jsx(\n      BrowserTabStrip,',
+      '  ] }) : void 0;\n  /* shine-fe-v2-unified-browserhost */const __unifiedHost = getShineUnifiedPreviewUI().useUnifiedPreviewHost();\n  useEmbeddedBrowserSuppression(Boolean(__unifiedHost?.suppressBrowser));\n  reactExports.useEffect(() => {\n    if (__unifiedHost?.scopeMode && __unifiedHost.scopeMode !== tabScopeMode) {\n      setTabScopeMode(__unifiedHost.scopeMode);\n    }\n  }, [__unifiedHost?.scopeMode]);\n  reactExports.useEffect(() => {\n    if (__unifiedHost?.setScopeMode && tabScopeMode !== __unifiedHost.scopeMode) {\n      __unifiedHost.setScopeMode(tabScopeMode);\n    }\n  }, [tabScopeMode]);\n  reactExports.useEffect(() => {\n    __unifiedHost?.reportBrowserHost?.({\n      aiActiveTabIds,\n      canReopenClosed,\n      zoomFactor,\n      canZoom,\n      actions: {\n        createTab,\n        activateTab,\n        closeTab,\n        openUrl,\n        reloadTab,\n        duplicateTab,\n        closeOtherTabs,\n        closeTabsToRight,\n        reopenClosedTab,\n        takeoverTab,\n        resetZoom\n      }\n    });\n  }, [__unifiedHost, aiActiveTabIds, canReopenClosed, zoomFactor, canZoom, createTab, activateTab, closeTab, openUrl, reloadTab, duplicateTab, closeOtherTabs, closeTabsToRight, reopenClosedTab, takeoverTab, resetZoom]);\n  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", "data-shine-browser-pane": "true", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [\n    !__unifiedHost?.hideTabStrip && /* @__PURE__ */ jsxRuntimeExports.jsx(\n      BrowserTabStrip,',
+      '/* shine-fe-v2-unified-browserhost */',
+      'Connect BrowserPaneHost occlusion, scope sync, and tab-strip hiding to UnifiedPreviewWorkbench',
+    ],
+    // 17e. PaneContainer: hide redundant outer strip on pure unified preview panes, deduplicate files+browser into one UnifiedPreviewWorkbench, and unify fallback toggle
+    [
+      '  const hasSessionsTab = items.some((item) => item.kind === "sessions");\n  const hideHeaderStrip = /* shine-fe-v2-single-canvas-header */hasSessionsTab && pane2.active === "sessions";',
+      '  const hasSessionsTab = items.some((item) => item.kind === "sessions");\n  /* shine-fe-v2-unified-pane-strip */const isPureUnifiedPane = isPureUnifiedPreviewPane(pane2);\n  const hideHeaderStrip = /* shine-fe-v2-single-canvas-header */(hasSessionsTab && pane2.active === "sessions") || isPureUnifiedPane;',
+      '/* shine-fe-v2-unified-pane-strip */',
+      'Hide duplicate outer pane strip on pure unified preview secondary panes',
+    ],
+    [
+      `          hasSessionsTab && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
+            "data-testid": "session-sidepane-toggles",
+            className: "shine-sidepane-toggles mr-1",
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                type: "button",
+                "data-testid": "toggle-preview-pane",
+                "aria-pressed": previewPaneActive,
+                title: instance.language?.startsWith("zh") ? "打开或收起右侧本地文件预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle local file Preview pane",
+                onClick: () => toggleRightSurface("files"),
+                className: \`shine-sidepane-toggle-btn \${previewPaneActive ? "is-active" : ""}\`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 12.5 }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "预览" : "Preview" })
+                ]
+              }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+                type: "button",
+                "data-testid": "toggle-browser-pane",
+                "aria-pressed": browserPaneActive,
+                title: instance.language?.startsWith("zh") ? "打开或收起右侧内置浏览器（真实网页 / localhost / 网页大模型 / AI 通道）" : "Toggle built-in Browser pane",
+                onClick: () => toggleRightSurface("browser"),
+                className: \`shine-sidepane-toggle-btn \${browserPaneActive ? "is-active" : ""}\`,
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 12.5 }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "浏览器" : "Browser" })
+                ]
+              })
+            ]
+          }),`,
+      `          /* shine-fe-v2-unified-pane-toggle */hasSessionsTab && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {
+            "data-testid": "session-sidepane-toggles",
+            className: "shine-sidepane-toggles mr-1",
+            children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+              type: "button",
+              "data-testid": "toggle-preview-pane",
+              "aria-pressed": previewPaneActive || browserPaneActive,
+              title: instance.language?.startsWith("zh") ? "打开或收起右侧统一预览工作台（文件 / 代码 / 网页 / localhost）" : "Toggle unified Preview & Browser workbench",
+              onClick: () => {
+                const ui2 = useUIStore.getState();
+                const curSec = secondaryPane(ui2.layoutSpec);
+                const decision = resolveToggleUnifiedPaneAction({
+                  secPane: curSec,
+                  secOpen: Boolean(curSec && !isPaneCollapsed(curSec)),
+                  activeFileCount: useFileTabStore.getState().tabs.length,
+                  activeBrowserCount: 0
+                });
+                if (decision.action === "collapse") ui2.setPaneCollapsed(decision.paneId, true);
+                else if (decision.action === "expand") ui2.setPaneCollapsed(decision.paneId, false);
+                else ui2.openViewBesideMain(decision.kind);
+              },
+              className: \`shine-sidepane-toggle-btn \${previewPaneActive || browserPaneActive ? "is-active" : ""}\`,
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 12.5 }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "预览" : "Preview" })
+              ]
+            })
+          }),`,
+      '/* shine-fe-v2-unified-pane-toggle */',
+      'Merge fallback PaneContainer preview and browser buttons into one unified toggle',
+    ],
+    [
+      `              pane2.tabs.filter((tab2) => LIGHT_SURFACES.includes(tab2.kind) || pane2.active === tab2.kind).map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "div",
+                {
+                  className: "absolute inset-0 flex flex-col",
+                  style: { display: pane2.active === tab2.kind ? "flex" : "none" },
+                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    SurfaceHost,
+                    {
+                      kind: tab2.kind,
+                      boundSessionId: tab2.kind === "sessions" ? pane2.sessionId : void 0,
+                      unboundFallback: tab2.kind === "sessions" ? sessionsFallback : void 0,
+                      isFocusedPane
+                    }
+                  )
+                },
+                tab2.kind
+              )),`,
+      `              /* shine-fe-v2-unified-pane-body */(pane2.id !== MAIN_PANE_ID ? dedupeUnifiedPaneTabs(pane2.tabs) : pane2.tabs).filter((tab2) => LIGHT_SURFACES.includes(tab2.kind) || pane2.active === tab2.kind || (tab2.__unifiedPreviewSlot && isUnifiedPreviewKind(pane2.active))).map((tab2) => {
+                if (tab2.__unifiedPreviewSlot) {
+                  const unifiedVisible = isUnifiedPreviewKind(pane2.active);
+                  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "div",
+                    {
+                      className: "absolute inset-0 flex flex-col",
+                      style: { display: unifiedVisible ? "flex" : "none" },
+                      children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        getShineUnifiedPreviewUI().UnifiedPreviewWorkbench,
+                        {
+                          paneId: pane2.id,
+                          paneActiveKind: unifiedVisible ? pane2.active : "files",
+                          paneCollapsed: isPaneCollapsed(pane2),
+                          isVisible: unifiedVisible,
+                          showPaneControls: isPureUnifiedPane,
+                          showCollapse,
+                          onToggleCollapse,
+                          showMaximize,
+                          onMaximize,
+                          showClosePane,
+                          onClosePane
+                        }
+                      )
+                    },
+                    "unified-preview"
+                  );
+                }
+                return /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "div",
+                  {
+                    className: "absolute inset-0 flex flex-col",
+                    style: { display: pane2.active === tab2.kind ? "flex" : "none" },
+                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      SurfaceHost,
+                      {
+                        kind: tab2.kind,
+                        boundSessionId: tab2.kind === "sessions" ? pane2.sessionId : void 0,
+                        unboundFallback: tab2.kind === "sessions" ? sessionsFallback : void 0,
+                        isFocusedPane
+                      }
+                    )
+                  },
+                  tab2.kind
+                );
+              }),`,
+      '/* shine-fe-v2-unified-pane-body */',
+      'Mount single UnifiedPreviewWorkbench inside secondary pane for files and browser surfaces',
+    ],
+    // 17f. Preserve UnifiedPreviewWorkbench when secondary preview/browser pane is maximized
+    [
+      `      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative min-h-0 flex-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+        SurfaceHost,
+        {
+          kind: maximized.kind,
+          boundSessionId: maximized.kind === "sessions" ? maximizedPane?.sessionId : void 0,
+          unboundFallback: maximized.kind === "sessions" ? resolveSessionsFallback(sessionPaneCount) : void 0,
+          isFocusedPane: heroOwnerPaneId === null || maximized.paneId === heroOwnerPaneId
+        }
+      ) })`,
+      `      /* shine-fe-v2-unified-maximize *//* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative min-h-0 flex-1", children: maximized.paneId !== MAIN_PANE_ID && isUnifiedPreviewKind(maximized.kind) ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+        getShineUnifiedPreviewUI().UnifiedPreviewWorkbench,
+        {
+          paneId: maximized.paneId,
+          paneActiveKind: maximized.kind,
+          paneCollapsed: false,
+          isVisible: true,
+          showPaneControls: false
+        }
+      ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
+        SurfaceHost,
+        {
+          kind: maximized.kind,
+          boundSessionId: maximized.kind === "sessions" ? maximizedPane?.sessionId : void 0,
+          unboundFallback: maximized.kind === "sessions" ? resolveSessionsFallback(sessionPaneCount) : void 0,
+          isFocusedPane: heroOwnerPaneId === null || maximized.paneId === heroOwnerPaneId
+        }
+      ) })`,
+      '/* shine-fe-v2-unified-maximize */',
+      'Keep unified preview mixed tab bar when right pane is maximized',
+    ],
+    // 17g. Top canvas header: consolidate separate "预览" + "浏览器" buttons into one Antigravity-style unified "预览" toggle
+    [
+      `        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "data-testid": "canvas-toggle-preview-pane",
+          "aria-pressed": canvasPreviewActive,
+          title: canvasIsZh ? "打开或收起右侧本地文件预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle local file Preview pane",
+          onClick: () => toggleCanvasRightSurface("files"),
+          className: \`shine-ag2-canvas-action \${canvasPreviewActive ? "is-active" : ""}\`,
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 13 }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "预览" : "Preview" })
+          ]
+        }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "data-testid": "canvas-toggle-browser-pane",
+          "aria-pressed": canvasBrowserActive,
+          title: canvasIsZh ? "打开或收起右侧内置浏览器（真实网页 / localhost / 网页大模型 / AI 通道）" : "Toggle built-in Browser pane",
+          onClick: () => toggleCanvasRightSurface("browser"),
+          className: \`shine-ag2-canvas-action \${canvasBrowserActive ? "is-active" : ""}\`,
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 13 }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "浏览器" : "Browser" })
+          ]
+        })`,
+      `        /* shine-fe-v2-unified-topbar-btn *//* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+          type: "button",
+          "data-testid": "canvas-toggle-preview-pane",
+          "aria-pressed": canvasPreviewActive || canvasBrowserActive,
+          title: canvasIsZh ? "打开或收起右侧统一预览工作台（本地文件 / 代码 / 网页 / localhost 同栏切换）" : "Toggle unified Preview & Browser workbench",
+          onClick: () => {
+            const ui2 = useUIStore.getState();
+            const mainPane = listPanes(ui2.layoutSpec.root).find((p2) => p2.id === MAIN_PANE_ID);
+            if (mainPane && mainPane.tabs.length > 1) {
+              for (const stray of ["files", "browser"]) {
+                if (mainPane.tabs.some((tb) => tb.kind === stray)) ui2.closeSurfaceInPane(MAIN_PANE_ID, stray);
+              }
+            }
+            const curSec = secondaryPane(useUIStore.getState().layoutSpec);
+            const decision = resolveToggleUnifiedPaneAction({
+              secPane: curSec,
+              secOpen: Boolean(curSec && !isPaneCollapsed(curSec)),
+              activeFileCount: useFileTabStore.getState().tabs.length,
+              activeBrowserCount: 0
+            });
+            if (decision.action === "collapse") useUIStore.getState().setPaneCollapsed(decision.paneId, true);
+            else if (decision.action === "expand") useUIStore.getState().setPaneCollapsed(decision.paneId, false);
+            else useUIStore.getState().openViewBesideMain(decision.kind);
+          },
+          className: \`shine-ag2-canvas-action \${canvasPreviewActive || canvasBrowserActive ? "is-active" : ""}\`,
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 13 }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "预览" : "Preview" })
+          ]
+        })`,
+      '/* shine-fe-v2-unified-topbar-btn */',
+      'Unify top canvas Preview and Browser buttons into a single Antigravity-style workbench toggle',
+    ],
+    // 17h. TitleBar compact tool buttons: merge separate preview + browser buttons into one unified preview toggle
+    [
+      `          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "data-testid": "toggle-preview-pane",
+            "aria-pressed": previewPaneActive,
+            title: isZh ? "预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle Preview pane",
+            onClick: () => toggleRightSurface("files"),
+            className: \`shine-ag2-title-tool-btn \${previewPaneActive ? "is-active" : ""}\`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 15 })
+          }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "data-testid": "toggle-browser-pane",
+            "aria-pressed": browserPaneActive,
+            title: isZh ? "内置浏览器" : "Toggle Browser pane",
+            onClick: () => toggleRightSurface("browser"),
+            className: \`shine-ag2-title-tool-btn \${browserPaneActive ? "is-active" : ""}\`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 15 })
+          }),`,
+      `          /* shine-fe-v2-unified-titlebar-btn *//* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            "data-testid": "toggle-preview-pane",
+            "aria-pressed": previewPaneActive || browserPaneActive,
+            title: isZh ? "预览工作台（文件 / 代码 / 网页 / localhost 同栏切换）" : "Toggle unified Preview & Browser workbench",
+            onClick: () => {
+              const ui2 = useUIStore.getState();
+              const curSec = secondaryPane(ui2.layoutSpec);
+              const decision = resolveToggleUnifiedPaneAction({
+                secPane: curSec,
+                secOpen: Boolean(curSec && !isPaneCollapsed(curSec)),
+                activeFileCount: useFileTabStore.getState().tabs.length,
+                activeBrowserCount: 0
+              });
+              if (decision.action === "collapse") ui2.setPaneCollapsed(decision.paneId, true);
+              else if (decision.action === "expand") ui2.setPaneCollapsed(decision.paneId, false);
+              else ui2.openViewBesideMain(decision.kind);
+            },
+            className: \`shine-ag2-title-tool-btn \${previewPaneActive || browserPaneActive ? "is-active" : ""}\`,
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 15 })
+          }),`,
+      '/* shine-fe-v2-unified-titlebar-btn */',
+      'Merge TitleBar preview and browser buttons into one unified toggle',
+    ],
+    // 18a. ProviderModelSection.handlePickerConfirm: re-sync defaultModel if user unchecked the active default model
+    [
+      `    const patch2 = {
+      availableModels: next2.length > 0 ? next2 : void 0
+    };
+    if (defaultModelEmpty && appended.length > 0) patch2.defaultModel = appended[0];
+    onChange(patch2);
+    closePicker();`,
+      `    /* shine-fe-v2-picker-default-sync */const patch2 = {
+      availableModels: next2.length > 0 ? next2 : void 0
+    };
+    const currentDefault2 = typeof draft.defaultModel === "string" ? draft.defaultModel.trim() : "";
+    if (defaultModelEmpty && appended.length > 0) patch2.defaultModel = appended[0];
+    else if (currentDefault2 && pickerModels.includes(currentDefault2) && !next2.includes(currentDefault2)) {
+      patch2.defaultModel = next2.length > 0 ? pickDefaultModel(next2) : void 0;
+    }
+    onChange(patch2);
+    closePicker();`,
+      '/* shine-fe-v2-picker-default-sync */',
+      'Sync defaultModel when user unchecks the current default model in FetchModelsPicker',
+    ],
+    // 18b. Key ProviderModelSection by provider identity in simpleCreate so picker/fetch state never leaks across switches
+    [
+      `                  compact: true,
+                  autoApplyFetchedModels: true,
+                  onChange,
+                  onFetchModels,
+                  poolEnabled,
+                  lockModel,
+                  onFetchModelsFromPool: poolEnabled ? handleFetchModelsFromPool : void 0
+                }
+              )`,
+      `                  compact: true,
+                  autoApplyFetchedModels: true,
+                  onChange,
+                  onFetchModels,
+                  poolEnabled,
+                  lockModel,
+                  onFetchModelsFromPool: poolEnabled ? handleFetchModelsFromPool : void 0
+                },
+                /* shine-fe-v2-model-sec-key-simple */isCreating ? "__new__" : provider2?.id ?? "__none__"
+              )`,
+      '/* shine-fe-v2-model-sec-key-simple */',
+      'Key simpleCreate ProviderModelSection by provider identity',
+    ],
+    // 18c. Key ProviderModelSection by provider identity in full detail form so switching same-adapter providers resets fetch/picker state
+    [
+      `                  autoApplyFetchedModels: isCreating,
+                  onChange,
+                  onFetchModels,
+                  poolEnabled,
+                  lockModel,
+                  onFetchModelsFromPool: poolEnabled ? handleFetchModelsFromPool : void 0
+                }
+              ),`,
+      `                  autoApplyFetchedModels: isCreating,
+                  onChange,
+                  onFetchModels,
+                  poolEnabled,
+                  lockModel,
+                  onFetchModelsFromPool: poolEnabled ? handleFetchModelsFromPool : void 0
+                },
+                /* shine-fe-v2-model-sec-key-full */isCreating ? "__new__" : provider2?.id ?? "__none__"
+              ),`,
+      '/* shine-fe-v2-model-sec-key-full */',
+      'Key full ProviderModelSection by provider identity',
+    ],
+    // 19a. hasSettledFinalAssistant must NOT treat a mid-turn preamble before trailing tool_use/tool_result as a final reply
+    [
+      `    if (isStreamingDraftMessage$1(message2)) continue;
+    if (message2.role === "tool_use" || message2.role === "tool_result") continue;
+    if (message2.role === "user" || message2.role === "system") return false;`,
+      `    if (isStreamingDraftMessage$1(message2)) continue;
+    /* shine-fe-v2-settled-tool-guard */if (message2.role === "tool_use" || message2.role === "tool_result") return false;
+    if (message2.role === "user" || message2.role === "system") return false;`,
+      '/* shine-fe-v2-settled-tool-guard */',
+      'Do not treat mid-turn assistant preamble before tool calls as a settled final answer',
+    ],
+    // 19b. Unify top liveFooterActive with unsettled running sessions so >4min waits never falsely show "本轮已结束"
+    [
+      `  const liveFooterState = (() => {
+    const recoveringActive = Boolean(streamRecovery?.active);
+    const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || (sessionLive && statusRunning) || status2 === "starting") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);`,
+      `  const liveFooterState = (() => {
+    /* shine-fe-v2-unified-running-truth */const recoveringActive = Boolean(streamRecovery?.active);
+    const manuallyStopped2 = isShineManuallyStopped(sessionId);
+    const runningUnsettled2 = !manuallyStopped2 && statusRunning && !sessionSettled;
+    const liveFooterActive = Boolean((recoveringActive || (!manuallyStopped2 && (isStreaming || statusLive || runningUnsettled2 || (sessionLive && statusRunning) || status2 === "starting"))) && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);`,
+      '/* shine-fe-v2-unified-running-truth */',
+      'Keep liveFooterActive true for unsettled running sessions even past 4-minute silence grace window',
+    ],
+    // 20a. Import openHtmlFileInUnifiedPreview helper from dev-unified-preview.mjs
+    [
+      '/* shine-fe-v2-unified-preview-import */import { createUnifiedPreviewUI, isUnifiedPreviewKind, isPureUnifiedPreviewPane, dedupeUnifiedPaneTabs, resolveToggleUnifiedPaneAction, notifyUnifiedSurfaceIntent } from "./dev-unified-preview.mjs";',
+      '/* shine-fe-v2-unified-preview-import *//* shine-fe-v2-unified-html-preview-import */import { createUnifiedPreviewUI, isUnifiedPreviewKind, isPureUnifiedPreviewPane, dedupeUnifiedPaneTabs, resolveToggleUnifiedPaneAction, notifyUnifiedSurfaceIntent, openHtmlFileInUnifiedPreview } from "./dev-unified-preview.mjs";',
+      '/* shine-fe-v2-unified-html-preview-import */',
+      'Import openHtmlFileInUnifiedPreview alongside unified preview helpers',
+    ],
+    // 20b. Hide redundant 32px CollapsedPaneStrip for unified preview panes (top toolbar already has unified Preview toggle)
+    [
+      `      collapsedPanes.map((pane2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+        CollapsedPaneStrip,
+        {
+          paneId: pane2.id,
+          vertical: isVertical,
+          kind: pane2.active,
+          onExpand: () => setPaneCollapsed2(pane2.id, false)
+        },
+        pane2.id
+      ))`,
+      `      /* shine-fe-v2-hide-unified-collapsed-strip */collapsedPanes.filter((pane2) => !isPureUnifiedPreviewPane(pane2)).map((pane2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+        CollapsedPaneStrip,
+        {
+          paneId: pane2.id,
+          vertical: isVertical,
+          kind: pane2.active,
+          onExpand: () => setPaneCollapsed2(pane2.id, false)
+        },
+        pane2.id
+      ))`,
+      '/* shine-fe-v2-hide-unified-collapsed-strip */',
+      'Skip redundant 32px CollapsedPaneStrip for collapsed unified preview panes',
+    ],
+    // 20c. Retire legacy right-edge ArtifactDockPanel and its overlapping [PanelRightOpen | N] pill in favor of unified Preview Workbench
+    [
+      `      !artifactDockNarrow && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+        !dockCollapsed && /* @__PURE__ */ jsxRuntimeExports.jsx(ResizeHandle, { side: "right", onResize: handleDockResize }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "div",
+          {
+            className: \`group h-full overflow-hidden flex-shrink-0 \${transitionClass}\`,
+            style: { width: dockCollapsed ? 0 : dockWidth },
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full relative", style: { width: dockWidth, minWidth: dockWidth }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+              ArtifactDockPanel,
+              {
+                onRequestExpand: expandDock,
+                onCollapse: collapseDock,
+                onTabCountChange: setDockTabCount
+              }
+            ) })
+          }
+        )
+      ] }),
+      !artifactDockNarrow && dockCollapsed && dockTabCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "button",
+        {
+          type: "button",
+          "aria-label": t2("project.expandArtifactPanel"),
+          title: t2("project.expandArtifactPanel"),
+          onClick: expandDock,
+          className: "absolute right-1 top-1/2 z-30 flex h-7 -translate-y-1/2 items-center justify-center gap-1 rounded-full border border-border bg-bg-primary/90 px-2 text-caption text-text-muted shadow-sm backdrop-blur-sm transition-all duration-200 hover:bg-bg-hover hover:text-text-primary",
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { className: "h-3.5 w-3.5" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: dockTabCount })
+          ]
+        }
+      )`,
+      `      /* shine-fe-v2-retire-artifact-dock */null`,
+      '/* shine-fe-v2-retire-artifact-dock */',
+      'Retire duplicate legacy ArtifactDockPanel and floating right-edge pill',
+    ],
+    // 20d. Route openProduct preview for HTML & Markdown into unified right Preview Workbench instead of legacy ArtifactDockPanel
+    [
+      `      if (isMarkdownPreviewPath(path2) && dispatchProductPreview(path2, "doc")) {
+        return { ok: true };
+      }
+      if (isHtmlPreviewPath(path2) && dispatchProductPreview(path2, "html")) {
+        return { ok: true };
+      }`,
+      `      /* shine-fe-v2-product-preview-unified */if (isMarkdownPreviewPath(path2)) {
+        return editorOpener(path2);
+      }
+      if (isHtmlPreviewPath(path2)) {
+        const openedUnified = await openHtmlFileInUnifiedPreview({ filePath: path2, useUIStore, useSessionStore, getBrowserBridge });
+        if (openedUnified) return { ok: true };
+        if (dispatchProductPreview(path2, "html")) return { ok: true };
+      }`,
+      '/* shine-fe-v2-product-preview-unified */',
+      'Route HTML and Markdown product card previews directly into unified Preview Workbench',
+    ],
+    // 20e. Auto-hide completed bottom 任务进度 (5/5) card once turn is no longer live and all steps are done (even if an intermediate tool failed and recovered), unless user explicitly expands turn
+    [
+      `/* shine-plan-flow */ (() => {
+                    const flowTurn = agentView.last;
+                    if (!flowTurn || !flowTurn.steps.length) return null;
+                    const flowFoldable = flowTurn.state !== "live" && !!settings3.collapseProcessMessages;
+                    if (flowFoldable && !(turnOpenOverrides.get(flowTurn.id) ?? flowTurn.defaultOpen)) return null;`,
+      `/* shine-plan-flow *//* shine-fe-v2-plan-auto-hide-done */ (() => {
+                    const flowTurn = agentView.last;
+                    if (!flowTurn || !flowTurn.steps.length) return null;
+                    if (flowTurn.state !== "live" && flowTurn.done >= flowTurn.steps.length && turnOpenOverrides.get(flowTurn.id) !== true) return null;
+                    const flowFoldable = flowTurn.state !== "live" && !!settings3.collapseProcessMessages;
+                    if (flowFoldable && !(turnOpenOverrides.get(flowTurn.id) ?? flowTurn.defaultOpen)) return null;`,
+      '/* shine-fe-v2-plan-auto-hide-done */',
+      'Auto-hide completed bottom task-progress checklist when turn finishes with all steps done unless user manually expands it',
+    ],
   ];
 
   for (const [from, to, marker, label] of patches) {

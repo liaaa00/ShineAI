@@ -22,6 +22,7 @@ const { resolveSubagentRoleProfile } = require('../src/main/extensions/subagent-
 const { inspectChildRuntimeProgress } = require('../src/main/extensions/agent-stall-guard.cjs');
 const { resolveSpawnRoute } = require('../src/main/extensions/agent-dispatch-pool.cjs');
 const shadowCp = require('../src/main/extensions/shadow-checkpoint.cjs');
+const cacheNorm = require('../src/main/extensions/cache-usage-normalizer.cjs');
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
 
@@ -39,6 +40,25 @@ test('patch-backend-v2 is applied to main bundle and idempotent', () => {
     '/* shine-be-v2-lv-coalesce */',
     '/* shine-be-v2-responses-sse-errors */',
     '/* shine-be-v2-glob-batch-hint */',
+    '/* shine-be-v2-codex-cache-norm */',
+    '/* shine-be-v2-codex-last-delta */',
+    '/* shine-be-v2-codex-adapter-delta-arg */',
+    '/* shine-be-v2-codex-token-usage-last */',
+    '/* shine-be-v2-claude-live-round-save */',
+    '/* shine-be-v2-claude-result-last-round */',
+    '/* shine-be-v2-openai-turn-inflight */',
+    '/* shine-be-v2-preserve-lifetime-usage */',
+    '/* shine-be-v2-claude-result-delta-reconcile */',
+    '/* shine-be-v2-guarded-seq-lock */',
+    '/* shine-be-v2-guarded-seq-reg */',
+    '/* shine-be-v2-browser-smart-target */',
+    '/* shine-be-v2-browser-ensure-owned */',
+    '/* shine-be-v2-browser-smart-write */',
+    '/* shine-be-v2-browser-j5e-check */',
+    '/* shine-be-v2-browser-mcp-route */',
+    '/* shine-be-v2-claude-stream-progress */',
+    '/* shine-be-v2-browser-deny-kinds */',
+    '/* shine-be-v2-browser-newtab-filter */',
   ]) {
     assert.ok(mainSrc.includes(marker), `main bundle missing marker ${marker}`);
   }
@@ -341,5 +361,259 @@ test('shadow-checkpoint restoreCheckpoint resolves target BEFORE creating safety
     assert.ok(res.safetyCheckpointId);
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('cache-usage-normalizer reconciles Codex cachedInputTokens, Claude multi-step turns, and lifetimeUsage preservation', () => {
+  // 1. Codex wire format (`cachedInputTokens` included inside `inputTokens`) + strict idempotency
+  const codexRaw = { inputTokens: 50000, cachedInputTokens: 40000, outputTokens: 1000, totalTokens: 51000 };
+  const codexNorm1 = cacheNorm.normalizeCodexUsageSnapshot(codexRaw);
+  assert.deepEqual(codexNorm1, { inputTokens: 10000, outputTokens: 1000, cacheReadTokens: 40000 });
+  // Idempotent on second pass (critical because mergeCumulativeUsageSnapshots re-clones normalized totalUsage)
+  const codexNorm2 = cacheNorm.normalizeCodexUsageSnapshot(codexNorm1);
+  assert.deepEqual(codexNorm2, codexNorm1);
+  // Idempotent even when uncached inputTokens < cacheReadTokens
+  assert.deepEqual(
+    cacheNorm.normalizeCodexUsageSnapshot({ inputTokens: 500, outputTokens: 200, cacheReadTokens: 40000 }),
+    { inputTokens: 500, outputTokens: 200, cacheReadTokens: 40000 },
+  );
+  // Explicit netNewInputTokens takes precedence when provided
+  assert.deepEqual(
+    cacheNorm.normalizeCodexUsageSnapshot({ inputTokens: 48000, cachedInputTokens: 40000, netNewInputTokens: 8000, outputTokens: 500 }),
+    { inputTokens: 8000, outputTokens: 500, cacheReadTokens: 40000 },
+  );
+  // cacheWriteInputTokens included in totalTokens
+  assert.deepEqual(
+    cacheNorm.normalizeCodexUsageSnapshot({
+      inputTokens: 50000,
+      cachedInputTokens: 30000,
+      cacheWriteInputTokens: 10000,
+      outputTokens: 1000,
+      totalTokens: 51000,
+    }),
+    { inputTokens: 10000, outputTokens: 1000, cacheCreationTokens: 10000, cacheReadTokens: 30000 },
+  );
+  // Already-split relay where rawInput < cachedInputTokens must NOT clamp uncached input to 0
+  assert.deepEqual(
+    cacheNorm.normalizeCodexUsageSnapshot({ inputTokens: 500, cachedInputTokens: 30000, outputTokens: 200 }),
+    { inputTokens: 500, outputTokens: 200, cacheReadTokens: 30000 },
+  );
+
+  // 2. Codex Turn-1 + per-request `tokenUsage.last` delta resolution
+  const turn1WithLast = cacheNorm.resolveCodexLastTurnDelta(
+    undefined,
+    codexNorm1,
+    { inputTokens: 50000, cachedInputTokens: 40000, outputTokens: 1000, totalTokens: 51000 },
+  );
+  assert.deepEqual(turn1WithLast, { inputTokens: 10000, outputTokens: 1000, cacheCreationTokens: 0, cacheReadTokens: 40000 });
+  const turn1WithoutLast = cacheNorm.resolveCodexLastTurnDelta(undefined, codexNorm1, null);
+  assert.deepEqual(turn1WithoutLast, { inputTokens: 10000, outputTokens: 1000, cacheCreationTokens: 0, cacheReadTokens: 40000 });
+  const turn2Total = cacheNorm.normalizeCodexUsageSnapshot({ inputTokens: 105000, cachedInputTokens: 88000, outputTokens: 2500, totalTokens: 107500 });
+  const turn2WithLast = cacheNorm.resolveCodexLastTurnDelta(
+    codexNorm1,
+    turn2Total,
+    { inputTokens: 55000, cachedInputTokens: 48000, outputTokens: 1500, totalTokens: 56500 },
+  );
+  assert.deepEqual(turn2WithLast, { inputTokens: 7000, outputTokens: 1500, cacheCreationTokens: 0, cacheReadTokens: 48000 });
+  const turn2FallbackDiff = cacheNorm.resolveCodexLastTurnDelta(codexNorm1, turn2Total, null);
+  assert.deepEqual(turn2FallbackDiff, { inputTokens: 7000, outputTokens: 1500, cacheCreationTokens: 0, cacheReadTokens: 48000 });
+  // Compacted / regressed cumulative without rawLast returns null
+  assert.equal(cacheNorm.resolveCodexLastTurnDelta(turn2Total, { inputTokens: 100, outputTokens: 50 }, null), null);
+
+  // 3. Claude SDK multi-step turn: dedup by message.id + preserve lastRound across result
+  const claudeSession = {};
+  const step1a = cacheNorm.recordClaudeAssistantStepUsage(
+    claudeSession,
+    { inputTokens: 200, cacheCreationTokens: 12000, cacheReadTokens: 0 },
+    'msg_01',
+  );
+  assert.equal(step1a.roundCount, 1);
+  assert.equal(step1a.turnInFlight, true);
+  assert.equal(step1a.turnCacheCreationTokens, 12000);
+  // Same API message emitting second block (e.g. tool_use after thinking) MUST NOT double-count
+  const step1b = cacheNorm.recordClaudeAssistantStepUsage(
+    claudeSession,
+    { inputTokens: 200, cacheCreationTokens: 12000, cacheReadTokens: 0 },
+    'msg_01',
+  );
+  assert.equal(step1b.roundCount, 1);
+  assert.equal(step1b.turnCacheCreationTokens, 12000);
+  const step2 = cacheNorm.recordClaudeAssistantStepUsage(
+    claudeSession,
+    { inputTokens: 500, cacheCreationTokens: 0, cacheReadTokens: 12500 },
+    'msg_02',
+  );
+  assert.equal(step2.roundCount, 2);
+  assert.equal(step2.lastRoundInputTokens, 500);
+  assert.equal(step2.lastRoundCacheReadTokens, 12500);
+  assert.equal(step2.turnInputTokens, 700);
+  assert.equal(step2.turnCacheReadTokens, 12500);
+  assert.equal(step2.turnCacheCreationTokens, 12000);
+
+  const turnState = cacheNorm.consumeClaudeTurnUsageState(claudeSession);
+  assert.equal(claudeSession._shineLastRoundUsage, null);
+  assert.equal(claudeSession._shineUsageRoundCount, 0);
+
+  const resultSum = { inputTokens: 700, outputTokens: 400, cacheCreationTokens: 12000, cacheReadTokens: 12500 };
+  const resultTokenUsage = cacheNorm.buildClaudeResultTokenUsage(
+    { inputTokens: 700, outputTokens: 400, cacheCreationTokens: 12000, cacheReadTokens: 12500, totalInputTokens: 25200 },
+    resultSum,
+    turnState.lastRound,
+    turnState.inFlightTurn,
+  );
+  assert.equal(resultTokenUsage.lastRoundInputTokens, 500, 'result must preserve final single API call input, not 2-step sum');
+  assert.equal(resultTokenUsage.lastRoundCacheReadTokens, 12500);
+  assert.equal(resultTokenUsage.lastRoundCacheCreationTokens, 0);
+  assert.equal(resultTokenUsage.roundCount, 2);
+  assert.equal(resultTokenUsage.turnInputTokens, 700);
+  assert.equal(resultTokenUsage.turnCacheCreationTokens, 12000);
+  assert.equal(resultTokenUsage.turnInFlight, false);
+
+  // 3b. Single-step turn on third-party Gemini relay (message_start had 0 cache, message_delta/result has real cache):
+  //     roundCount === 1 MUST prefer authoritative result.usage over stale message_start snapshot!
+  const relaySingle = {};
+  cacheNorm.recordClaudeAssistantStepUsage(relaySingle, { inputTokens: 24266, cacheCreationTokens: 0, cacheReadTokens: 0 }, 'msg_g1');
+  const relaySingleState = cacheNorm.consumeClaudeTurnUsageState(relaySingle);
+  const relaySingleResult = cacheNorm.buildClaudeResultTokenUsage(
+    { inputTokens: 14493, outputTokens: 71, cacheCreationTokens: 0, cacheReadTokens: 9131, totalInputTokens: 23624 },
+    { inputTokens: 14493, outputTokens: 71, cacheCreationTokens: 0, cacheReadTokens: 9131 },
+    relaySingleState.lastRound,
+    relaySingleState.inFlightTurn,
+  );
+  assert.equal(relaySingleResult.lastRoundInputTokens, 14493);
+  assert.equal(relaySingleResult.lastRoundCacheReadTokens, 9131);
+  assert.equal(relaySingleResult.roundCount, 1);
+  assert.equal(relaySingleResult.lastRoundTelemetryIncomplete, undefined);
+
+  // 3c. Multi-step turn on deferred-cache relay (assistant steps had 0 cache, result.usage has 9131 cache):
+  //     MUST omit stale lastRoundCacheReadTokens=0 and flag lastRoundTelemetryIncomplete=true
+  const relayMulti = {};
+  cacheNorm.recordClaudeAssistantStepUsage(relayMulti, { inputTokens: 23708, cacheCreationTokens: 0, cacheReadTokens: 0 }, 'msg_m1');
+  cacheNorm.recordClaudeAssistantStepUsage(relayMulti, { inputTokens: 24216, cacheCreationTokens: 0, cacheReadTokens: 0 }, 'msg_m2');
+  const relayMultiState = cacheNorm.consumeClaudeTurnUsageState(relayMulti);
+  const relayMultiResult = cacheNorm.buildClaudeResultTokenUsage(
+    { inputTokens: 37489, outputTokens: 206, cacheCreationTokens: 0, cacheReadTokens: 9131, totalInputTokens: 46620 },
+    { inputTokens: 37489, outputTokens: 206, cacheCreationTokens: 0, cacheReadTokens: 9131 },
+    relayMultiState.lastRound,
+    relayMultiState.inFlightTurn,
+  );
+  assert.equal(relayMultiResult.lastRoundInputTokens, undefined);
+  assert.equal(relayMultiResult.lastRoundCacheReadTokens, undefined);
+  assert.equal(relayMultiResult.lastRoundTelemetryIncomplete, true);
+  assert.equal(relayMultiResult.turnInputTokens, 37489);
+  assert.equal(relayMultiResult.turnCacheReadTokens, 9131);
+
+  // 4. preserveLifetimeUsageInMergedContext protects metadata.lifetimeUsage across shallow context-update merges
+  const prevCtx = {
+    currentTokens: 20000,
+    metadata: { lifetimeUsage: { inputTokens: 8000, outputTokens: 1200, cacheReadTokens: 42000, cacheCreationTokens: 0 } },
+  };
+  const merged = cacheNorm.preserveLifetimeUsageInMergedContext(
+    prevCtx,
+    { currentTokens: 25000, metadata: { usageMode: 'live_context', tokenUsage: { lastRoundInputTokens: 1000 } } },
+    { inputTokens: 9000, outputTokens: 1500, cacheReadTokens: 66000, cacheCreationTokens: 0 },
+  );
+  assert.deepEqual(merged.metadata.lifetimeUsage, {
+    inputTokens: 9000,
+    outputTokens: 1500,
+    cacheReadTokens: 66000,
+    cacheCreationTokens: 0,
+  });
+});
+
+test('main process uses transparent 40px titleBarOverlay across all windows and theme updates', () => {
+  const mainCode = fs.readFileSync(path.join(root, 'src/main/index.js'), 'utf8');
+  for (const marker of [
+    '/* shine-be-v2-transparent-tbo-main */',
+    '/* shine-be-v2-transparent-tbo-theme */',
+    '/* shine-be-v2-transparent-tbo-browser */',
+    '/* shine-be-v2-transparent-tbo-proto */',
+    '/* shine-be-v2-transparent-tbo-popout */',
+    '/* shine-be-v2-transparent-tbo-subwin */',
+    '/* shine-be-v2-transparent-tbo-mission */',
+  ]) {
+    assert.ok(mainCode.includes(marker), `missing marker ${marker}`);
+  }
+  assert.equal(
+    mainCode.includes("'titleBarOverlay':{'color':\"#FFFFFF\""),
+    false,
+    'no BrowserWindow should keep an opaque #FFFFFF titleBarOverlay',
+  );
+  assert.equal(
+    mainCode.includes("const a0f={'color':a0d['colors']['bg'][\"primary\"]"),
+    false,
+    'theme:update-title-bar must not paint opaque bg.primary over dimmed modal backdrops',
+  );
+});
+
+test('openai-retry-bridge emits periodic heartbeats, surfaces retry state via recoveryController, and cleans up on completion/abort', async () => {
+  const retryBridge = require('../src/main/extensions/openai-retry-bridge.cjs');
+  const { createRecoveryController } = require('../src/main/extensions/transient-stream-recovery.cjs');
+
+  assert.equal(retryBridge.classifyApiClientRetryError(new Error('Request timed out')).code, 'timeout');
+  assert.equal(retryBridge.classifyApiClientRetryError({ statusCode: 429, message: 'Too many requests' }).code, '429');
+  assert.equal(retryBridge.classifyApiClientRetryError({ statusCode: 504, message: 'Gateway Timeout' }).zhReason, '上游网关超时');
+
+  const recovery = createRecoveryController();
+  const events = [];
+  const adapter = { emitEvent: (sid, ev) => events.push({ sid, ev }) };
+  let tickFn = null;
+  let cleared = false;
+
+  const result = await retryBridge.runWithOpenAiRequestTracking({
+    sessionId: 'sess-oai-1',
+    adapter,
+    recoveryController: recovery,
+    heartbeatIntervalMs: 30000,
+    setInterval: (fn) => { tickFn = fn; return { unref() {} }; },
+    clearInterval: () => { cleared = true; },
+  }, async () => {
+    // Periodic heartbeat keeps frontend recentLive alive during long waits
+    tickFn();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].ev.type, 'heartbeat');
+
+    // Simulated ApiClient zV() retry notifies recoveryController + emits retry heartbeat
+    const notified = retryBridge.notifyApiClientRetry({
+      attempt: 1,
+      maxRetries: 3,
+      delayMs: 1000,
+      error: new Error('Request timed out'),
+    });
+    assert.equal(notified, true);
+    const snap = recovery.snapshot('sess-oai-1');
+    assert.equal(snap.active, true);
+    assert.equal(snap.mode, 'retry');
+    assert.equal(snap.attempt, 1);
+    assert.equal(snap.maxAttempts, 3);
+    assert.equal(snap.zhReason, '上游 API 响应超时');
+    assert.equal(events.length, 2);
+    assert.match(events[1].ev.data.statusDescription, /重试 \(1\/3\)/);
+
+    // First streamed progress clears retry banner while request is still open
+    recovery.markProgress('sess-oai-1');
+    assert.equal(recovery.snapshot('sess-oai-1').active, false);
+
+    // Second retry before final completion is also cleaned up in finally
+    retryBridge.notifyApiClientRetry({ attempt: 2, maxRetries: 3, delayMs: 2000, error: { statusCode: 502, message: 'Bad Gateway' } });
+    assert.equal(recovery.snapshot('sess-oai-1').attempt, 2);
+    return 'ok';
+  });
+
+  assert.equal(result, 'ok');
+  assert.equal(cleared, true);
+  assert.equal(recovery.snapshot('sess-oai-1').active, false, 'in-flight retry banner must clear when request settles');
+
+  // Verify all backend hooks are applied to main/index.js
+  const mainCode = fs.readFileSync(path.join(root, 'src/main/index.js'), 'utf8');
+  for (const marker of [
+    '/* shine-be-v2-zv-retry-notify */',
+    '/* shine-be-v2-oai-req-heartbeat */',
+    '/* shine-be-v2-oai-mark-progress */',
+    '/* shine-be-v2-oai-send-reset-rec */',
+    '/* shine-be-v2-oai-abort-cancel-rec */',
+    '/* shine-be-v2-capture-surface-fix */',
+  ]) {
+    assert.ok(mainCode.includes(marker), `missing marker ${marker}`);
   }
 });

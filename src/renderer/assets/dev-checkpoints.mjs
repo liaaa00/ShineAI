@@ -241,13 +241,17 @@ export function createShadowCheckpointsUI({ reactExports, jsxRuntimeExports, use
       setPopoverPos({ left, top, width });
     }, []);
 
-    const refresh = useCallback(async () => {
+    const refresh = useCallback(async (detailed = false) => {
       if (!api || !workingDirectory) {
         setCheckpoints([]);
         return;
       }
       try {
-        const res = await api.list({ sessionId: selectedSessionId || '', workspaceRoot: workingDirectory });
+        const res = await api.list({
+          sessionId: selectedSessionId || '',
+          workspaceRoot: workingDirectory,
+          includeFileDetails: Boolean(detailed),
+        });
         if (res?.ok && Array.isArray(res.checkpoints)) {
           setCheckpoints(res.checkpoints);
         }
@@ -261,7 +265,7 @@ export function createShadowCheckpointsUI({ reactExports, jsxRuntimeExports, use
       setFeedback(null);
       setFilterKind('all');
       setDisplayLimit(30);
-      void refresh();
+      void refresh(false);
     }, [refresh]);
 
     useEffect(() => {
@@ -269,9 +273,9 @@ export function createShadowCheckpointsUI({ reactExports, jsxRuntimeExports, use
       return api.onUpdated((payload) => {
         if (!workingDirectory) return;
         if (payload?.sessionId && selectedSessionId && payload.sessionId !== selectedSessionId) return;
-        void refresh();
+        void refresh(open);
       });
-    }, [api, selectedSessionId, workingDirectory, refresh]);
+    }, [api, selectedSessionId, workingDirectory, refresh, open]);
 
     useEffect(() => {
       if (!open) return undefined;
@@ -818,7 +822,7 @@ export function createShadowCheckpointsUI({ reactExports, jsxRuntimeExports, use
           onClick: () => {
             const nextOpen = !open;
             setOpen(nextOpen);
-            if (nextOpen) void refresh();
+            if (nextOpen) void refresh(true);
           },
           title: '文件备份：AI 改文件前自动留档，可查看差异、手动命名备份或一键还原（不影响项目原有 Git）',
           className: `shine-ag2-canvas-action ${open ? 'is-active' : ''}`,

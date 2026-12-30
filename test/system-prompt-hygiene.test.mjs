@@ -46,10 +46,17 @@ test('P0 + P1 + P2: compact builders dramatically cut prompt bloat, remove contr
   assert.ok(mainId.length < 1800, `main identity prompt should stay lean (got ${mainId.length})`);
   assert.doesNotMatch(mainId, /### 交接/);
   assert.doesNotMatch(mainId, /bot_send_file/);
-  assert.match(mainId, /视觉|动画|console/);
+  assert.match(mainId, /前端视觉对齐/);
+  assert.match(mainId, /browser_get_diagnostics/);
+  assert.match(mainId, /browser_screenshot/);
+
+  const mainIdEn = hygiene.buildCompactIdentityPrompt({ toolPrefix: '', allowShortFallback: true, language: 'en', isChild: false });
+  assert.match(mainIdEn, /Frontend Visual Alignment/);
+  assert.match(mainIdEn, /browser_screenshot/);
 
   const childId = hygiene.buildCompactIdentityPrompt({ toolPrefix: '', allowShortFallback: true, language: 'zh', isChild: true });
   assert.ok(childId.length < 600, `child identity prompt should stay very lean (got ${childId.length})`);
+  assert.match(childId, /对齐/);
   assert.doesNotMatch(childId, /create_standalone_session/);
 
   const supPrompt = hygiene.buildCompactSupervisorPrompt({ toolPrefix: '', language: 'zh' });

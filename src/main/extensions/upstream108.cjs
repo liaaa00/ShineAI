@@ -288,11 +288,44 @@ function register(deps, bridge) {
     isGlobalEnabled: old.isGlobalEnabled
   });else database.createMcp(mcp);
   installWebLlmState(database, presets, storePath, MCP_ID);
+  const closeIdleConversationTab = (targetUrl) => {
+    const manager = deps.browserWindowManager;
+    if (!manager?.tabs || typeof manager.closeTab !== 'function') return false;
+    if (manager.tabs.size <= 1) return false;
+    const norm = (u) => {
+      try {
+        const parsed = new URL(String(u || ''));
+        return `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, '') || '/'}${parsed.search}`;
+      } catch {
+        return '';
+      }
+    };
+    const want = norm(targetUrl);
+    if (!want) return false;
+    const tabCal = require('./web-llm-calibration.cjs');
+    for (const [tabId, entry] of manager.tabs.entries()) {
+      if (tabId === manager.activeTabId) continue;
+      if (tabCal.activeWebLlmTabIds.has(String(tabId))) continue;
+      const wc = entry?.view?.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      const curUrl = wc.getURL?.() || entry?.info?.url || '';
+      if (norm(curUrl) === want) {
+        try {
+          manager.closeTab(tabId);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    }
+    return false;
+  };
   activeWebLlmRuntime = {
     storePath,
     portFile,
     ensurePort,
-    presets
+    presets,
+    closeIdleConversationTab
   };
   syncWebLlmProvider(database, storePath);
   const web = new upstream.WebLlmService({

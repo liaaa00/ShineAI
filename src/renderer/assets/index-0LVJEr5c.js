@@ -23,6 +23,50 @@ function getShineLiveCacheIndicator() {
 }
 /* shine-fe-v2-p1-tool-detail-import */import { createToolDetailUI, formatUnifiedElapsed } from "./dev-tool-detail-format.mjs";
 /* shine-fe-v2-side-ask-import *//* shine-fe-v2-side-ask-scoped-import */import { createSideAskSelectionUI, buildSideAskMessage, buildCurrentSessionSideAskContext, requestSideAskFocus, isSideAskSession, listSideAskSessionsForParent, setSideAskSessionForParent, resolveSecondarySessionForPrimary, getPendingSideAskState, clearPendingSideAskQuote } from "./dev-side-ask.mjs";
+/* shine-fe-v2-unified-preview-import *//* shine-fe-v2-unified-html-preview-import */import { createUnifiedPreviewUI, isUnifiedPreviewKind, isPureUnifiedPreviewPane, dedupeUnifiedPaneTabs, resolveToggleUnifiedPaneAction, notifyUnifiedSurfaceIntent, openHtmlFileInUnifiedPreview } from "./dev-unified-preview.mjs";
+let __shineUnifiedPreviewUI = null;
+function getShineUnifiedPreviewUI() {
+  if (!__shineUnifiedPreviewUI) {
+    __shineUnifiedPreviewUI = createUnifiedPreviewUI({
+      React: reactExports,
+      jsxRuntime: jsxRuntimeExports,
+      useUIStore,
+      useFileTabStore,
+      useFileManagerStore,
+      useSessionStore,
+      FilePane,
+      BrowserPaneHost,
+      FileIcon,
+      ContextMenu: ContextMenu$2,
+      Icons: {
+        PanelRightOpen,
+        Globe,
+        Plus: Plus$1,
+        X: X$1,
+        ChevronsRight,
+        Maximize2,
+        FolderTree,
+        FolderOpen,
+        Copy,
+        SquareX,
+        RefreshCw,
+        ExternalLink,
+        Circle
+      },
+      getBrowserBridge,
+      filterTabsForSession,
+      collectSessionFamilyIds,
+      countOtherSessionTabs,
+      useEmbeddedBrowserSuppression,
+      openInBuiltinBrowser,
+      toPlatformShortcutLabel,
+      getLanguage: () => instance.language,
+      tFileManager: (key, opts) => instance.t(`fileManager:${key}`, opts),
+      tKanban: (key, opts) => instance.t(`kanban:${key}`, opts)
+    });
+  }
+  return __shineUnifiedPreviewUI;
+}
 let __shineSelectionAskComp = null;
 function activateShineSessionsMainPane() {
   ensureSessionsSurfaceVisible();
@@ -68350,6 +68394,8 @@ const useUIStore = create$5((set2, get2) => ({
     });
   },
   openViewBesideMain: (content2, dir = "row") => {
+    /* shine-fe-v2-unified-open-intent */if (content2 === "files") notifyUnifiedSurfaceIntent("file");
+    else if (content2 === "browser") notifyUnifiedSurfaceIntent("browser", { allowBlank: true });
     set2((state2) => {
       if (content2 !== "sessions" && !isHeavySurface(content2)) {
         const holders = listPanes(state2.layoutSpec.root).filter(
@@ -84128,23 +84174,26 @@ function TitleBar() {
           )
         ] }) : /* shine-fe-v2-p0-titlebar-mid *//* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex min-w-0 flex-1 items-center gap-2", style: { WebkitAppRegion: "no-drag" }, children: activeWorkspace === "settings" ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[13px] font-medium text-text-primary", children: isZh ? "设置" : "Settings" }) : null }) }),
         activeWorkspace === "project" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "shine-ag2-title-tools flex items-center gap-1 pr-1.5", style: { WebkitAppRegion: "no-drag" }, children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+          /* shine-fe-v2-unified-titlebar-btn *//* @__PURE__ */ jsxRuntimeExports.jsx("button", {
             type: "button",
             "data-testid": "toggle-preview-pane",
-            "aria-pressed": previewPaneActive,
-            title: isZh ? "预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle Preview pane",
-            onClick: () => toggleRightSurface("files"),
-            className: `shine-ag2-title-tool-btn ${previewPaneActive ? "is-active" : ""}`,
+            "aria-pressed": previewPaneActive || browserPaneActive,
+            title: isZh ? "预览工作台（文件 / 代码 / 网页 / localhost 同栏切换）" : "Toggle unified Preview & Browser workbench",
+            onClick: () => {
+              const ui2 = useUIStore.getState();
+              const curSec = secondaryPane(ui2.layoutSpec);
+              const decision = resolveToggleUnifiedPaneAction({
+                secPane: curSec,
+                secOpen: Boolean(curSec && !isPaneCollapsed(curSec)),
+                activeFileCount: useFileTabStore.getState().tabs.length,
+                activeBrowserCount: 0
+              });
+              if (decision.action === "collapse") ui2.setPaneCollapsed(decision.paneId, true);
+              else if (decision.action === "expand") ui2.setPaneCollapsed(decision.paneId, false);
+              else ui2.openViewBesideMain(decision.kind);
+            },
+            className: `shine-ag2-title-tool-btn ${previewPaneActive || browserPaneActive ? "is-active" : ""}`,
             children: /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 15 })
-          }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
-            type: "button",
-            "data-testid": "toggle-browser-pane",
-            "aria-pressed": browserPaneActive,
-            title: isZh ? "内置浏览器" : "Toggle Browser pane",
-            onClick: () => toggleRightSurface("browser"),
-            className: `shine-ag2-title-tool-btn ${browserPaneActive ? "is-active" : ""}`,
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 15 })
           }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
             type: "button",
@@ -149602,7 +149651,7 @@ function hasSettledFinalAssistant(messages2) {
   for (let i2 = messages2.length - 1; i2 >= 0; i2--) {
     const message2 = messages2[i2];
     if (isStreamingDraftMessage$1(message2)) continue;
-    if (message2.role === "tool_use" || message2.role === "tool_result") continue;
+    /* shine-fe-v2-settled-tool-guard */if (message2.role === "tool_use" || message2.role === "tool_result") return false;
     if (message2.role === "user" || message2.role === "system") return false;
     if (message2.role !== "assistant") return false;
     if (isProcessOnlyAssistantMessage(message2)) continue;
@@ -153021,11 +153070,13 @@ async function openProduct(input2) {
       if (kind2 === "image" && dispatchProductPreview(path2, "image")) {
         return { ok: true };
       }
-      if (isMarkdownPreviewPath(path2) && dispatchProductPreview(path2, "doc")) {
-        return { ok: true };
+      /* shine-fe-v2-product-preview-unified */if (isMarkdownPreviewPath(path2)) {
+        return editorOpener(path2);
       }
-      if (isHtmlPreviewPath(path2) && dispatchProductPreview(path2, "html")) {
-        return { ok: true };
+      if (isHtmlPreviewPath(path2)) {
+        const openedUnified = await openHtmlFileInUnifiedPreview({ filePath: path2, useUIStore, useSessionStore, getBrowserBridge });
+        if (openedUnified) return { ok: true };
+        if (dispatchProductPreview(path2, "html")) return { ok: true };
       }
       return openWithSystemDefault(path2);
     }
@@ -153772,7 +153823,7 @@ const MarkdownRenderer = ({
       children: markdownBlocks.map((blockText, idx) => jsxRuntimeExports.jsx(MemoMarkdownChunk, {
         content: blockText,
         remarkPlugins: remarkPlugins$2,
-        rehypePlugins: idx === lastIdx ? activeRehypePlugins : rehypePlugins$1,
+        /* shine-stream-smooth-md-no-mid-hljs */rehypePlugins: activeRehypePlugins,
         components: markdownComponents2,
         urlTransform: chatImageUrlTransform
       }, idx))
@@ -155938,28 +155989,56 @@ function MessageNavRail({
       return "";
     }
   };
-  /* shine-fe-v2-navrail */reactExports.useEffect(() => {
+  /* shine-fe-v2-navrail *//* shine-fe-v2-navrail-perf */const navTicksKey = ticks2.map((item) => item.id).join("\0");
+  const navTicksRef = reactExports.useRef(ticks2);
+  navTicksRef.current = ticks2;
+  reactExports.useEffect(() => {
     const container = scrollContainerRef?.current;
-    if (!container || ticks2.length < 3) return;
+    if (!container || navTicksRef.current.length < 3) return;
     let rafId = null;
+    let throttleTimer = null;
+    let lastRunAt = 0;
+    const nodeCache = /* @__PURE__ */ new Map();
     const syncActive = () => {
       rafId = null;
+      lastRunAt = Date.now();
+      const liveTicks = navTicksRef.current;
+      if (liveTicks.length < 3) return;
       const cRect = container.getBoundingClientRect();
       const anchorY = cRect.top + cRect.height * 0.35;
       let bestId = null;
       let bestDist = Infinity;
-      for (const item of ticks2) {
-        const el2 = container.querySelector(`[data-message-id="${escapeSelectorValue(item.id)}"]`);
+      for (const item of liveTicks) {
+        let el2 = nodeCache.get(item.id);
+        if (!el2 || !el2.isConnected) {
+          el2 = container.querySelector(`[data-message-id="${escapeSelectorValue(item.id)}"]`);
+          if (el2) nodeCache.set(item.id, el2);
+        }
         if (!el2) continue;
         const dist = Math.abs(el2.getBoundingClientRect().top - anchorY);
         if (dist < bestDist) { bestDist = dist; bestId = item.id; }
       }
       if (bestId) setActiveId((prev) => (prev === bestId ? prev : bestId));
     };
-    const onScroll = () => { if (rafId == null) rafId = requestAnimationFrame(syncActive); };
-    container.addEventListener("scroll", onScroll, { passive: true });
-    return () => { container.removeEventListener("scroll", onScroll); if (rafId != null) cancelAnimationFrame(rafId); };
-  }, [scrollContainerRef, ticks2]);
+    const scheduleSync = () => {
+      if (rafId != null || throttleTimer != null) return;
+      const wait = Math.max(0, 180 - (Date.now() - lastRunAt));
+      if (wait === 0) {
+        rafId = requestAnimationFrame(syncActive);
+      } else {
+        throttleTimer = setTimeout(() => {
+          throttleTimer = null;
+          if (rafId == null) rafId = requestAnimationFrame(syncActive);
+        }, wait);
+      }
+    };
+    container.addEventListener("scroll", scheduleSync, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", scheduleSync);
+      if (throttleTimer != null) clearTimeout(throttleTimer);
+      if (rafId != null) cancelAnimationFrame(rafId);
+    };
+  }, [scrollContainerRef, navTicksKey]);
   if (ticks2.length < 3) return null;
   const currentActiveId = activeId || ticks2[ticks2.length - 1]?.id;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -255164,8 +255243,10 @@ const ConversationView = ({ sessionId, isFocusMode = false, suppressInlineProtot
   }, [turnCollapseData]);
   /* shine-fe-v2-live-ui-react */const LiveStatusUI = reactExports.useMemo(() => createLiveStatusUI({ reactExports, jsxRuntimeExports, deriveTaskProgress }), []);
   const liveFooterState = (() => {
-    const recoveringActive = Boolean(streamRecovery?.active);
-    const liveFooterActive = Boolean((recoveringActive || isStreaming || statusLive || (sessionLive && statusRunning) || status2 === "starting") && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);
+    /* shine-fe-v2-unified-running-truth */const recoveringActive = Boolean(streamRecovery?.active);
+    const manuallyStopped2 = isShineManuallyStopped(sessionId);
+    const runningUnsettled2 = !manuallyStopped2 && statusRunning && !sessionSettled;
+    const liveFooterActive = Boolean((recoveringActive || (!manuallyStopped2 && (isStreaming || statusLive || runningUnsettled2 || (sessionLive && statusRunning) || status2 === "starting"))) && (recoveringActive || (status2 !== "error" && status2 !== "failed" && status2 !== "stopped" && status2 !== "completed" && status2 !== "interrupted")) && !pendingAskQuestion && !pendingPlanApproval);
     const zh2 = instance.language.startsWith("zh");
     let turnUserTs = 0;
     for (let i2 = displayMessageGroups.length - 1; i2 >= 0; i2--) {
@@ -257162,9 +257243,10 @@ if (backgroundResults.hiddenNotices.has(group2.message?.id)) return elements;
 return elements;
                     })
                   ] }),
-                  /* shine-plan-flow */ (() => {
+                  /* shine-plan-flow *//* shine-fe-v2-plan-auto-hide-done */ (() => {
                     const flowTurn = agentView.last;
                     if (!flowTurn || !flowTurn.steps.length) return null;
+                    if (flowTurn.state !== "live" && flowTurn.done >= flowTurn.steps.length && turnOpenOverrides.get(flowTurn.id) !== true) return null;
                     const flowFoldable = flowTurn.state !== "live" && !!settings3.collapseProcessMessages;
                     if (flowFoldable && !(turnOpenOverrides.get(flowTurn.id) ?? flowTurn.defaultOpen)) return null;
                     return jsxRuntimeExports.jsx("div", { className: "shine-plan-flow", children: jsxRuntimeExports.jsx(AgentUI.Plan, { turn: flowTurn, zh: liveFooterState.zh2 }) });
@@ -266461,12 +266543,13 @@ const MarkdownSaveReviewModal = () => {
 MarkdownSaveReviewModal.displayName = "MarkdownSaveReviewModal";
 const MarkdownSaveReviewModal$1 = React$1.memo(MarkdownSaveReviewModal);
 function FilePane() {
+  /* shine-fe-v2-unified-filepane */const __unifiedHost = getShineUnifiedPreviewUI().useUnifiedPreviewHost();
   const { t: t2 } = useTranslation("fileManager");
   const { tabs: tabs2, activeTabId } = useFileTabStore();
   const mountedTabsRef = reactExports.useRef(/* @__PURE__ */ new Set());
   if (activeTabId) mountedTabsRef.current.add(activeTabId);
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", className: "h-full flex flex-col bg-bg-primary", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx(FileTabs, {}),
+    !__unifiedHost?.hideTabStrip && /* @__PURE__ */ jsxRuntimeExports.jsx(FileTabs, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1 min-h-0 relative", children: tabs2.length === 0 ? (
       /* 空状态：Antigravity 极简文件预览引导 + 一键展开项目文件树 */
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "h-full flex flex-col items-center justify-center gap-2.5 px-6 text-center text-text-muted select-none", children: [
@@ -363011,8 +363094,41 @@ function BrowserPaneHost({ onClose, extraActions } = {}) { /* shine-browser-host
       }
     )
   ] }) : void 0;
+  /* shine-fe-v2-unified-browserhost */const __unifiedHost = getShineUnifiedPreviewUI().useUnifiedPreviewHost();
+  useEmbeddedBrowserSuppression(Boolean(__unifiedHost?.suppressBrowser));
+  reactExports.useEffect(() => {
+    if (__unifiedHost?.scopeMode && __unifiedHost.scopeMode !== tabScopeMode) {
+      setTabScopeMode(__unifiedHost.scopeMode);
+    }
+  }, [__unifiedHost?.scopeMode]);
+  reactExports.useEffect(() => {
+    if (__unifiedHost?.setScopeMode && tabScopeMode !== __unifiedHost.scopeMode) {
+      __unifiedHost.setScopeMode(tabScopeMode);
+    }
+  }, [tabScopeMode]);
+  reactExports.useEffect(() => {
+    __unifiedHost?.reportBrowserHost?.({
+      aiActiveTabIds,
+      canReopenClosed,
+      zoomFactor,
+      canZoom,
+      actions: {
+        createTab,
+        activateTab,
+        closeTab,
+        openUrl,
+        reloadTab,
+        duplicateTab,
+        closeOtherTabs,
+        closeTabsToRight,
+        reopenClosedTab,
+        takeoverTab,
+        resetZoom
+      }
+    });
+  }, [__unifiedHost, aiActiveTabIds, canReopenClosed, zoomFactor, canZoom, createTab, activateTab, closeTab, openUrl, reloadTab, duplicateTab, closeOtherTabs, closeTabsToRight, reopenClosedTab, takeoverTab, resetZoom]);
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { "data-appearance-surface": "shell", "data-shine-browser-pane": "true", className: "flex h-full min-h-0 flex-col bg-bg-primary", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
+    !__unifiedHost?.hideTabStrip && /* @__PURE__ */ jsxRuntimeExports.jsx(
       BrowserTabStrip,
       {
         tabs: tabs2,
@@ -379265,7 +379381,8 @@ function PaneContainer({
     }
   };
   const hasSessionsTab = items.some((item) => item.kind === "sessions");
-  const hideHeaderStrip = /* shine-fe-v2-single-canvas-header */hasSessionsTab && pane2.active === "sessions";
+  /* shine-fe-v2-unified-pane-strip */const isPureUnifiedPane = isPureUnifiedPreviewPane(pane2);
+  const hideHeaderStrip = /* shine-fe-v2-single-canvas-header */(hasSessionsTab && pane2.active === "sessions") || isPureUnifiedPane;
   const handleSessionDragOver = (event2) => {
     if (!isSessionDragData(event2.dataTransfer)) return;
     event2.preventDefault();
@@ -379393,35 +379510,33 @@ function PaneContainer({
             }
           ),
           /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex-1" }),
-          hasSessionsTab && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", {
+          /* shine-fe-v2-unified-pane-toggle */hasSessionsTab && /* @__PURE__ */ jsxRuntimeExports.jsx("div", {
             "data-testid": "session-sidepane-toggles",
             className: "shine-sidepane-toggles mr-1",
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
-                type: "button",
-                "data-testid": "toggle-preview-pane",
-                "aria-pressed": previewPaneActive,
-                title: instance.language?.startsWith("zh") ? "打开或收起右侧本地文件预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle local file Preview pane",
-                onClick: () => toggleRightSurface("files"),
-                className: `shine-sidepane-toggle-btn ${previewPaneActive ? "is-active" : ""}`,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 12.5 }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "预览" : "Preview" })
-                ]
-              }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
-                type: "button",
-                "data-testid": "toggle-browser-pane",
-                "aria-pressed": browserPaneActive,
-                title: instance.language?.startsWith("zh") ? "打开或收起右侧内置浏览器（真实网页 / localhost / 网页大模型 / AI 通道）" : "Toggle built-in Browser pane",
-                onClick: () => toggleRightSurface("browser"),
-                className: `shine-sidepane-toggle-btn ${browserPaneActive ? "is-active" : ""}`,
-                children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 12.5 }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "浏览器" : "Browser" })
-                ]
-              })
-            ]
+            children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+              type: "button",
+              "data-testid": "toggle-preview-pane",
+              "aria-pressed": previewPaneActive || browserPaneActive,
+              title: instance.language?.startsWith("zh") ? "打开或收起右侧统一预览工作台（文件 / 代码 / 网页 / localhost）" : "Toggle unified Preview & Browser workbench",
+              onClick: () => {
+                const ui2 = useUIStore.getState();
+                const curSec = secondaryPane(ui2.layoutSpec);
+                const decision = resolveToggleUnifiedPaneAction({
+                  secPane: curSec,
+                  secOpen: Boolean(curSec && !isPaneCollapsed(curSec)),
+                  activeFileCount: useFileTabStore.getState().tabs.length,
+                  activeBrowserCount: 0
+                });
+                if (decision.action === "collapse") ui2.setPaneCollapsed(decision.paneId, true);
+                else if (decision.action === "expand") ui2.setPaneCollapsed(decision.paneId, false);
+                else ui2.openViewBesideMain(decision.kind);
+              },
+              className: `shine-sidepane-toggle-btn ${previewPaneActive || browserPaneActive ? "is-active" : ""}`,
+              children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 12.5 }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: instance.language?.startsWith("zh") ? "预览" : "Preview" })
+              ]
+            })
           }),
           showCollapse && onToggleCollapse && /* @__PURE__ */ jsxRuntimeExports.jsx(
             "button",
@@ -379474,23 +379589,52 @@ function PaneContainer({
             onDragLeave: handleSessionDragLeave,
             onDrop: handleSessionDrop,
             children: [
-              pane2.tabs.filter((tab2) => LIGHT_SURFACES.includes(tab2.kind) || pane2.active === tab2.kind).map((tab2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "div",
-                {
-                  className: "absolute inset-0 flex flex-col",
-                  style: { display: pane2.active === tab2.kind ? "flex" : "none" },
-                  children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                    SurfaceHost,
+              /* shine-fe-v2-unified-pane-body */(pane2.id !== MAIN_PANE_ID ? dedupeUnifiedPaneTabs(pane2.tabs) : pane2.tabs).filter((tab2) => LIGHT_SURFACES.includes(tab2.kind) || pane2.active === tab2.kind || (tab2.__unifiedPreviewSlot && isUnifiedPreviewKind(pane2.active))).map((tab2) => {
+                if (tab2.__unifiedPreviewSlot) {
+                  const unifiedVisible = isUnifiedPreviewKind(pane2.active);
+                  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "div",
                     {
-                      kind: tab2.kind,
-                      boundSessionId: tab2.kind === "sessions" ? pane2.sessionId : void 0,
-                      unboundFallback: tab2.kind === "sessions" ? sessionsFallback : void 0,
-                      isFocusedPane
-                    }
-                  )
-                },
-                tab2.kind
-              )),
+                      className: "absolute inset-0 flex flex-col",
+                      style: { display: unifiedVisible ? "flex" : "none" },
+                      children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                        getShineUnifiedPreviewUI().UnifiedPreviewWorkbench,
+                        {
+                          paneId: pane2.id,
+                          paneActiveKind: unifiedVisible ? pane2.active : "files",
+                          paneCollapsed: isPaneCollapsed(pane2),
+                          isVisible: unifiedVisible,
+                          showPaneControls: isPureUnifiedPane,
+                          showCollapse,
+                          onToggleCollapse,
+                          showMaximize,
+                          onMaximize,
+                          showClosePane,
+                          onClosePane
+                        }
+                      )
+                    },
+                    "unified-preview"
+                  );
+                }
+                return /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "div",
+                  {
+                    className: "absolute inset-0 flex flex-col",
+                    style: { display: pane2.active === tab2.kind ? "flex" : "none" },
+                    children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      SurfaceHost,
+                      {
+                        kind: tab2.kind,
+                        boundSessionId: tab2.kind === "sessions" ? pane2.sessionId : void 0,
+                        unboundFallback: tab2.kind === "sessions" ? sessionsFallback : void 0,
+                        isFocusedPane
+                      }
+                    )
+                  },
+                  tab2.kind
+                );
+              }),
               hintActive && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pointer-events-none absolute inset-0 z-20", "data-testid": `pane-drop-hint-${pane2.id}`, children: hint2?.type === "split" ? /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "div",
                 {
@@ -379607,7 +379751,7 @@ function SplitView({ node: node2, path: path2, renderNode }) {
         },
         `split-${node2.dir}-${childKey}`
       ) }),
-      collapsedPanes.map((pane2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+      /* shine-fe-v2-hide-unified-collapsed-strip */collapsedPanes.filter((pane2) => !isPureUnifiedPreviewPane(pane2)).map((pane2) => /* @__PURE__ */ jsxRuntimeExports.jsx(
         CollapsedPaneStrip,
         {
           paneId: pane2.id,
@@ -379782,7 +379926,16 @@ function LayoutPanes() {
         ),
         sidebarCollapsed && sidebarSide === "right" && /* @__PURE__ */ jsxRuntimeExports.jsx(SidebarCollapsedControls, { side: "right" })
       ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative min-h-0 flex-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+      /* shine-fe-v2-unified-maximize *//* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative min-h-0 flex-1", children: maximized.paneId !== MAIN_PANE_ID && isUnifiedPreviewKind(maximized.kind) ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+        getShineUnifiedPreviewUI().UnifiedPreviewWorkbench,
+        {
+          paneId: maximized.paneId,
+          paneActiveKind: maximized.kind,
+          paneCollapsed: false,
+          isVisible: true,
+          showPaneControls: false
+        }
+      ) : /* @__PURE__ */ jsxRuntimeExports.jsx(
         SurfaceHost,
         {
           kind: maximized.kind,
@@ -381519,28 +381672,34 @@ function MainPanel() {
         /* @__PURE__ */ jsxRuntimeExports.jsx(getShineCheckpointsControl(), {}),
         /* shine-fe-v2-cache-topbar *//* @__PURE__ */ jsxRuntimeExports.jsx(getShineLiveCacheIndicator(), { language: instance.language, placement: "bottom" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "shine-ag2-canvas-sep", "aria-hidden": true }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
+        /* shine-fe-v2-unified-topbar-btn *//* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
           type: "button",
           "data-testid": "canvas-toggle-preview-pane",
-          "aria-pressed": canvasPreviewActive,
-          title: canvasIsZh ? "打开或收起右侧本地文件预览栏（代码 / 文档 / 图片 / HTML）" : "Toggle local file Preview pane",
-          onClick: () => toggleCanvasRightSurface("files"),
-          className: `shine-ag2-canvas-action ${canvasPreviewActive ? "is-active" : ""}`,
+          "aria-pressed": canvasPreviewActive || canvasBrowserActive,
+          title: canvasIsZh ? "打开或收起右侧统一预览工作台（本地文件 / 代码 / 网页 / localhost 同栏切换）" : "Toggle unified Preview & Browser workbench",
+          onClick: () => {
+            const ui2 = useUIStore.getState();
+            const mainPane = listPanes(ui2.layoutSpec.root).find((p2) => p2.id === MAIN_PANE_ID);
+            if (mainPane && mainPane.tabs.length > 1) {
+              for (const stray of ["files", "browser"]) {
+                if (mainPane.tabs.some((tb) => tb.kind === stray)) ui2.closeSurfaceInPane(MAIN_PANE_ID, stray);
+              }
+            }
+            const curSec = secondaryPane(useUIStore.getState().layoutSpec);
+            const decision = resolveToggleUnifiedPaneAction({
+              secPane: curSec,
+              secOpen: Boolean(curSec && !isPaneCollapsed(curSec)),
+              activeFileCount: useFileTabStore.getState().tabs.length,
+              activeBrowserCount: 0
+            });
+            if (decision.action === "collapse") useUIStore.getState().setPaneCollapsed(decision.paneId, true);
+            else if (decision.action === "expand") useUIStore.getState().setPaneCollapsed(decision.paneId, false);
+            else useUIStore.getState().openViewBesideMain(decision.kind);
+          },
+          className: `shine-ag2-canvas-action ${canvasPreviewActive || canvasBrowserActive ? "is-active" : ""}`,
           children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { size: 13 }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "预览" : "Preview" })
-          ]
-        }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
-          type: "button",
-          "data-testid": "canvas-toggle-browser-pane",
-          "aria-pressed": canvasBrowserActive,
-          title: canvasIsZh ? "打开或收起右侧内置浏览器（真实网页 / localhost / 网页大模型 / AI 通道）" : "Toggle built-in Browser pane",
-          onClick: () => toggleCanvasRightSurface("browser"),
-          className: `shine-ag2-canvas-action ${canvasBrowserActive ? "is-active" : ""}`,
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(Globe, { size: 13 }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: canvasIsZh ? "浏览器" : "Browser" })
           ]
         })
       ] })
@@ -389158,38 +389317,7 @@ function ProjectWorkspace() {
           }
         )
       ] }),
-      !artifactDockNarrow && /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-        !dockCollapsed && /* @__PURE__ */ jsxRuntimeExports.jsx(ResizeHandle, { side: "right", onResize: handleDockResize }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "div",
-          {
-            className: `group h-full overflow-hidden flex-shrink-0 ${transitionClass}`,
-            style: { width: dockCollapsed ? 0 : dockWidth },
-            children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-full relative", style: { width: dockWidth, minWidth: dockWidth }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-              ArtifactDockPanel,
-              {
-                onRequestExpand: expandDock,
-                onCollapse: collapseDock,
-                onTabCountChange: setDockTabCount
-              }
-            ) })
-          }
-        )
-      ] }),
-      !artifactDockNarrow && dockCollapsed && dockTabCount > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        "button",
-        {
-          type: "button",
-          "aria-label": t2("project.expandArtifactPanel"),
-          title: t2("project.expandArtifactPanel"),
-          onClick: expandDock,
-          className: "absolute right-1 top-1/2 z-30 flex h-7 -translate-y-1/2 items-center justify-center gap-1 rounded-full border border-border bg-bg-primary/90 px-2 text-caption text-text-muted shadow-sm backdrop-blur-sm transition-all duration-200 hover:bg-bg-hover hover:text-text-primary",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(PanelRightOpen, { className: "h-3.5 w-3.5" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: dockTabCount })
-          ]
-        }
-      )
+      /* shine-fe-v2-retire-artifact-dock */null
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(DragOverlay, { children: activeDragId ? /* @__PURE__ */ jsxRuntimeExports.jsx(PanelDragOverlayPreview, {}) : null })
   ] });
@@ -398173,10 +398301,14 @@ function ProviderModelSection({
     if (sameModels(next2, existing)) return;
     setRows(next2);
     lastEmittedRef.current = next2;
-    const patch2 = {
+    /* shine-fe-v2-picker-default-sync */const patch2 = {
       availableModels: next2.length > 0 ? next2 : void 0
     };
+    const currentDefault2 = typeof draft.defaultModel === "string" ? draft.defaultModel.trim() : "";
     if (defaultModelEmpty && appended.length > 0) patch2.defaultModel = appended[0];
+    else if (currentDefault2 && pickerModels.includes(currentDefault2) && !next2.includes(currentDefault2)) {
+      patch2.defaultModel = next2.length > 0 ? pickDefaultModel(next2) : void 0;
+    }
     onChange(patch2);
     closePicker();
   };
@@ -399452,7 +399584,8 @@ ${apiBaseUrl}`;
                   poolEnabled,
                   lockModel,
                   onFetchModelsFromPool: poolEnabled ? handleFetchModelsFromPool : void 0
-                }
+                },
+                /* shine-fe-v2-model-sec-key-simple */isCreating ? "__new__" : provider2?.id ?? "__none__"
               )
             ] }) })
           }
@@ -399597,7 +399730,8 @@ ${apiBaseUrl}`;
                   poolEnabled,
                   lockModel,
                   onFetchModelsFromPool: poolEnabled ? handleFetchModelsFromPool : void 0
-                }
+                },
+                /* shine-fe-v2-model-sec-key-full */isCreating ? "__new__" : provider2?.id ?? "__none__"
               ),
               /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pt-1 border-t border-border/30", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
                 ProviderContextSection,

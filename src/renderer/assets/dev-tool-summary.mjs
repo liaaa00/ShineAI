@@ -20,6 +20,7 @@ const TOOL_SPECS = [
   { aliases: ['codebase_search', 'CodebaseSearch', 'RAG_search'], category: 'codebase_search', group: 'search', action: '检索代码库', noObject: '检索代码库', fields: ['query'] },
   { aliases: ['read_lints', 'read-lints', 'LSP'], category: 'diagnostics', group: 'diagnostics', action: '检查诊断', noObject: '检查代码诊断', fields: ['paths', 'target'] },
   { aliases: ['execute_command', 'Bash', 'BashOutput', 'KillShell', 'PowerShell', 'execute', 'run_command', 'run_terminal_cmd', 'run_shell_command', 'shell', 'exec_command', 'commandExecution', 'localShellCall', 'local_shell_call', 'TerminalExecutor'], category: 'command', group: 'command', action: '运行命令', noObject: '运行命令', fields: [] },
+  { aliases: ['run_guarded_sequence', 'RunGuardedSequence', 'guarded_sequence'], category: 'guarded_sequence', group: 'command', action: '按条件连跑', noObject: '按条件连跑步骤', fields: [] },
   { aliases: ['web_search', 'WebSearch', 'websearch', 'web-search'], category: 'web_search', group: 'research', action: '搜索资料', noObject: '搜索网络资料', fields: ['query'] },
   { aliases: ['web_fetch', 'WebFetch', 'webfetch', 'web-fetch', 'fetch_url'], category: 'web_fetch', group: 'research', action: '读取网页', noObject: '读取网页内容', fields: ['title', 'url'] },
   { aliases: ['todo_write', 'TodoWrite', 'todo-write', 'todowrite', 'todoread', 'update_plan', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'], category: 'todo', group: 'plan', action: '整理任务计划', noObject: '整理任务计划', fields: [] },

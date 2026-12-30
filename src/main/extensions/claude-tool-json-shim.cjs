@@ -33,8 +33,13 @@ class AnthropicToolJsonSseRepairer {
   constructor(options = {}) {
     this.indexOffset = 0;
     this.blocks = new Map(); // origIndex -> block state
+    this.sawMessageStop = false;
     this.onRepair = typeof options.onRepair === 'function' ? options.onRepair : null;
     this.onUnrepairable = typeof options.onUnrepairable === 'function' ? options.onUnrepairable : null;
+  }
+
+  hasCompletedMessage() {
+    return this.sawMessageStop && !this.hasOpenBufferedToolBlock();
   }
 
   _outIndex(origIndex) {
@@ -274,6 +279,7 @@ class AnthropicToolJsonSseRepairer {
 
     if (type === 'message_delta' || type === 'message_stop') {
       const prefix = this.flushOpenBlocks();
+      if (type === 'message_stop') this.sawMessageStop = true;
       return prefix + this._formatEvent(eventName || type, payload);
     }
 

@@ -137,6 +137,14 @@ export function patchDirectoryAccessMain(source) {
     'ClaudeSdkAdapter append directoryAccessMode hint to systemPrompt'
   );
 
+  next = replaceOnce(
+    next,
+    `/* shine-dir-access-claude-sp */this["applySystemPromptToOptions"](a0j,require("./extensions/directory-access.cjs").appendDirectoryAccessToSystemPrompt(a03["systemPrompt"],{directoryAccessMode:a03["directoryAccessMode"]})),`,
+    `/* shine-dir-access-claude-sp *//* shine-dir-access-claude-sp-preset */this["applySystemPromptToOptions"](a0j,require("./extensions/directory-access.cjs").appendDirectoryAccessToSystemPrompt(a03["systemPrompt"],{directoryAccessMode:a03["directoryAccessMode"],adapterType:"claude-sdk"})),`,
+    '/* shine-dir-access-claude-sp-preset */',
+    'ClaudeSdkAdapter preserve claude_code preset when appending directoryAccessMode'
+  );
+
   // 11. SessionManagerV2._createSession: append directoryAccessMode hint for CLI adapters (Codex/Gemini/OpenCode/Kimi)
   next = replaceOnce(
     next,
@@ -144,6 +152,20 @@ export function patchDirectoryAccessMain(source) {
     `/* shine-dir-access-cli-sp */'systemPrompt':("openai-api"===a09["adapterType"]||"web-llm"===a09["adapterType"])?a0r["systemPrompt"]:require("./extensions/directory-access.cjs").appendDirectoryAccessToSystemPrompt(a0r["systemPrompt"],{directoryAccessMode:a03["directoryAccessMode"]}),'mcpConfigPath':a03["mcpConfigPath"],`,
     '/* shine-dir-access-cli-sp */',
     'SessionManagerV2 append directoryAccessMode note for CLI adapters'
+  );
+  next = replaceOnce(
+    next,
+    `/* shine-dir-access-cli-sp */'systemPrompt':("openai-api"===a09["adapterType"]||"web-llm"===a09["adapterType"])?a0r["systemPrompt"]:require("./extensions/directory-access.cjs").appendDirectoryAccessToSystemPrompt(a0r["systemPrompt"],{directoryAccessMode:a03["directoryAccessMode"]}),'mcpConfigPath':a03["mcpConfigPath"],`,
+    `/* shine-dir-access-cli-sp *//* shine-dir-access-cli-sp-preset */'systemPrompt':("openai-api"===a09["adapterType"]||"web-llm"===a09["adapterType"])?a0r["systemPrompt"]:require("./extensions/directory-access.cjs").appendDirectoryAccessToSystemPrompt(a0r["systemPrompt"],{directoryAccessMode:a03["directoryAccessMode"],adapterType:a09["adapterType"]}),'mcpConfigPath':a03["mcpConfigPath"],`,
+    '/* shine-dir-access-cli-sp-preset */',
+    'SessionManagerV2 forward adapterType when appending directoryAccessMode'
+  );
+  next = replaceOnce(
+    next,
+    `/* shine-dir-access-cli-sp *//* shine-dir-access-cli-sp-preset */'systemPrompt':("openai-api"===a09["adapterType"]||"web-llm"===a09["adapterType"])?a0r["systemPrompt"]:require("./extensions/directory-access.cjs").appendDirectoryAccessToSystemPrompt(a0r["systemPrompt"],{directoryAccessMode:a03["directoryAccessMode"],adapterType:a09["adapterType"]}),'mcpConfigPath':a03["mcpConfigPath"],`,
+    `/* shine-dir-access-cli-sp *//* shine-dir-access-cli-sp-preset *//* shine-dir-access-cli-sp-provider */'systemPrompt':("openai-api"===a09["adapterType"]||"web-llm"===a09["adapterType"])?a0r["systemPrompt"]:require("./extensions/directory-access.cjs").appendDirectoryAccessToSystemPrompt(a0r["systemPrompt"],{directoryAccessMode:a03["directoryAccessMode"],adapterType:a09["adapterType"],providerId:a09["id"]}),'mcpConfigPath':a03["mcpConfigPath"],`,
+    '/* shine-dir-access-cli-sp-provider */',
+    'SessionManagerV2 forward providerId so built-in claude-code preserves claude_code preset'
   );
 
   // 12. SessionManagerV2.updateSessionDirectoryAccessMode: honest effectiveImmediately / requiresRestart reporting

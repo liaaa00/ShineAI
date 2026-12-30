@@ -18,6 +18,7 @@ const M_FLUSH_CLEAR2 = '/* shine-stream-smooth-clear2 */';
 const M_FLUSH_SCHED = '/* shine-stream-smooth-sched */';
 const M_MD_MEMO = '/* shine-stream-smooth-md-memo */';
 const M_MD_BODY = '/* shine-stream-smooth-md-body */';
+const M_MD_NO_MID_HLJS = '/* shine-stream-smooth-md-no-mid-hljs */';
 
 function replaceUnique(source, from, to, marker, label) {
   if (source.includes(marker)) return { source, changed: false };
@@ -81,6 +82,13 @@ export function patchStreamSmoothRenderer(source) {
       `  ${M_MD_BODY}const markdownBlocks = reactExports.useMemo(() => splitMarkdownBlocks(normalizedContent), [normalizedContent]);\n  const markdownBody = reactExports.useMemo(() => {\n    const lastIdx = markdownBlocks.length - 1;\n    return jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, {\n      children: markdownBlocks.map((blockText, idx) => jsxRuntimeExports.jsx(MemoMarkdownChunk, {\n        content: blockText,\n        remarkPlugins: remarkPlugins$2,\n        rehypePlugins: idx === lastIdx ? activeRehypePlugins : rehypePlugins$1,\n        components: markdownComponents2,\n        urlTransform: chatImageUrlTransform\n      }, idx))\n    });\n  }, [markdownBlocks, markdownComponents2, activeRehypePlugins]);`,
       M_MD_BODY,
       'MarkdownRenderer block-level memoization',
+    ],
+    // 8. Never run synchronous rehype-highlight on sealed prefix chunks while streaming long content
+    [
+      '        rehypePlugins: idx === lastIdx ? activeRehypePlugins : rehypePlugins$1,',
+      `        ${M_MD_NO_MID_HLJS}rehypePlugins: activeRehypePlugins,`,
+      M_MD_NO_MID_HLJS,
+      'Keep activeRehypePlugins across all chunks during streaming to avoid mid-stream highlight.js jank',
     ],
   ];
 

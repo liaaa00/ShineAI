@@ -124,6 +124,22 @@ export function patchHarnessV4Main(source) {
       '/* shine-v4-adopt-draft-mode */',
       'startSession adopts pending Draft composer mode for new sessions',
     ],
+    // 3c. Pass adapterType to buildAdaptiveHarnessAugmentation so claude-sdk stays lean & cache-warm
+    //     (never injecting OpenAI Hashline read_file rules or duplicated CLAUDE.md, and preserving preset)
+    [
+      'const __augS=require("./extensions/prompt-architecture.cjs").buildAdaptiveHarnessAugmentation({modelId:a03["model"]||a09?.["defaultModel"]||\'\',providerId:a09?.["id"]||\'\',language:Vi(),agentMode:require("./extensions/agent-modes.cjs").getSessionAgentMode(a0d["id"]),sessionId:a0d["id"],workspaceRoot:a03["workingDirectory"]||\'\',queryText:a03["initialPrompt"]||\'\',isChild:!!a0d["config"]?.["parentSessionId"]});if(__augS.text){if(void 0x0===a0y["systemPrompt"])a0y["systemPrompt"]=__augS.text;else if("string"===typeof a0y["systemPrompt"])a0y["systemPrompt"]["includes"]("<engineering_judgment>")||(a0y["systemPrompt"]=a0y["systemPrompt"]+"\\n\\n"+__augS.text);else{const __curApp=a0y["systemPrompt"]["append"]||\'\';if(!__curApp["includes"]("<engineering_judgment>"))a0y["systemPrompt"]={...a0y["systemPrompt"],append:(__curApp?__curApp+"\\n\\n":\'\')+__augS.text};}}',
+      '/* shine-v4-session-prompt-adapter */const __augS=require("./extensions/prompt-architecture.cjs").buildAdaptiveHarnessAugmentation({modelId:a03["model"]||a09?.["defaultModel"]||\'\',providerId:a09?.["id"]||\'\',adapterType:a09?.["adapterType"]||\'\',language:Vi(),agentMode:require("./extensions/agent-modes.cjs").getSessionAgentMode(a0d["id"]),sessionId:a0d["id"],workspaceRoot:a03["workingDirectory"]||\'\',queryText:a03["initialPrompt"]||\'\',isChild:!!a0d["config"]?.["parentSessionId"]});if(__augS.text){if(void 0x0===a0y["systemPrompt"])a0y["systemPrompt"]="claude-sdk"===a09?.["adapterType"]?{type:"preset",preset:"claude_code",append:__augS.text}:__augS.text;else if("string"===typeof a0y["systemPrompt"])a0y["systemPrompt"]["includes"]("<engineering_judgment>")||(a0y["systemPrompt"]=a0y["systemPrompt"]+"\\n\\n"+__augS.text);else{const __curApp=a0y["systemPrompt"]["append"]||\'\';if(!__curApp["includes"](__augS.text))a0y["systemPrompt"]={...a0y["systemPrompt"],append:(__curApp?__curApp+"\\n\\n":\'\')+__augS.text};}}',
+      '/* shine-v4-session-prompt-adapter */',
+      'startSession forwards adapterType and preserves claude_code preset in adaptive augmentation',
+    ],
+    // 3d. Built-in `claude-code` provider has DB `adapter_type = NULL` (`a09.adapterType === undefined`);
+    //     recognize `a09.id === "claude-code"` alongside `a09.adapterType === "claude-sdk"` so preset is never wiped.
+    [
+      'if(void 0x0===a0y["systemPrompt"])a0y["systemPrompt"]="claude-sdk"===a09?.["adapterType"]?{type:"preset",preset:"claude_code",append:__augS.text}:__augS.text;',
+      '/* shine-v4-session-prompt-claude-id */if(void 0x0===a0y["systemPrompt"])a0y["systemPrompt"]=("claude-sdk"===a09?.["adapterType"]||"claude-code"===a09?.["id"])?{type:"preset",preset:"claude_code",append:__augS.text}:__augS.text;',
+      '/* shine-v4-session-prompt-claude-id */',
+      'startSession preserves claude_code preset for built-in claude-code provider when adapterType is undefined',
+    ],
   ];
 
   for (const [from, to, marker, label] of patches) {

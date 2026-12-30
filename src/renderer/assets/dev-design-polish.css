@@ -3993,3 +3993,193 @@ html.theme-dark .shine-selection-pill {
 [data-shine-desktop]:has(.shine-ag2-canvas-tabs) .shine-sidepane-toggles {
   display: none !important;
 }
+
+/* ============================================================================
+ * Antigravity-Style Unified Preview & Browser Workbench
+ * ============================================================================ */
+.shine-unified-workbench {
+  border-left: 1px solid var(--shine-border-hairline, var(--color-border));
+}
+
+/* Deduplicate pre-existing double "交给 AI" control in BrowserPaneHost toolbar */
+[data-shine-browser-toolbar="true"] > [data-shine-browser-ai-send="true"] {
+  display: none !important;
+}
+
+[data-shine-browser-form="true"] input:focus,
+[data-shine-browser-form="true"] input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.shine-unified-tabbar {
+  background-color: var(--shine-bg-canvas, var(--color-bg-primary));
+  border-bottom-color: var(--shine-border-hairline, var(--color-border));
+}
+
+.shine-unified-tabs-scroll {
+  scrollbar-width: none;
+}
+
+.shine-unified-tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.shine-unified-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 72px;
+  max-width: 184px;
+  padding: 0 7px 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.shine-unified-tab:hover {
+  background-color: var(--shine-bg-hover, rgba(128, 128, 128, 0.08));
+  color: var(--color-text-primary);
+}
+
+.shine-unified-tab.is-active {
+  background-color: var(--shine-bg-active-row, var(--color-bg-secondary));
+  border-color: var(--shine-border-hairline, rgba(128, 128, 128, 0.14));
+  color: var(--color-text-primary);
+  font-weight: 540;
+}
+
+.shine-unified-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--color-text-muted);
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease;
+}
+
+.shine-unified-tab:hover .shine-unified-tab-close,
+.shine-unified-tab.is-active .shine-unified-tab-close,
+.shine-unified-tab-close:focus-visible {
+  opacity: 0.78;
+}
+
+.shine-unified-tab-close:hover {
+  opacity: 1 !important;
+  background-color: var(--shine-bg-hover, rgba(128, 128, 128, 0.14));
+  color: var(--color-text-primary);
+}
+
+.shine-unified-tab:hover .shine-unified-dirty-dot {
+  display: none;
+}
+
+.shine-unified-ai-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: #8b5cf6;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.22);
+}
+
+.shine-unified-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.shine-unified-icon-btn:hover {
+  background-color: var(--shine-bg-hover, rgba(128, 128, 128, 0.1));
+  color: var(--color-text-primary);
+}
+
+.shine-unified-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--shine-border-hairline, var(--color-border));
+  background-color: var(--shine-bg-muted, var(--color-bg-secondary));
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 520;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.shine-unified-pill-btn:hover,
+.shine-unified-pill-btn.is-active {
+  background-color: var(--shine-bg-active-row, var(--color-bg-hover));
+  border-color: var(--shine-border-subtle, var(--color-border));
+  color: var(--color-text-primary);
+}
+
+.shine-unified-empty-urlform {
+  border-radius: 999px;
+  border: 1px solid var(--shine-border-subtle, var(--color-border));
+  background-color: var(--shine-bg-muted, var(--color-bg-secondary));
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.shine-unified-empty-urlform:focus-within {
+  background-color: var(--shine-bg-surface, var(--color-bg-primary));
+  border-color: var(--shine-border-composer, var(--color-border));
+  box-shadow: 0 0 0 2px var(--shine-accent-soft, rgba(59, 130, 246, 0.14));
+}
+
+.shine-unified-empty-go {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background-color: var(--shine-cta-bg, var(--color-text-primary));
+  color: var(--shine-cta-fg, var(--color-bg-primary));
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.shine-unified-empty-go:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.shine-unified-empty-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--shine-border-subtle, var(--color-border));
+  background-color: var(--shine-bg-muted, var(--color-bg-secondary));
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.shine-unified-empty-secondary:hover {
+  background-color: var(--shine-bg-hover, var(--color-bg-hover));
+  border-color: var(--shine-border-composer, var(--color-border));
+}

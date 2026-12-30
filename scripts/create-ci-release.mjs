@@ -11,8 +11,10 @@ fs.mkdirSync('artifacts', { recursive: true });
 const notes = `ShineAI ${date} 桌面体验版。内部兼容版本 ${version}，源码提交：${commit}。
 
 本次更新（${version}）：
-- 国内免翻墙自动更新镜像：Windows 安装版更新器默认优先连接国内更新镜像检测新版本并支持 HTTP Range 断点续传下载，采用 Ed25519 签名清单 + SHA-256 双重防篡改校验，镜像异常时自动无缝回退 GitHub Releases；升级至 1.0.19 后，后续版本在国内无需代理即可完成检查与后台静默更新。
-- 包含 1.0.18 重要修复与 1.0.17 全套升级：彻底修复 Claude Code 工具报错导致的 Assignment to constant variable. 崩溃（并新增全库 AST 防回归检查），包含端到端加密手机远程控制、目录访问权限三档全链路修复、原生视频/音频多模态附件支持与 Harness v4 能力升级。
+- 修复 Claude Code / OpenAI-API 断流与卡死隐患：修复 Claude Code 遇到上游 502 等瞬态错误自动续接时，因二次错误覆盖版本号导致看门狗失效、CLI 死流被误吞或写入僵尸队列而卡死在「正在自动续接 (1/3)」的问题；新增实时 stream_event 进展检测；同时为 OpenAI-API 补齐长等待 30s 心跳、实时重试状态横幅与运行中不误显「本轮已结束」修复。
+- 预览与内置浏览器合一 + 智能免打扰体验升级：合并右侧预览面板与内置浏览器，清理多余侧边浮标与窄条，已完成任务进度卡自动收起；修复 Windows 下隐藏/收起标签页离线截屏无显示面失败的问题；新增浏览器标签页智能免打扰策略（空白页、localhost、file://、shineai-html:// 本地预览自动放行，外部已登录网页仍受保护且不抢占标签，修复 browser_new_tab 误抓自身外壳窗口，并区分用户页与跨会话报错文案）；升级全局内置前端视觉对齐与实测核验规范（统一布局/坐标锚点对齐、防重叠溢出版式约束与真实诊断/截屏闭环）。
+- 性能、缓存统计与长会话稳定性升级：新增确定性条件连跑工具（run_guarded_sequence / RunGuardedSequence，支持 OpenAI-API 与网页大模型在字面量参数和确定性守卫下减少多余往返并保持完整权限护栏）；修正 Claude / Codex / OpenAI-API 实时缓存命中率与累计统计（运行中不再误闪 0%）；升级网页大模型长会话自动摘要换页续接；修复 Windows 40px 透明标题栏遮罩在弹窗暗化层下漏白块及模型选择器取消默认模型不同步的问题。
+- 延续 1.0.19 国内免翻墙自动更新镜像（Ed25519 签名清单 + SHA-256 校验 + Range 断点续传，异常自动回退 GitHub Releases）。
 
 安装文件：Windows x64 安装程序；Mac M 系列 DMG / ZIP；Mac Intel ZIP。Mac 解压或打开 DMG 后，将 ShineAI.app 移至“应用程序”。
 

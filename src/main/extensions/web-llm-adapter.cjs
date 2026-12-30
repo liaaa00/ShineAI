@@ -8,6 +8,7 @@ const webTools = require('./web-llm-tools.cjs');
 const { createDialogApprovals } = require('./web-llm-approval.cjs');
 const { sanitizeWebLlmSystemPrompt } = require('./system-prompt-hygiene.cjs');
 const webControls = require('./web-llm-controls.cjs');
+const longSession = require('./web-llm-long-session.cjs');
 
 const MAX_TOOL_ROUNDS = 25;
 let activeAdapterInstance = null;
@@ -125,8 +126,70 @@ class WebLlmAdapter extends EventEmitter {
   pushMessage(session, message) {
     session.lastActivityAt = Date.now();
     session.messages.push(message);
+    longSession.trimMessageWindow(session.messages);
     this.emit('conversation-message', session.id, message);
     return message;
+  }
+
+  loadHistoryForSummary(session) {
+    const mem = Array.isArray(session?.messages) ? session.messages : [];
+    let dbRows = [];
+    if (mem.length < 4 && this.database && typeof this.database.getConversationMessages === 'function') {
+      try {
+        const fetched = this.database.getConversationMessages(session.id, 120);
+        if (Array.isArray(fetched)) dbRows = fetched;
+      } catch {
+        dbRows = [];
+      }
+    }
+    if (dbRows.length === 0) return mem;
+    if (mem.length === 0) return dbRows;
+    const seenIds = new Set(dbRows.map((m) => m?.id).filter(Boolean));
+    const merged = [...dbRows];
+    for (const m of mem) {
+      if (!m?.id || !seenIds.has(m.id)) merged.push(m);
+    }
+    return merged;
+  }
+
+  resetWebConversationTracking(session) {
+    session.conversationUrl = undefined;
+    session.systemPromptSent = false;
+    session.resumedConversation = false;
+    session.webTurnCount = 0;
+    session.webCharsSent = 0;
+    session.lastProtocolReinforcedTurn = 0;
+    session.charsSinceLastReinforce = 0;
+    session.needsProtocolReminder = false;
+    session.appliedWebControlKey = '';
+  }
+
+  retireOldConversationTab(runtime, oldUrl) {
+    if (!oldUrl || typeof runtime?.closeIdleConversationTab !== 'function') return false;
+    try {
+      return Boolean(runtime.closeIdleConversationTab(oldUrl));
+    } catch {
+      return false;
+    }
+  }
+
+  async performSilentSelfSummary({ presets, site, port, storePath, conversationUrl, signal }) {
+    if (!conversationUrl || !presets || typeof presets.askSite !== 'function') return null;
+    try {
+      const summaryResult = await presets.askSite(site, {
+        port,
+        storePath,
+        prompt: longSession.buildSelfSummaryPrompt(),
+        conversationUrl,
+        newChat: false,
+        timeoutMs: longSession.SELF_SUMMARY_TIMEOUT_MS,
+        signal,
+      });
+      if (summaryResult?.timedOut) return null;
+      return longSession.validateSelfSummary(summaryResult?.text);
+    } catch {
+      return null;
+    }
   }
 
   emitToolUse(session, call, toolUseId) {
@@ -168,13 +231,40 @@ class WebLlmAdapter extends EventEmitter {
   }
 
   async startSession(sessionId, config = {}) {
+    const initialConversationUrl = /^https?:\/\//i.test(String(config.conversationUrl || ''))
+      ? String(config.conversationUrl)
+      : undefined;
+    const resumed = Boolean(initialConversationUrl && config.__resumedFromPersistence === true);
+    let baselineTurns = 0;
+    let baselineChars = 0;
+    if (resumed && this.database && typeof this.database.getConversationMessages === 'function') {
+      try {
+        const persisted = this.database.getConversationMessages(sessionId, 160);
+        const activities = typeof this.database.getSessionActivities === 'function'
+          ? this.database.getSessionActivities(sessionId, 80)
+          : [];
+        const sinceTimestamp = longSession.findLatestHandoffTimestamp(activities);
+        const est = longSession.estimateSessionUsageFromHistory(persisted, { sinceTimestamp });
+        baselineTurns = est.webTurnCount;
+        baselineChars = est.webCharsSent;
+      } catch {}
+    }
     const session = {
       id: sessionId,
       config: { ...config },
       status: 'waiting_input',
       messages: [],
-      conversationUrl: /^https?:\/\//i.test(String(config.conversationUrl || '')) ? String(config.conversationUrl) : undefined,
-      systemPromptSent: false,
+      conversationUrl: initialConversationUrl,
+      systemPromptSent: resumed,
+      resumedConversation: resumed,
+      webTurnCount: baselineTurns,
+      webCharsSent: baselineChars,
+      lastProtocolReinforcedTurn: 0,
+      charsSinceLastReinforce: 0,
+      needsProtocolReminder: resumed,
+      pendingHandoffSummary: null,
+      pendingHandoffReason: null,
+      pendingHandoffPreviousSite: '',
       webSubModel: config.webSubModel !== undefined ? webControls.normalizeSubModel(config.webSubModel) : undefined,
       webThinkingEffort: config.webThinkingEffort !== undefined ? webControls.normalizeThinkingEffort(config.webThinkingEffort) : undefined,
       appliedWebControlKey: '',
@@ -183,6 +273,7 @@ class WebLlmAdapter extends EventEmitter {
       lastActivityAt: Date.now(),
       activeToolCalls: new Set(),
     };
+    delete session.config.__resumedFromPersistence;
     this.sessions.set(sessionId, session);
 
     if (typeof config.initialPrompt === 'string' && config.initialPrompt.trim()) {
@@ -226,6 +317,7 @@ class WebLlmAdapter extends EventEmitter {
       isDelta: false,
     };
     session.messages.push(userMessage);
+    longSession.trimMessageWindow(session.messages);
     this.emit('conversation-message', sessionId, userMessage);
 
     try {
@@ -254,10 +346,88 @@ class WebLlmAdapter extends EventEmitter {
       const tools = this.buildTools(session, runtime, store);
       const rawSysPrompt = typeof session.config.systemPrompt === 'string' ? session.config.systemPrompt.trim() : '';
       const sysPrompt = sanitizeWebLlmSystemPrompt(rawSysPrompt, session.config);
+      const resultBudget = Math.max(4000, Math.min(60000, Math.floor((site.maxChars || presets.DEFAULT_MAX_CHARS) * 0.4)));
+      const isCurrent = () => this.sessions.has(sessionId) && session.turnGeneration === gen;
+
+      // Proactive auto-handoff before sending a new user turn when the current
+      // browser conversation has reached the site's comfort threshold.
+      let pendingRetiredUrl = null;
+      let handoffSummary = session.pendingHandoffSummary || '';
+      let handoffReason = session.pendingHandoffReason || 'auto_handoff';
+      let handoffPrevSite = session.pendingHandoffPreviousSite || '';
+      session.pendingHandoffSummary = null;
+      session.pendingHandoffReason = null;
+      session.pendingHandoffPreviousSite = '';
+
+      let autoHandoffsThisTurn = 0;
+      const proactiveCheck = !session.config.internal
+        ? longSession.shouldProactiveHandoff({
+          conversationUrl: session.conversationUrl,
+          webTurnCount: session.webTurnCount || 0,
+          webCharsSent: session.webCharsSent || 0,
+          siteId: site.id,
+        })
+        : { needed: false };
+
+      if (proactiveCheck.needed && session.conversationUrl) {
+        autoHandoffsThisTurn += 1;
+        this.emit('event', {
+          sessionId,
+          type: 'activity',
+          timestamp: new Date().toISOString(),
+          data: { detail: `原网页对话较长，正在自动整理进度并切换新页面（${site.name}）...` },
+        });
+        const oldUrl = session.conversationUrl;
+        let summaryText = null;
+        try {
+          const portForSummary = await ensurePort();
+          if (!isCurrent()) return;
+          summaryText = await this.performSilentSelfSummary({
+            presets,
+            site,
+            port: portForSummary,
+            storePath,
+            conversationUrl: oldUrl,
+            signal: controller.signal,
+          });
+        } catch {
+          summaryText = null;
+        }
+        if (!isCurrent()) return;
+        if (!summaryText) {
+          summaryText = longSession.buildLocalDeterministicSummary(this.loadHistoryForSummary(session), {
+            workingDirectory: session.config.workingDirectory,
+            excludeLatestUserText: text,
+          });
+        }
+        pendingRetiredUrl = oldUrl;
+        handoffSummary = summaryText || '';
+        handoffReason = 'auto_handoff';
+        handoffPrevSite = site.name || site.id;
+        this.resetWebConversationTracking(session);
+        this.emit('event', {
+          sessionId,
+          type: 'activity',
+          timestamp: new Date().toISOString(),
+          data: { detail: '已自动开启干净新网页并继承前序进度' },
+        });
+      }
+
+      const buildFirstTurnPrompt = (summary, reason, prevSite) => {
+        const sections = [];
+        if (sysPrompt) sections.push(`[系统指令]\n${sysPrompt}`);
+        if (tools) sections.push(tools.protocolPrompt());
+        const handoffBlock = longSession.formatHandoffSection(summary, {
+          reason,
+          previousSiteName: prevSite,
+        });
+        if (handoffBlock) sections.push(handoffBlock);
+        return sections.length ? `${sections.join('\n\n')}\n\n[用户消息]\n${text}` : text;
+      };
+
       const firstSections = [];
+      let reinforcedThisTurn = false;
       if (!session.systemPromptSent) {
-        if (sysPrompt) firstSections.push(`[系统指令]\n${sysPrompt}`);
-        if (tools) firstSections.push(tools.protocolPrompt());
         session.pendingAccessModeNotice = null;
       } else if (session.pendingAccessModeNotice) {
         const note = require('./directory-access.cjs').buildAdapterDirectoryAccessNote({
@@ -266,11 +436,42 @@ class WebLlmAdapter extends EventEmitter {
         session.pendingAccessModeNotice = null;
         if (note) firstSections.push(`[系统更新]\n${note}`);
       }
-      let prompt = firstSections.length ? `${firstSections.join('\n\n')}\n\n[用户消息]\n${text}` : text;
-      const resultBudget = Math.max(4000, Math.min(60000, Math.floor((site.maxChars || presets.DEFAULT_MAX_CHARS) * 0.4)));
-      const isCurrent = () => this.sessions.has(sessionId) && session.turnGeneration === gen;
+
+      let prompt;
+      if (!session.systemPromptSent) {
+        prompt = buildFirstTurnPrompt(handoffSummary, handoffReason, handoffPrevSite);
+        reinforcedThisTurn = Boolean(tools);
+      } else {
+        prompt = firstSections.length ? `${firstSections.join('\n\n')}\n\n[用户消息]\n${text}` : text;
+        if (longSession.shouldReinforceProtocol({
+          toolsEnabled: Boolean(tools),
+          webTurnCount: session.webTurnCount || 0,
+          lastProtocolReinforcedTurn: session.lastProtocolReinforcedTurn || 0,
+          charsSinceLastReinforce: session.charsSinceLastReinforce || 0,
+          siteMaxChars: site.maxChars || presets.DEFAULT_MAX_CHARS,
+          needsProtocolReminder: Boolean(session.needsProtocolReminder || session.resumedConversation),
+        })) {
+          prompt = `${prompt}\n\n${tools.protocolReminder()}`;
+          reinforcedThisTurn = true;
+        }
+      }
 
       for (let round = 0; ; round += 1) {
+        // Periodic protocol reinforcement inside long multi-round tool loops
+        if (round > 0 && tools && longSession.shouldReinforceProtocol({
+          toolsEnabled: true,
+          webTurnCount: session.webTurnCount || 0,
+          lastProtocolReinforcedTurn: session.lastProtocolReinforcedTurn || 0,
+          charsSinceLastReinforce: session.charsSinceLastReinforce || 0,
+          siteMaxChars: site.maxChars || presets.DEFAULT_MAX_CHARS,
+          needsProtocolReminder: Boolean(session.needsProtocolReminder),
+        })) {
+          prompt = `${prompt}\n\n${tools.protocolReminder()}`;
+          reinforcedThisTurn = true;
+        } else if (round > 0) {
+          reinforcedThisTurn = false;
+        }
+
         presets.assertLength(prompt, site.maxChars || presets.DEFAULT_MAX_CHARS);
 
         this.emit('event', {
@@ -290,20 +491,71 @@ class WebLlmAdapter extends EventEmitter {
         const effThinking = session.webThinkingEffort !== undefined ? session.webThinkingEffort : savedCtrl.thinkingEffort;
         const ctrlKey = `${site.id}::${effSubModel}::${effThinking}`;
         const shouldApplyControls = !session.config.internal && (round === 0 || session.appliedWebControlKey !== ctrlKey) && Boolean(effSubModel || effThinking);
-        const result = await presets.askSite(site, {
-          port,
-          storePath,
-          prompt,
-          conversationUrl: session.conversationUrl,
-          newChat: !session.conversationUrl,
-          timeoutMs: 540_000,
-          signal: controller.signal,
-          ...(shouldApplyControls ? { webSubModel: effSubModel, webThinkingEffort: effThinking } : {}),
-        });
+
+        let result;
+        try {
+          result = await presets.askSite(site, {
+            port,
+            storePath,
+            prompt,
+            conversationUrl: session.conversationUrl,
+            newChat: !session.conversationUrl,
+            timeoutMs: 540_000,
+            signal: controller.signal,
+            ...(shouldApplyControls ? { webSubModel: effSubModel, webThinkingEffort: effThinking } : {}),
+          });
+        } catch (askError) {
+          // Passive auto-handoff: site reported conversation length limit mid-session.
+          if (
+            isCurrent() &&
+            !session.config.internal &&
+            session.conversationUrl &&
+            autoHandoffsThisTurn < 1 &&
+            longSession.isConversationTooLongError(askError)
+          ) {
+            autoHandoffsThisTurn += 1;
+            const failedUrl = session.conversationUrl;
+            const localSummary = longSession.buildLocalDeterministicSummary(this.loadHistoryForSummary(session), {
+              workingDirectory: session.config.workingDirectory,
+              excludeLatestUserText: round === 0 ? text : '',
+            });
+            pendingRetiredUrl = failedUrl;
+            this.resetWebConversationTracking(session);
+            prompt = round === 0
+              ? buildFirstTurnPrompt(localSummary, 'auto_handoff', site.name || site.id)
+              : longSession.buildMidLoopRecoveryPrompt({
+                sysPrompt,
+                protocolPromptText: tools ? tools.protocolPrompt() : '',
+                handoffSummary: localSummary,
+                pendingToolResultsPrompt: prompt,
+              });
+            reinforcedThisTurn = Boolean(tools);
+            presets.assertLength(prompt, site.maxChars || presets.DEFAULT_MAX_CHARS);
+            this.emit('event', {
+              sessionId,
+              type: 'activity',
+              timestamp: new Date().toISOString(),
+              data: { detail: '原网页对话已达长度上限，已自动换新网页并继承进度重试...' },
+            });
+            const retryApplyControls = Boolean(effSubModel || effThinking);
+            result = await presets.askSite(site, {
+              port,
+              storePath,
+              prompt,
+              conversationUrl: undefined,
+              newChat: true,
+              timeoutMs: 540_000,
+              signal: controller.signal,
+              ...(retryApplyControls ? { webSubModel: effSubModel, webThinkingEffort: effThinking } : {}),
+            });
+          } else {
+            throw askError;
+          }
+        }
 
         if (!isCurrent()) return;
         session.lastActivityAt = Date.now();
-        if (shouldApplyControls) session.appliedWebControlKey = ctrlKey;
+        if (shouldApplyControls || autoHandoffsThisTurn > 0) session.appliedWebControlKey = ctrlKey;
         if (Array.isArray(result?.controlNotes) && result.controlNotes.length > 0) {
           this.emit('event', {
             sessionId,
@@ -314,14 +566,38 @@ class WebLlmAdapter extends EventEmitter {
         }
 
         session.systemPromptSent = true;
+        session.resumedConversation = false;
+        session.webTurnCount = (session.webTurnCount || 0) + 1;
+        session.webCharsSent = (session.webCharsSent || 0) + prompt.length;
+        if (reinforcedThisTurn) {
+          session.lastProtocolReinforcedTurn = session.webTurnCount;
+          session.charsSinceLastReinforce = 0;
+          session.needsProtocolReminder = false;
+        } else {
+          session.charsSinceLastReinforce = (session.charsSinceLastReinforce || 0) + prompt.length;
+        }
+
         if (result?.conversationUrl) {
-          session.conversationUrl = result.conversationUrl;
-          this.emit('provider-session-id', sessionId, result.conversationUrl);
+          const newUrl = result.conversationUrl;
+          session.conversationUrl = newUrl;
+          this.emit('provider-session-id', sessionId, newUrl);
+          if (pendingRetiredUrl && pendingRetiredUrl !== newUrl) {
+            this.retireOldConversationTab(runtime, pendingRetiredUrl);
+            pendingRetiredUrl = null;
+          }
         }
 
         const baseText = typeof result?.text === 'string' ? result.text : '';
         const parsed = tools ? tools.parse(baseText) : { calls: [], text: baseText };
         const shownText = tools ? parsed.text : baseText;
+        if (longSession.detectProtocolDrift({
+          toolsEnabled: Boolean(tools),
+          webTurnCount: session.webTurnCount,
+          replyText: shownText,
+          parsedCallCount: parsed.calls.length,
+        })) {
+          session.needsProtocolReminder = true;
+        }
         const rawNote = typeof result?.note === 'string' ? result.note.trim() : '';
         const noteParts = rawNote
           ? rawNote.split(/[；;]+/).map((part) => part.trim()).filter(Boolean)
@@ -423,7 +699,10 @@ class WebLlmAdapter extends EventEmitter {
       if (!this.sessions.has(sessionId) || session.turnGeneration !== gen) {
         return;
       }
-      const errMsg = error instanceof Error ? error.message : String(error);
+      const baseErrMsg = error instanceof Error ? error.message : String(error);
+      const errMsg = longSession.isQuotaExceededError(error) && !/自动继承/.test(baseErrMsg)
+        ? `${baseErrMsg}（可直接切换其他网页大模型站点，系统会自动继承当前进度）`
+        : baseErrMsg;
       const timestamp = new Date().toISOString();
       const systemMessage = {
         id: crypto.randomUUID(),
@@ -434,6 +713,7 @@ class WebLlmAdapter extends EventEmitter {
         isDelta: false,
       };
       session.messages.push(systemMessage);
+      longSession.trimMessageWindow(session.messages);
       // SessionManager listens to adapter `error` events and persists/forwards a
       // system conversation message via emitConversationMessageGuarded. Emitting
       // `conversation-message` here as well causes every Web LLM error to appear twice.
@@ -482,6 +762,7 @@ class WebLlmAdapter extends EventEmitter {
       ...config,
       initialPrompt: undefined,
       conversationUrl,
+      __resumedFromPersistence: Boolean(conversationUrl),
     });
   }
 
@@ -500,14 +781,19 @@ class WebLlmAdapter extends EventEmitter {
   async switchModelInPlace(sessionId, model) {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`Session ${sessionId} not found`);
+    const prevModel = String(session.config.model || '').trim();
     const nextModel = String(model || '').trim();
-    if (nextModel !== String(session.config.model || '').trim()) {
+    if (nextModel !== prevModel) {
+      const summary = longSession.buildLocalDeterministicSummary(this.loadHistoryForSummary(session), {
+        workingDirectory: session.config.workingDirectory,
+      });
       session.config.model = nextModel;
-      session.conversationUrl = undefined;
-      session.systemPromptSent = false;
+      this.resetWebConversationTracking(session);
       session.webSubModel = undefined;
       session.webThinkingEffort = undefined;
-      session.appliedWebControlKey = '';
+      session.pendingHandoffSummary = summary || null;
+      session.pendingHandoffReason = summary ? 'site_switch' : null;
+      session.pendingHandoffPreviousSite = prevModel;
     }
   }
 

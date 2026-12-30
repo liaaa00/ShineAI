@@ -146,7 +146,7 @@ class ClaudeSseRepairProxy {
   constructor(options = {}) {
     this.logger = options.logger || console;
     this.keepaliveMs = Number.isFinite(options.keepaliveMs) ? options.keepaliveMs : 10000;
-    this.upstreamIdleTimeoutMs = Number.isFinite(options.upstreamIdleTimeoutMs) ? options.upstreamIdleTimeoutMs : 180000;
+    this.upstreamIdleTimeoutMs = Number.isFinite(options.upstreamIdleTimeoutMs) ? options.upstreamIdleTimeoutMs : 300000;
     this.homeDir = options.homeDir !== undefined ? options.homeDir : os.homedir();
     this.processEnv = options.processEnv !== undefined ? options.processEnv : process.env;
     this.server = null;
@@ -487,6 +487,10 @@ class ClaudeSseRepairProxy {
               return;
             }
             if (Date.now() - lastUpstreamDataAt >= this.upstreamIdleTimeoutMs) {
+              if (repairer.hasCompletedMessage()) {
+                finishCleanly();
+                return;
+              }
               const timeoutErr = new Error(`Upstream SSE stream idle timeout after ${this.upstreamIdleTimeoutMs}ms`);
               this.logger?.warn?.(`[ClaudeSseProxy] ${timeoutErr.message}`);
               abortDownstream(timeoutErr);
@@ -538,36 +542,56 @@ class ClaudeSseRepairProxy {
           textBuffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
           drain();
         });
-        sourceStream.on('end', () => {
-          clearTimers();
-          if (failedDownstream) return;
-          // If the underlying HTTP response aborted mid-stream before EOF, never
-          // flush truncated buffered tool blocks as a clean end of stream.
-          if (upRes.aborted || upRes.complete === false) {
-            this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE stream ended prematurely (incomplete HTTP response)');
-            abortDownstream(new Error('Upstream SSE stream ended prematurely'));
-            return;
-          }
+        const finishCleanly = () => {
+          if (upstreamEndedCleanly || failedDownstream) return;
           upstreamEndedCleanly = true;
+          clearTimers();
           res.removeListener('close', onClientClose);
           textBuffer += decoder.decode().replace(/\r\n/g, '\n');
           drain();
           emitText(repairer.flushOpenBlocks());
           if (textBuffer.trim()) emitText(textBuffer);
           if (!res.writableEnded) res.end();
+        };
+
+        sourceStream.on('end', () => {
+          clearTimers();
+          if (failedDownstream) return;
+          // Some third-party Anthropic-compatible relays (especially Gemini gateways) close TCP
+          // immediately after emitting `message_stop` without sending the final chunked EOF frame.
+          // If `message_stop` was already delivered with no open tool blocks, finish cleanly instead
+          // of destroying downstream and triggering redundant retries.
+          if ((upRes.aborted || upRes.complete === false) && !repairer.hasCompletedMessage()) {
+            this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE stream ended prematurely (incomplete HTTP response)');
+            abortDownstream(new Error('Upstream SSE stream ended prematurely'));
+            return;
+          }
+          finishCleanly();
         });
         sourceStream.on('error', (err) => {
+          if (repairer.hasCompletedMessage()) {
+            finishCleanly();
+            return;
+          }
           this.logger?.warn?.(`[ClaudeSseProxy] Upstream SSE stream error: ${err?.message || err}`);
           abortDownstream(err);
         });
         upRes.on('aborted', () => {
-          if (!upstreamEndedCleanly) {
-            this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE response aborted before EOF');
-            abortDownstream(new Error('Upstream SSE response aborted'));
+          if (upstreamEndedCleanly) return;
+          if (repairer.hasCompletedMessage()) {
+            finishCleanly();
+            return;
           }
+          this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE response aborted before EOF');
+          abortDownstream(new Error('Upstream SSE response aborted'));
         });
         upRes.on('close', () => {
-          if (!upstreamEndedCleanly && !upRes.complete) {
+          if (upstreamEndedCleanly) return;
+          if (repairer.hasCompletedMessage()) {
+            finishCleanly();
+            return;
+          }
+          if (!upRes.complete) {
             this.logger?.warn?.('[ClaudeSseProxy] Upstream SSE response closed prematurely');
             abortDownstream(new Error('Upstream SSE response closed prematurely'));
           }

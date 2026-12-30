@@ -64,7 +64,7 @@ const NETWORK_TRANSIENT_PATTERNS = [
   { re: /\b(?:stream\s+disconnected\s+before\s+completion|stream\s+closed\s+before\s+response\.completed|connection\s+closed\s+before\s+(?:message|response)\s+completed)\b/i, code: 'network', zh: '上游流式连接中断', en: 'Upstream stream disconnected before completion' },
   { re: /\b(?:ECONNRESET|ECONNABORTED|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT)\b/i, code: 'network', zh: '上游网络连接中断', en: 'Upstream network interrupted' },
   { re: /\b(?:socket\s+hang\s+up|connection\s+reset|premature\s+close|stream\s+closed\s+prematurely|unexpected\s+eof|other\s+side\s+closed|terminated)\b/i, code: 'network', zh: '上游流式连接中断', en: 'Upstream stream interrupted' },
-  { re: /\b(?:ETIMEDOUT|network\s+error|fetch\s+failed)\b/i, code: 'network', zh: '上游网络请求超时', en: 'Upstream network timed out' },
+  { re: /\b(?:ETIMEDOUT|request\s+timed\s+out|timed\s+out|network\s+error|fetch\s+failed)\b/i, code: 'network', zh: '上游网络请求超时', en: 'Upstream network timed out' },
 ];
 
 function extractErrorText(input) {
@@ -222,9 +222,12 @@ function createRecoveryController(options = {}) {
         label: null,
         zhReason: null,
         enReason: null,
+        mode: null,
+        inFlightOnly: false,
         retryAt: null,
         exhausted: false,
         version: 0,
+        dispatchToken: 0,
         timer: null,
         responseTimer: null,
         suppressedError: null,
@@ -250,6 +253,7 @@ function createRecoveryController(options = {}) {
         label: null,
         zhReason: null,
         enReason: null,
+        mode: 'resume',
         retryAt: null,
         exhausted: false,
         version: 0,
@@ -264,6 +268,7 @@ function createRecoveryController(options = {}) {
       label: entry.label,
       zhReason: entry.zhReason,
       enReason: entry.enReason,
+      mode: entry.mode || 'resume',
       retryAt: entry.retryAt,
       exhausted: Boolean(entry.exhausted),
       version: entry.version,
@@ -314,9 +319,12 @@ function createRecoveryController(options = {}) {
     entry.label = null;
     entry.zhReason = null;
     entry.enReason = null;
+    entry.mode = null;
+    entry.inFlightOnly = false;
     entry.suppressedError = null;
     if (!preserveExhausted) entry.exhausted = false;
     if (changed) {
+      entry.dispatchToken += 1;
       entry.version += 1;
       entry.lastUpdatedAt = new Date().toISOString();
       broadcast(sessionId);
@@ -339,9 +347,106 @@ function createRecoveryController(options = {}) {
     }
   }
 
+  function reportInFlightRetry(sessionId, { attempt = 1, maxAttempts = 3, delayMs = 0, error = null, info = null } = {}) {
+    if (!sessionId || cancelledSessions.has(sessionId)) return false;
+    const resolved = info || classifyTransientStreamError(error) || {
+      code: 'network',
+      httpStatus: null,
+      label: '网络中断',
+      zhReason: '上游连接瞬时中断',
+      enReason: 'Upstream connection interrupted',
+    };
+    const entry = ensure(sessionId);
+    // Do not clobber a Claude/Codex scheduled continuation timer if one is active.
+    if (entry.timer || entry.pendingDispatch) return false;
+    entry.active = true;
+    entry.inFlightOnly = true;
+    entry.mode = 'retry';
+    entry.attempt = Math.max(1, Number(attempt) || 1);
+    entry.maxAttempts = Math.max(entry.attempt, Number(maxAttempts) || config().maxAttempts || 3);
+    entry.code = resolved.code || 'network';
+    entry.label = resolved.label || null;
+    entry.zhReason = resolved.zhReason || '上游连接瞬时中断';
+    entry.enReason = resolved.enReason || 'Upstream connection interrupted';
+    entry.retryAt = delayMs > 0 ? Date.now() + Number(delayMs) : null;
+    entry.exhausted = false;
+    entry.version += 1;
+    entry.lastUpdatedAt = new Date().toISOString();
+    broadcast(sessionId);
+    return true;
+  }
+
+  function clearInFlightRetry(sessionId) {
+    if (!sessionId) return;
+    const entry = sessions.get(sessionId);
+    if (!entry || !entry.inFlightOnly) return;
+    resetSession(sessionId, { preserveExhausted: false });
+  }
+
+  function isRecoveryScheduled(sessionId) {
+    const entry = sessions.get(sessionId);
+    return Boolean(entry && (entry.timer || entry.pendingDispatch));
+  }
+
   function isRecovering(sessionId) {
     const entry = sessions.get(sessionId);
     return Boolean(entry && (entry.active || entry.timer || entry.pendingDispatch));
+  }
+
+  function entryFallbackInfo(entry) {
+    if (!entry || (!entry.code && !entry.zhReason && !entry.enReason)) return null;
+    const code = entry.code || 'network';
+    const httpStatus = /^\d{3}$/.test(String(code)) ? Number(code) : null;
+    return {
+      transient: true,
+      code,
+      httpStatus,
+      label: entry.label || (httpStatus ? `HTTP ${httpStatus}` : '网络中断'),
+      zhReason: entry.zhReason || '上游连接瞬时中断',
+      enReason: entry.enReason || 'Upstream connection interrupted',
+    };
+  }
+
+  function cleanupDeadClaudePipeline(ctx, sessionId) {
+    const stream = ctx?.inputStreams?.get?.(sessionId);
+    if (stream) {
+      try { stream.close?.(); } catch {}
+      try { ctx.inputStreams.delete?.(sessionId); } catch {}
+    }
+    const query = ctx?.sdkQueries?.get?.(sessionId);
+    if (query) {
+      try { query.close?.(); } catch {}
+      try { ctx.sdkQueries.delete?.(sessionId); } catch {}
+    }
+  }
+
+  function observeClaudeStreamEvent(sessionId, event, accumulatedText = '') {
+    if (!sessionId || !event || typeof event !== 'object') return;
+    if (cancelledSessions.has(sessionId)) return;
+    const entry = sessions.get(sessionId);
+    if (!entry || !entry.active || entry.timer || entry.pendingDispatch) return;
+
+    if (event.type === 'content_block_start') {
+      const block = event.content_block || event.contentBlock;
+      if (block?.type === 'tool_use') {
+        markProgress(sessionId);
+      }
+      return;
+    }
+
+    if (event.type === 'content_block_delta') {
+      const delta = event.delta;
+      if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string' && delta.thinking.trim().length > 0) {
+        markProgress(sessionId);
+        return;
+      }
+      if (delta?.type === 'text_delta' && typeof delta.text === 'string' && delta.text.length > 0) {
+        const trimmed = String(accumulatedText || delta.text).trim();
+        if (trimmed.length >= 24 && !/^(?:API\s+Error|Error)\s*:/i.test(trimmed)) {
+          markProgress(sessionId);
+        }
+      }
+    }
   }
 
   function consumeSuppressed(sessionId) {
@@ -462,6 +567,7 @@ function createRecoveryController(options = {}) {
     entry.enReason = info.enReason;
     entry.retryAt = Date.now() + delayMs;
     entry.pendingDispatch = true;
+    entry.dispatchToken += 1;
     entry.version += 1;
     entry.lastUpdatedAt = new Date().toISOString();
     if (sessionObj) sessionObj.status = 'running';
@@ -469,9 +575,9 @@ function createRecoveryController(options = {}) {
     broadcast(sessionId);
 
     const attemptNumber = entry.attempt;
-    const generation = entry.version;
+    const token = entry.dispatchToken;
     entry.timer = scheduleTimer(async () => {
-      if (entry.version !== generation) return;
+      if (entry.dispatchToken !== token) return;
       entry.timer = null;
       entry.retryAt = null;
       if (!entry.pendingDispatch) return;
@@ -485,60 +591,23 @@ function createRecoveryController(options = {}) {
         return;
       }
 
-      const prompt = buildRecoveryPrompt(info);
-      let dispatched = false;
-      const stream = ctx?.inputStreams?.get?.(sessionId);
-      if (stream && typeof stream.enqueue === 'function') {
-        try {
-          dispatched = Boolean(stream.enqueue({
-            type: 'user',
-            message: { role: 'user', content: [{ type: 'text', text: prompt }] },
-          }));
-        } catch {
-          dispatched = false;
-        }
-      }
-
-      if (!dispatched && typeof ctx?.sendInternalAutoContinue === 'function') {
-        try {
-          if (liveSession.status === 'error') liveSession.status = 'waiting_input';
-          await ctx.sendInternalAutoContinue(sessionId, prompt);
-          dispatched = true;
-        } catch (err) {
-          console.warn(`[TransientRecovery] Claude fallback auto-continue failed for ${sessionId} (attempt ${attemptNumber}/${maxAttempts}):`, err?.message || err);
-          dispatched = false;
-        }
-      }
-
-      if (cancelledSessions.has(sessionId) || entry.version !== generation) return;
-      entry.pendingDispatch = false;
-
-      if (!dispatched) {
-        entry.active = false;
-        entry.exhausted = true;
-        entry.version += 1;
-        entry.lastUpdatedAt = new Date().toISOString();
-        broadcast(sessionId);
-        emitExhaustedSystemMessage(ctx, sessionId, liveSession, info, attemptNumber, helpers);
-        liveSession.status = 'waiting_input';
-        ctx.emit?.('status-change', sessionId, 'waiting_input');
-        if (typeof helpers.emitTurnComplete === 'function') helpers.emitTurnComplete();
-        return;
-      }
-
-      const claudeTimeoutMs = options.claudeResponseTimeoutMs ?? 300000;
-      if (claudeTimeoutMs > 0 && entry.active) {
+      const claudeTimeoutMs = options.claudeResponseTimeoutMs ?? 180000;
+      const armWatchdog = () => {
+        if (!(claudeTimeoutMs > 0) || !entry.active || entry.dispatchToken !== token) return;
         if (entry.responseTimer) {
           try { cancelWatchdog(entry.responseTimer); } catch {}
+          try { cancelTimer(entry.responseTimer); } catch {}
           entry.responseTimer = null;
         }
         entry.responseTimer = scheduleWatchdog(() => {
-          if (entry.version !== generation || !entry.active || cancelledSessions.has(sessionId)) return;
+          if (entry.dispatchToken !== token || !entry.active || cancelledSessions.has(sessionId)) return;
           entry.responseTimer = null;
           clearScheduledTimer(entry);
           const canCleanAbort = typeof ctx?.abortHungRecovery === 'function';
           if (canCleanAbort) {
             try { ctx.abortHungRecovery(sessionId); } catch {}
+          } else {
+            cleanupDeadClaudePipeline(ctx, sessionId);
           }
           if (canCleanAbort && attemptNumber < maxAttempts) {
             entry.attempt = attemptNumber;
@@ -548,6 +617,7 @@ function createRecoveryController(options = {}) {
           entry.active = false;
           entry.exhausted = true;
           entry.attempt = attemptNumber;
+          entry.dispatchToken += 1;
           entry.version += 1;
           entry.lastUpdatedAt = new Date().toISOString();
           broadcast(sessionId);
@@ -560,6 +630,58 @@ function createRecoveryController(options = {}) {
           if (typeof helpers.emitTurnComplete === 'function') helpers.emitTurnComplete();
         }, claudeTimeoutMs);
         entry.responseTimer?.unref?.();
+      };
+
+      const prompt = buildRecoveryPrompt(info);
+      let dispatched = false;
+      const hasLiveQuery = !ctx?.sdkQueries || Boolean(ctx.sdkQueries.get?.(sessionId));
+      const stream = hasLiveQuery ? ctx?.inputStreams?.get?.(sessionId) : null;
+      if (stream && typeof stream.enqueue === 'function') {
+        try {
+          dispatched = Boolean(stream.enqueue({
+            type: 'user',
+            message: { role: 'user', content: [{ type: 'text', text: prompt }] },
+          }));
+        } catch {
+          dispatched = false;
+        }
+      }
+
+      if (dispatched) {
+        entry.pendingDispatch = false;
+        armWatchdog();
+        return;
+      }
+
+      if (typeof ctx?.sendInternalAutoContinue === 'function') {
+        // Arm the watchdog BEFORE awaiting rebuild/send so even a hung
+        // sendInternalAutoContinue call cannot freeze the UI indefinitely.
+        armWatchdog();
+        try {
+          if (liveSession.status === 'error') liveSession.status = 'waiting_input';
+          await ctx.sendInternalAutoContinue(sessionId, prompt);
+          dispatched = true;
+        } catch (err) {
+          console.warn(`[TransientRecovery] Claude fallback auto-continue failed for ${sessionId} (attempt ${attemptNumber}/${maxAttempts}):`, err?.message || err);
+          dispatched = false;
+        }
+      }
+
+      if (cancelledSessions.has(sessionId) || entry.dispatchToken !== token) return;
+      entry.pendingDispatch = false;
+
+      if (!dispatched) {
+        clearScheduledTimer(entry);
+        entry.active = false;
+        entry.exhausted = true;
+        entry.dispatchToken += 1;
+        entry.version += 1;
+        entry.lastUpdatedAt = new Date().toISOString();
+        broadcast(sessionId);
+        emitExhaustedSystemMessage(ctx, sessionId, liveSession, info, attemptNumber, helpers);
+        liveSession.status = 'waiting_input';
+        ctx.emit?.('status-change', sessionId, 'waiting_input');
+        if (typeof helpers.emitTurnComplete === 'function') helpers.emitTurnComplete();
       }
     }, delayMs);
     entry.timer?.unref?.();
@@ -592,13 +714,22 @@ function createRecoveryController(options = {}) {
       cancelSession(sessionId);
       return null;
     }
-    if (isRecovering(sessionId)) {
-      // A backoff retry is already scheduled; do not mark session as error while waiting to rebuild pipeline.
+    const entry = sessions.get(sessionId);
+    const suppressed = consumeSuppressed(sessionId);
+    const info = suppressed
+      || classifyTransientStreamError(error)
+      || classifyTransientStreamError(stderrText)
+      || (entry?.active ? entryFallbackInfo(entry) : null);
+
+    // Tear down dead stream handles whenever recovery is scheduled or active so
+    // the next retry rebuilds a fresh CLI pipeline instead of enqueuing into a
+    // closed/dead inputStream.
+    if (isRecoveryScheduled(sessionId)) {
+      cleanupDeadClaudePipeline(ctx, sessionId);
       return 'already_scheduled';
     }
-    const suppressed = consumeSuppressed(sessionId);
-    const info = suppressed || classifyTransientStreamError(error) || classifyTransientStreamError(stderrText);
     if (!info) return null;
+    cleanupDeadClaudePipeline(ctx, sessionId);
     return scheduleClaudeRecovery(ctx, sessionId, sessionObj, info, helpers);
   }
 
@@ -608,10 +739,16 @@ function createRecoveryController(options = {}) {
       cancelSession(sessionId);
       return false;
     }
-    if (isRecovering(sessionId)) return true;
+    const entry = sessions.get(sessionId);
+    if (isRecoveryScheduled(sessionId)) {
+      cleanupDeadClaudePipeline(ctx, sessionId);
+      return true;
+    }
     const suppressed = consumeSuppressed(sessionId);
-    if (!suppressed) return false;
-    const outcome = scheduleClaudeRecovery(ctx, sessionId, sessionObj, suppressed, helpers);
+    const info = suppressed || (entry?.active ? entryFallbackInfo(entry) : null);
+    if (!info) return false;
+    cleanupDeadClaudePipeline(ctx, sessionId);
+    const outcome = scheduleClaudeRecovery(ctx, sessionId, sessionObj, info, helpers);
     return outcome === 'scheduled' || outcome === 'already_scheduled' || outcome === 'exhausted';
   }
 
@@ -915,7 +1052,11 @@ function createRecoveryController(options = {}) {
     resetSession,
     cancelSession,
     markProgress,
+    reportInFlightRetry,
+    clearInFlightRetry,
+    isRecoveryScheduled,
     isRecovering,
+    observeClaudeStreamEvent,
     consumeSuppressed,
     interceptClaudeAssistantError,
     scheduleClaudeRecovery,

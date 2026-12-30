@@ -64,16 +64,29 @@ const LEAKED_TEXT_TOOL_CALL_RE = new RegExp(
   'i'
 );
 
+const NORMAL_DOC_FENCE_RE = /```(?!tool_call\b|tool_code\b|function_call\b)[a-z0-9_-]*\s*\r?\n/i;
+
+function looksLikeLeakedToolCallStub(trimmed) {
+  if (!LEAKED_TEXT_TOOL_CALL_RE.test(trimmed)) return false;
+  // Never intercept structured documentation/explanations that merely show a normal code block example
+  // (e.g. ```json {"name":"Edit"} ``` or prose explaining <tool_call> format).
+  if (NORMAL_DOC_FENCE_RE.test(trimmed) && !/<tool_call\b|<function_calls\b|<invoke\s+name=/i.test(trimmed)) {
+    return false;
+  }
+  const nonEmptyLines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (nonEmptyLines.length > 6 && COMPLETION_OR_QUESTION_RE.test(trimmed) && !/^\s*(?:<tool_call\b|<function_calls\b|<invoke\s+name=|\{|```(?:tool_call|tool_code|function_call)\b)/i.test(trimmed)) {
+    return false;
+  }
+  return trimmed.length <= 2200 || /^\s*(?:<tool_call\b|<function_calls\b|<invoke\s+name=)/i.test(trimmed);
+}
+
 function isPrematureIntentOnlyStop(text, options = {}) {
   const { hadToolCalls = false } = options || {};
   const trimmed = String(text || '').trim();
   if (!trimmed) return false;
 
   // Crush-style plain-text leaked tool-call detection (gives Claude SDK parity without new bundle anchors).
-  if (
-    (trimmed.length <= 2200 || /<tool_call\b|<function_calls\b|<invoke\s+name=/i.test(trimmed)) &&
-    LEAKED_TEXT_TOOL_CALL_RE.test(trimmed)
-  ) {
+  if (looksLikeLeakedToolCallStub(trimmed)) {
     return true;
   }
 
