@@ -153,7 +153,7 @@ async function executeViewImage(pathGuard, input, options = {}) {
     throw new Error('view_image requires a non-empty file_path string.');
   }
   const absPath = pathGuard && typeof pathGuard.assertPathAllowed === 'function'
-    ? await pathGuard.assertPathAllowed(rawPath.trim())
+    ? await pathGuard.assertPathAllowed(rawPath.trim(), 'file_path', { access: 'read' })
     : path.resolve(rawPath.trim());
 
   let stat;

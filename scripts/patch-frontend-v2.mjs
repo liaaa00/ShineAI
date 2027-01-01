@@ -1965,6 +1965,112 @@ export function patchFrontendV2Renderer(source) {
       '/* shine-fe-v2-plan-auto-hide-done */',
       'Auto-hide completed bottom task-progress checklist when turn finishes with all steps done unless user manually expands it',
     ],
+    // 21a. Import inline reasoning effort formatting helpers
+    [
+      `/* shine-fe-v2-webllm-ctrl-import */import { createWebLlmControlsUI } from "./dev-web-llm-controls.mjs";`,
+      `/* shine-fe-v2-webllm-ctrl-import */import { createWebLlmControlsUI } from "./dev-web-llm-controls.mjs";
+/* shine-fe-v2-reasoning-ctrl-import */import { formatModelButtonLabelWithEffort, localizeEffortOption } from "./dev-reasoning-control.mjs";`,
+      '/* shine-fe-v2-reasoning-ctrl-import */',
+      'Import inline reasoning effort control helpers in renderer bundle',
+    ],
+    // 21b. Sync reasoningEffort state cleanly when switching to sessions with default/empty effort
+    [
+      `    getEffort(sid).then((result2) => {
+      if (result2?.success && result2.effort) {
+        setReasoningEffort(result2.effort);
+      }
+    }).catch(() => {`,
+      `    getEffort(sid).then((result2) => {
+      /* shine-fe-v2-reasoning-sync-clear */if (result2?.success) {
+        setReasoningEffort(result2.effort || "");
+      }
+    }).catch(() => {`,
+      '/* shine-fe-v2-reasoning-sync-clear */',
+      'Clear stale reasoningEffort state when switching to a session with default effort',
+    ],
+    // 21c. Display active reasoning effort directly on the composer Model chip (`✦ gemini-4-neon · 高`)
+    [
+      `  const modelButtonLabel = reactExports.useMemo(() => {
+    const name2 = (currentModel || currentProvider?.defaultModel || "").trim();
+    const base = name2 || instance.t("conversationSessionToolbar:model.selectPlaceholder");
+    return isWebLlmSession ? __webLlmCtrlUI.formatWebLlmButtonLabel(base, webLlmCtrl.control, instance.language.startsWith("zh")) : base;
+  }, [currentModel, currentProvider?.defaultModel, isWebLlmSession, webLlmCtrl.control, __webLlmCtrlUI]);`,
+      `  /* shine-fe-v2-model-effort-label */const modelButtonLabel = reactExports.useMemo(() => {
+    const name2 = (currentModel || currentProvider?.defaultModel || "").trim();
+    const base = name2 || instance.t("conversationSessionToolbar:model.selectPlaceholder");
+    const isZh2 = instance.language.startsWith("zh");
+    if (isWebLlmSession) return __webLlmCtrlUI.formatWebLlmButtonLabel(base, webLlmCtrl.control, isZh2);
+    return formatModelButtonLabelWithEffort({ baseLabel: base, effort: reasoningEffort, showEffort: supportsReasoningEffort2, zh: isZh2 });
+  }, [currentModel, currentProvider?.defaultModel, isWebLlmSession, webLlmCtrl.control, __webLlmCtrlUI, reasoningEffort, supportsReasoningEffort2]);`,
+      '/* shine-fe-v2-model-effort-label */',
+      'Show active reasoning effort inline on the composer model button label',
+    ],
+    // 21d. Promote reasoning effort inside the Model popover from a hidden collapsed <details> to an always-visible one-click segmented strip
+    [
+      `              showReasoningControl && jsxRuntimeExports.jsxs("details", { "data-shine-model-option-section": "reasoning", children: [
+                jsxRuntimeExports.jsx(ModelMenuSummary, { label: instance.t("conversationSessionToolbar:more.reasoningEffort"), value: reasoningEffortOptions.find(opt => opt.value === reasoningEffort)?.label ?? "—" }),
+                jsxRuntimeExports.jsxs("div", { className: "px-2 pb-2", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex flex-wrap gap-1", children: reasoningEffortOptions.map((opt) => {
+                  const active = reasoningEffort === opt.value;
+                  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => handleReasoningEffortChange(opt.value),
+                      className: \`px-1.5 py-0.5 rounded-md text-tiny font-medium transition-colors
+                            \${active ? "bg-accent-blue/15 text-accent-blue" : "text-text-muted hover:bg-bg-hover hover:text-text-secondary"}\`,
+                      children: opt.label
+                    },
+                    opt.value || "default"
+                  );
+                }) }),
+                effortHint && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "px-1 pt-1 text-tiny text-accent-blue", children: effortHint })
+                ] })
+              ] }),`,
+      `              /* shine-fe-v2-reasoning-inline-strip */showReasoningControl && (() => {
+                const isZh2 = instance.language.startsWith("zh");
+                const localizedOpts = reasoningEffortOptions.map((opt) => localizeEffortOption(opt, isZh2));
+                const activeMeta = localizedOpts.find((opt) => opt.value === (reasoningEffort || "")) || localizedOpts[0];
+                return jsxRuntimeExports.jsxs("div", {
+                  "data-shine-model-option-section": "reasoning",
+                  className: "shine-effort-section border-t border-border/60 px-2.5 py-2",
+                  children: [
+                    jsxRuntimeExports.jsxs("div", {
+                      className: "flex items-center justify-between gap-2 mb-1.5",
+                      children: [
+                        jsxRuntimeExports.jsx("span", { className: "text-[11px] font-medium text-text-muted", children: instance.t("conversationSessionToolbar:more.reasoningEffort") }),
+                        activeMeta && jsxRuntimeExports.jsx("span", { className: "text-[11px] text-text-secondary truncate", children: activeMeta.label })
+                      ]
+                    }),
+                    jsxRuntimeExports.jsx("div", {
+                      className: "shine-effort-strip",
+                      role: "radiogroup",
+                      "aria-label": instance.t("conversationSessionToolbar:more.reasoningEffort"),
+                      children: localizedOpts.map((opt) => {
+                        const active = (reasoningEffort || "") === opt.value;
+                        return jsxRuntimeExports.jsx(
+                          "button",
+                          {
+                            type: "button",
+                            role: "radio",
+                            "aria-checked": active,
+                            title: opt.title,
+                            "data-shine-effort-opt": opt.value || "default",
+                            onClick: () => handleReasoningEffortChange(opt.value),
+                            className: \`shine-effort-pill \${active ? "is-active" : ""}\`,
+                            children: opt.label
+                          },
+                          opt.value || "default"
+                        );
+                      })
+                    }),
+                    effortHint && jsxRuntimeExports.jsx("div", { className: "pt-1 text-[11px] text-text-muted", children: effortHint })
+                  ]
+                });
+              })(),`,
+      '/* shine-fe-v2-reasoning-inline-strip */',
+      'Always display one-click reasoning effort segmented strip inside the composer Model popover',
+    ],
   ];
 
   for (const [from, to, marker, label] of patches) {

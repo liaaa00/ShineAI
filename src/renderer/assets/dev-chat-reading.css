@@ -10,12 +10,12 @@
   /* Latin/数字优先走 Segoe UI Variable / Inter / 系统无衬线，中文再回退到 PingFang SC / Microsoft YaHei UI，避免 YaHei 抢占英文与数字导致发粗发宽 */
   --shine-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --shine-font-mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "SFMono-Regular", ui-monospace, Consolas, "Microsoft YaHei UI", monospace;
-  /* 默认基准 14px 时：正文 14px / 1.68，界面 13px，过程行 12.5px / 1.56，克制清晰 */
+  /* 默认基准 14px 时：正文 14px / 1.64（块级紧凑、扫描利落），界面 13px，过程行 12.5px / 1.54 */
   --wbr-body-size: calc(var(--font-size-base, 14px) * 14 / 14);
-  --wbr-body-lh: 1.68;
-  --wbr-para-gap: 10px;
+  --wbr-body-lh: 1.64;
+  --wbr-para-gap: 9px;
   --wbr-process-size: calc(var(--font-size-base, 14px) * 12.5 / 14);
-  --wbr-process-lh: 1.56;
+  --wbr-process-lh: 1.54;
 }
 
 /* 只缩放文字，保留 rem 布局几何。字号类直接按基准等比放大，避免嵌套叠乘。 */
@@ -64,6 +64,8 @@ div.relative[class*="px-[max(0px,calc((100%_-_1040px"] > * {
 .markdown-renderer__body.markdown-body {
   font-size: var(--wbr-body-size);
   line-height: var(--wbr-body-lh);
+  color: var(--color-text-primary);
+  font-synthesis-weight: auto;
 }
 
 /* 用 padding-bottom 表达段距，使流式纯文本与最终 Markdown 渲染切换时总高度一致、不跳动 */
@@ -81,33 +83,50 @@ div.relative[class*="px-[max(0px,calc((100%_-_1040px"] > * {
 }
 
 .markdown-renderer__body.markdown-body li {
-  margin: 0 0 5px;
+  margin: 0 0 5.5px;
   line-height: var(--wbr-body-lh);
+}
+
+.markdown-renderer__body.markdown-body li:last-child {
+  margin-bottom: 0;
 }
 
 .markdown-renderer__body.markdown-body ul,
 .markdown-renderer__body.markdown-body ol {
+  padding-left: 1.45em;
   padding-bottom: var(--wbr-para-gap);
+}
+
+.markdown-renderer__body.markdown-body li > ul,
+.markdown-renderer__body.markdown-body li > ol {
+  margin-top: 4px;
+  padding-bottom: 2px;
+}
+
+.markdown-renderer__body.markdown-body li::marker {
+  color: var(--color-text-secondary);
+  font-weight: 500;
 }
 
 .markdown-renderer__body.markdown-body h1,
 .markdown-renderer__body.markdown-body h2,
 .markdown-renderer__body.markdown-body h3,
 .markdown-renderer__body.markdown-body h4 {
-  margin-top: 1.15em;
+  margin-top: 1.32em;
   margin-bottom: 0.45em;
-  font-weight: 500;
-  line-height: 1.48;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--color-text-primary);
 }
 
 .markdown-renderer__body.markdown-body > :is(h1, h2, h3, h4):first-child {
   margin-top: 0;
 }
 
-.markdown-renderer__body.markdown-body h1 { font-size: 1.36em; font-weight: 600; padding-bottom: 4px; }
-.markdown-renderer__body.markdown-body h2 { font-size: 1.22em; padding-bottom: 2px; }
-.markdown-renderer__body.markdown-body h3 { font-size: 1.12em; padding-bottom: 2px; }
-.markdown-renderer__body.markdown-body h4 { font-size: 1.02em; padding-bottom: 0; }
+.markdown-renderer__body.markdown-body h1 { font-size: 1.38em; font-weight: 700; letter-spacing: -0.02em; padding-bottom: 2px; }
+.markdown-renderer__body.markdown-body h2 { font-size: 1.22em; font-weight: 700; letter-spacing: -0.015em; padding-bottom: 0; }
+.markdown-renderer__body.markdown-body h3 { font-size: 1.09em; font-weight: 700; letter-spacing: -0.01em; padding-bottom: 0; }
+.markdown-renderer__body.markdown-body h4 { font-size: 1.01em; font-weight: 650; padding-bottom: 0; }
 
 /* ---- 3. 过程信息：引用统一的过程字号与次要色阶 ---- */
 [data-message-id] > div[class*="text-text-muted/80"] {

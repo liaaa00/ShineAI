@@ -113,17 +113,17 @@ html:not([data-dev-material="on"]) [data-shine-desktop] :is([data-appearance-sur
   border-color: transparent !important;
 }
 
-/* Floating rounded main canvas card across primary & secondary workspaces (disabled in wallpaper mode so media shines through). */
+/* Flush full-bleed main canvas across primary & secondary workspaces (disabled in wallpaper mode so media shines through). */
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] [data-appearance-surface="canvas"],
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-tour="tutorial-panel"] > [data-shine-floating-canvas="true"],
 html:not([data-dev-material="on"]) [data-shine-desktop] [data-shine-settings-page="true"] > main[data-shine-floating-canvas="true"] {
-  margin: 2px 10px 6px 4px;
-  height: calc(100% - 8px) !important;
-  border-radius: var(--shine-radius-lg, 14px);
+  margin: 0 !important;
+  height: 100% !important;
+  border-radius: 0 !important;
   background-color: var(--shine-bg-canvas) !important;
-  box-shadow: var(--shine-shadow-canvas);
+  box-shadow: none !important;
   overflow: hidden;
-  transition: background-color 180ms ease, box-shadow 180ms ease;
+  transition: background-color 180ms ease;
 }
 
 /* Settings page main area keeps vertical scrolling inside the rounded floating canvas. */

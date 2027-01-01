@@ -146,7 +146,94 @@ function resolveAccessRoots({
 }
 
 /**
+ * Resolves ShineAI's own installed & bundled skills directories that read-only tools
+ * may inspect even in `workspace` mode so invoked skills can read their own
+ * `references/*`, `SKILL.md`, and `scripts/*` files without tripping workspace guards.
+ * Writes remain strictly bound to workspace / configured access roots.
+ */
+function resolveShineAiSkillReadRoots(options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (Array.isArray(options.skillReadRoots)) {
+    return dedupeAbsoluteRoots(options.skillReadRoots, platform);
+  }
+
+  const env = options.env || process.env;
+  const candidates = [];
+
+  for (const envKey of ['SHINEAI_DATA_DIR', 'CLAUDEOPS_DATA_DIR']) {
+    const raw = typeof env[envKey] === 'string' ? env[envKey].trim() : '';
+    if (raw && path.isAbsolute(raw)) {
+      candidates.push(path.join(raw, 'skills'));
+    }
+  }
+
+  let electronUserData = '';
+  try {
+    const electron = require('electron');
+    if (electron?.app && typeof electron.app.getPath === 'function') {
+      electronUserData = String(electron.app.getPath('userData') || '').trim();
+    }
+  } catch {
+    // Pure Node / unit-test environment without Electron app context.
+  }
+
+  if (electronUserData && path.isAbsolute(electronUserData)) {
+    candidates.push(path.join(electronUserData, 'skills'));
+    candidates.push(path.join(electronUserData, 'dev', 'skills'));
+    try {
+      const dataPathFile = path.join(electronUserData, 'data-path.json');
+      if (fs.existsSync(dataPathFile)) {
+        const parsed = JSON.parse(fs.readFileSync(dataPathFile, 'utf8'));
+        const customDir = typeof parsed?.dataDir === 'string' ? parsed.dataDir.trim() : '';
+        if (customDir && path.isAbsolute(customDir)) {
+          candidates.push(path.join(customDir, 'skills'));
+        }
+      }
+    } catch {}
+  }
+
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath.trim()) {
+    const bundled = path.join(process.resourcesPath.trim(), 'builtin-skills');
+    try {
+      if (fs.existsSync(bundled)) candidates.push(bundled);
+    } catch {}
+  }
+
+  return dedupeAbsoluteRoots(candidates, platform);
+}
+
+function isPathInsideSkillReadRoots(targetPath, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const pathOps = platform === 'win32' ? path.win32 : path.posix;
+  const raw = String(targetPath || '').trim();
+  if (!raw) return false;
+  const skillRoots = resolveShineAiSkillReadRoots(options);
+  if (skillRoots.length === 0) return false;
+
+  const abs = pathOps.resolve(raw);
+  const realAbs = options.skipRealpath ? abs : realpathNearestSync(abs);
+
+  if (checkSystemPathBlacklist(abs, { platform, pathOps }) || checkSystemPathBlacklist(realAbs, { platform, pathOps })) {
+    return false;
+  }
+  if (isSensitiveSystemOrCredentialPath(abs) || isSensitiveSystemOrCredentialPath(realAbs)) {
+    return false;
+  }
+
+  const expandedRoots = options.skipRealpath
+    ? skillRoots
+    : dedupeAbsoluteRoots([...skillRoots, ...skillRoots.map((r) => realpathNearestSync(r))], platform);
+
+  const inLogical = expandedRoots.some((r) => isPathInsideRoot(abs, r, platform));
+  const inReal = expandedRoots.some((r) => isPathInsideRoot(realAbs, r, platform));
+  return inLogical && inReal;
+}
+
+/**
  * Evaluates whether `targetPath` is allowed under `directoryAccessMode`.
+ * When `options.access === 'read'`, files inside ShineAI's installed/bundled skills
+ * directories are granted read-only access even in `workspace` mode (still blocking
+ * symlink escapes, system directories, and sensitive credential files like `.env`).
  * Returns `{ allowed: boolean, reason: string | null, mode, resolvedPath, blacklisted: boolean }`.
  */
 function checkPathAccess(targetPath, options = {}) {
@@ -186,6 +273,9 @@ function checkPathAccess(targetPath, options = {}) {
   if (inLogical && inReal) {
     return { allowed: true, reason: null, mode, resolvedPath: abs, blacklisted: false };
   }
+  if (options.access === 'read' && isPathInsideSkillReadRoots(abs, options)) {
+    return { allowed: true, reason: null, mode, resolvedPath: abs, blacklisted: false, skillReadOnly: true };
+  }
   return {
     allowed: false,
     reason: `Path escapes accessible roots (${mode}): ${abs}. Allowed roots: ${allowedRoots.join(', ')}`,
@@ -210,6 +300,7 @@ function resolveClaudeAdditionalDirectories({
   additionalDirectories = [],
   directoryAccessMode = 'workspace',
   homeDir = os.homedir(),
+  skillReadRoots,
   normalizeDir = (d) => d,
   platform = process.platform,
 } = {}) {
@@ -229,6 +320,13 @@ function resolveClaudeAdditionalDirectories({
     } else {
       candidates.push(homeDir);
     }
+  }
+  // Always include existing ShineAI installed/bundled skills directories so Claude Code CLI
+  // can read invoked skill `references/*` documents seamlessly even in `workspace` mode.
+  for (const skillRoot of resolveShineAiSkillReadRoots({ skillReadRoots, platform })) {
+    try {
+      if (fs.existsSync(skillRoot)) candidates.push(skillRoot);
+    } catch {}
   }
   const normalizedWorkDir = workingDirectory ? normCase(path.resolve(String(normalizeDir(workingDirectory) || workingDirectory)), platform) : '';
   const seen = new Set(normalizedWorkDir ? [normalizedWorkDir] : []);
@@ -266,7 +364,7 @@ function buildDirectoryAccessPromptLines({
       `- Directory access mode: extended (User Home access granted — in addition to the workspace, you MAY directly access files inside ${homeDir}${desktopDir ? `, including Desktop (${desktopDir}) and Documents` : ''}, using absolute paths).`
     );
   } else {
-    lines.push('- Directory access mode: workspace (restricted to the primary workspace and explicitly added roots).');
+    lines.push('- Directory access mode: workspace (restricted to the primary workspace and explicitly added roots; read-only access to installed ShineAI skill references is also allowed).');
   }
   if (extras.length > 0) {
     for (const r of extras) lines.push(`- Additional root: ${r}`);
@@ -288,7 +386,7 @@ function buildDirectoryAccessScopeRule({
   if (mode === 'extended') {
     return `- **Absolute paths & user-home access**: Always pass absolute paths. The user enabled User Home access (${homeDir}${desktopDir ? `, including Desktop ${desktopDir}` : ''}) in addition to the workspace—directly access files there when asked instead of refusing.`;
   }
-  return '- **Absolute paths & workspace scope**: Keep file paths absolute and within the workspace or configured additional roots.';
+  return '- **Absolute paths & workspace scope**: Keep file paths absolute and within the workspace or configured additional roots (read-only reading of installed ShineAI skill references is also permitted).';
 }
 
 function buildAdapterDirectoryAccessNote({
@@ -338,6 +436,8 @@ module.exports = {
   checkSystemPathBlacklist,
   isSensitiveSystemOrCredentialPath,
   resolveAccessRoots,
+  resolveShineAiSkillReadRoots,
+  isPathInsideSkillReadRoots,
   checkPathAccess,
   resolveClaudeAdditionalDirectories,
   buildDirectoryAccessPromptLines,

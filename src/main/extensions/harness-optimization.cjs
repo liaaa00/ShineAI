@@ -483,7 +483,7 @@ function shouldEnableCacheControl(baseUrl, model) {
 function resolveModelContextWindow(model) {
   const m = String(model || '').trim().toLowerCase();
   if (!m) return null;
-  if (/gemini[-_.\s/]?(?:3|2\.5|2\.0|1\.5)\b/.test(m)) return 1_000_000;
+  if (/gemini[-_.\s/]?(?:4|3|2\.5|2\.0|1\.5)(?:[-_.\s/]|$)/.test(m)) return 1_000_000;
   if (/(?:^|[/_\-.\s])gpt[-_.]?5\b/.test(m)) return 400_000;
   if (/grok/.test(m)) return 256_000;
   if (/minimax[-_.\s/]?(?:01|m4|m2|m1)\b/.test(m)) return 200_000;
@@ -504,9 +504,38 @@ function resolveModelMaxOutputTokens(model) {
   if (!m) return null;
   if (/deepseek[-_.\s/]?v4(?:[-_.\s/]|$)/i.test(m)) return 65_536;
   if (/deepseek[-_.\s/]?(?:reasoner|r1)\b/i.test(m)) return 65_536;
-  if (/gemini[-_.\s/]?(?:3|2\.5)\b/i.test(m)) return 65_536;
+  if (/gemini[-_.\s/]?(?:4|3|2\.5)(?:[-_.\s/]|$)/i.test(m)) return 65_536;
   if (/qwen[-_.]?3(?:\.5)?(?:[-_.]|$)/i.test(m)) return 65_536;
   return null;
+}
+
+const DEFAULT_FIRST_BYTE_TIMEOUT_MS = 120_000;
+const REASONING_FIRST_BYTE_TIMEOUT_MS = 240_000;
+const DEEP_REASONING_EFFORTS = new Set(['high', 'xhigh', 'max']);
+const DEEP_REASONING_MODEL_RE = /(?:gemini[-_.\s/]?4|reasoner|\br1\b|thinking|codex|(?:^|[/_\-.\s])o[134](?:[-_.]|$))/i;
+
+/**
+ * Computes the adaptive HTTP response-header (first-byte) timeout for OpenAI-compatible
+ * requests. Deep reasoning modes (`high`/`xhigh`/`max`) and buffered reasoning relays
+ * routinely think for 2-3 minutes before emitting headers on large single-shot generations;
+ * bumping their default from 120s to 240s avoids premature aborts & duplicate retries.
+ */
+function resolveFirstByteTimeoutMs({ model, reasoningEffort, configuredTimeout, explicitTimeout } = {}) {
+  const explicit = Number(explicitTimeout);
+  if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
+
+  const configured = Number(configuredTimeout);
+  if (Number.isFinite(configured) && configured > 0 && configured !== DEFAULT_FIRST_BYTE_TIMEOUT_MS) {
+    return Math.round(configured);
+  }
+
+  const eff = String(reasoningEffort || '').trim().toLowerCase();
+  const mdl = String(model || '').trim();
+  if (DEEP_REASONING_EFFORTS.has(eff)) return REASONING_FIRST_BYTE_TIMEOUT_MS;
+  if (eff !== 'low' && eff !== 'none' && eff !== 'off' && DEEP_REASONING_MODEL_RE.test(mdl)) {
+    return REASONING_FIRST_BYTE_TIMEOUT_MS;
+  }
+  return DEFAULT_FIRST_BYTE_TIMEOUT_MS;
 }
 
 /**
@@ -560,6 +589,9 @@ module.exports = {
   shouldEnableCacheControl,
   resolveModelContextWindow,
   resolveModelMaxOutputTokens,
+  DEFAULT_FIRST_BYTE_TIMEOUT_MS,
+  REASONING_FIRST_BYTE_TIMEOUT_MS,
+  resolveFirstByteTimeoutMs,
   extractMaxTokensCapFromError,
   isEllipsisPlaceholderText,
 };

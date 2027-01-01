@@ -177,6 +177,66 @@ export function patchDirectoryAccessMain(source) {
     'SessionManagerV2 honest hot-update status reporting'
   );
 
+  // 13. Read-only ShineAI installed skills directory allowlist across RZe / read_file / glob / grep / Kimi-ACP:
+  //     allows read-only tools to read invoked skill references/*.md even in `workspace` mode while keeping
+  //     write/edit/delete strictly confined to workspace roots.
+  next = replaceOnce(
+    next,
+    `async["assertPathAllowed"](a02,a03="file_path"){const g3H=a7z,`,
+    `/* shine-dir-access-skill-ro-sig */async["assertPathAllowed"](a02,a03="file_path",__accessOpts){const g3H=a7z,`,
+    '/* shine-dir-access-skill-ro-sig */',
+    'RZe.assertPathAllowed accept optional accessOpts'
+  );
+  next = replaceOnce(
+    next,
+    `/* shine-dir-access-rze */const __da=require("./extensions/directory-access.cjs"),__daRes=__da.checkPathAccess(a04,{workspaceRoot:this["configuredRoots"][0x0],additionalDirectories:this["configuredRoots"].slice(0x1),directoryAccessMode:this["directoryAccessMode"]});`,
+    `/* shine-dir-access-rze *//* shine-dir-access-skill-ro-rze */const __da=require("./extensions/directory-access.cjs"),__daRes=__da.checkPathAccess(a04,{workspaceRoot:this["configuredRoots"][0x0],additionalDirectories:this["configuredRoots"].slice(0x1),directoryAccessMode:this["directoryAccessMode"],access:__accessOpts?.access});`,
+    '/* shine-dir-access-skill-ro-rze */',
+    'RZe.assertPathAllowed forward read-only access mode for ShineAI skills allowlist'
+  );
+  next = replaceOnce(
+    next,
+    `/* shine-harness-v3-read-offload */const __rawReadPath=a02["file_path"]??a02["filePath"]??a02["path"],a03=require("./extensions/tool-output-offload.cjs").isInsideOffloadRoot(__rawReadPath)?a["resolve"](__rawReadPath):await this["pathGuard"]["assertPathAllowed"](__rawReadPath),`,
+    `/* shine-harness-v3-read-offload *//* shine-dir-access-skill-ro-read */const __rawReadPath=a02["file_path"]??a02["filePath"]??a02["path"],a03=require("./extensions/tool-output-offload.cjs").isInsideOffloadRoot(__rawReadPath)?a["resolve"](__rawReadPath):await this["pathGuard"]["assertPathAllowed"](__rawReadPath,"file_path",{access:"read"}),`,
+    '/* shine-dir-access-skill-ro-read */',
+    'a4e read_file pass read-only access flag to PathGuard'
+  );
+  next = replaceOnce(
+    next,
+    `/* shine-dir-access-glob */const gdp=a7z,__da=require("./extensions/directory-access.cjs"),__opts={workspaceRoot:a03[0x0],additionalDirectories:a03.slice(0x1),directoryAccessMode:this["fullAccess"]},`,
+    `/* shine-dir-access-glob *//* shine-dir-access-skill-ro-glob */const gdp=a7z,__da=require("./extensions/directory-access.cjs"),__opts={workspaceRoot:a03[0x0],additionalDirectories:a03.slice(0x1),directoryAccessMode:this["fullAccess"],access:"read"},`,
+    '/* shine-dir-access-skill-ro-glob */',
+    'L2e glob pass read-only access flag for ShineAI skills allowlist'
+  );
+  next = replaceOnce(
+    next,
+    `/* shine-dir-access-grep */const gdG=a7z,__da=require("./extensions/directory-access.cjs"),__r=__da.checkPathAccess(a02,{workspaceRoot:a03[0x0],additionalDirectories:a03.slice(0x1),directoryAccessMode:this["fullAccess"]});`,
+    `/* shine-dir-access-grep *//* shine-dir-access-skill-ro-grep */const gdG=a7z,__da=require("./extensions/directory-access.cjs"),__r=__da.checkPathAccess(a02,{workspaceRoot:a03[0x0],additionalDirectories:a03.slice(0x1),directoryAccessMode:this["fullAccess"],access:"read"});`,
+    '/* shine-dir-access-skill-ro-grep */',
+    'V2e grep pass read-only access flag for ShineAI skills allowlist'
+  );
+  next = replaceOnce(
+    next,
+    `async function GZe(a02,a03){const g3X=a7z,`,
+    `/* shine-dir-access-skill-ro-gze-sig */async function GZe(a02,a03,__accessOpts){const g3X=a7z,`,
+    '/* shine-dir-access-skill-ro-gze-sig */',
+    'GZe accept optional accessOpts'
+  );
+  next = replaceOnce(
+    next,
+    `/* shine-dir-access-gze */return new RZe({'workspaceRoot':a03["workingDirectory"],'allowedRoots':a03["additionalDirectories"]??[],'directoryAccessMode':a03["directoryAccessMode"]})["assertPathAllowed"](a04,'path');`,
+    `/* shine-dir-access-gze *//* shine-dir-access-skill-ro-gze */return new RZe({'workspaceRoot':a03["workingDirectory"],'allowedRoots':a03["additionalDirectories"]??[],'directoryAccessMode':a03["directoryAccessMode"]})["assertPathAllowed"](a04,'path',__accessOpts);`,
+    '/* shine-dir-access-skill-ro-gze */',
+    'GZe forward accessOpts to RZe'
+  );
+  next = replaceOnce(
+    next,
+    `async["handleFsReadTextFile"](a02,a03,a04){const g4p=a7z,a05=this["sessions"]["get"](a02);if(a05)try{const a06=await GZe(a04,a05["config"]),`,
+    `/* shine-dir-access-skill-ro-acp-read */async["handleFsReadTextFile"](a02,a03,a04){const g4p=a7z,a05=this["sessions"]["get"](a02);if(a05)try{const a06=await GZe(a04,a05["config"],{access:"read"}),`,
+    '/* shine-dir-access-skill-ro-acp-read */',
+    'Kimi/ACP handleFsReadTextFile pass read-only access flag to GZe'
+  );
+
   return { source: next, changed: next !== source };
 }
 

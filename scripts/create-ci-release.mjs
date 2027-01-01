@@ -11,10 +11,11 @@ fs.mkdirSync('artifacts', { recursive: true });
 const notes = `ShineAI ${date} 桌面体验版。内部兼容版本 ${version}，源码提交：${commit}。
 
 本次更新（${version}）：
-- 修复 Claude Code / OpenAI-API 断流与卡死隐患：修复 Claude Code 遇到上游 502 等瞬态错误自动续接时，因二次错误覆盖版本号导致看门狗失效、CLI 死流被误吞或写入僵尸队列而卡死在「正在自动续接 (1/3)」的问题；新增实时 stream_event 进展检测；同时为 OpenAI-API 补齐长等待 30s 心跳、实时重试状态横幅与运行中不误显「本轮已结束」修复。
-- 预览与内置浏览器合一 + 智能免打扰体验升级：合并右侧预览面板与内置浏览器，清理多余侧边浮标与窄条，已完成任务进度卡自动收起；修复 Windows 下隐藏/收起标签页离线截屏无显示面失败的问题；新增浏览器标签页智能免打扰策略（空白页、localhost、file://、shineai-html:// 本地预览自动放行，外部已登录网页仍受保护且不抢占标签，修复 browser_new_tab 误抓自身外壳窗口，并区分用户页与跨会话报错文案）；升级全局内置前端视觉对齐与实测核验规范（统一布局/坐标锚点对齐、防重叠溢出版式约束与真实诊断/截屏闭环）。
-- 性能、缓存统计与长会话稳定性升级：新增确定性条件连跑工具（run_guarded_sequence / RunGuardedSequence，支持 OpenAI-API 与网页大模型在字面量参数和确定性守卫下减少多余往返并保持完整权限护栏）；修正 Claude / Codex / OpenAI-API 实时缓存命中率与累计统计（运行中不再误闪 0%）；升级网页大模型长会话自动摘要换页续接；修复 Windows 40px 透明标题栏遮罩在弹窗暗化层下漏白块及模型选择器取消默认模型不同步的问题。
-- 延续 1.0.19 国内免翻墙自动更新镜像（Ed25519 签名清单 + SHA-256 校验 + Range 断点续传，异常自动回退 GitHub Releases）。
+- 解决「仅工作区」模式下已安装 Skill 无法读取自身参考文档的问题：在 OpenAI-API（read_file / glob / grep / view_image）、网页大模型（Read / LS / Grep）、Claude Code（--add-dir）与 Kimi/ACP 全适配器打通 ShineAI 已安装/内置 Skill 目录的只读白名单；写入/编辑/删除、符号链接逃逸及敏感凭证（.env / 私钥）仍保持严格拦截。
+- OpenAI-API 协议大幅提速与强推理体验升级：精简每轮下发的 MCP 工具 Schema 体积（保留核心直出工具与全部会话查询工具，减少 60%+ 工具定义 Token 占用，全量工具仍可经统一网关按需调用）；优先用本机 Node (>=18) 快速拉起内置 MCP 服务并后台预热/去重（失败自动回退 Electron）；为深度思考模型与 high/xhigh/max 档位自适应放宽首包等待超时至 240s，并补齐 gemini-4 系列 1M 上下文与 65,536 最大输出窗口识别。
+- 输入区推理强度直显与一键切换：模型选择器按钮直接展示当前推理档位（如「gemini-4-neon · 高」），弹出面板内嵌常驻分段强度条（默认/低/中/高/极高）支持一键切换，并修复切换会话后残留旧推理档位的问题。
+- 贴边全画布与高对比正文排版升级：拆除浮空大白框并压缩顶部导航条至 30px、无缝衔接纯白/深碳标题栏；强化 Windows 下的 700 粗体标题与正文层级对比，优化 Markdown 表格与无斜体引用块阅读质感。
+- 延续国内免翻墙自动更新镜像（Ed25519 签名清单 + SHA-256 校验 + Range 断点续传，异常自动回退 GitHub Releases）。
 
 安装文件：Windows x64 安装程序；Mac M 系列 DMG / ZIP；Mac Intel ZIP。Mac 解压或打开 DMG 后，将 ShineAI.app 移至“应用程序”。
 

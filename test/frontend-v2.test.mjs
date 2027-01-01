@@ -933,3 +933,24 @@ test('openHtmlFileInUnifiedPreview reuses matching or blank browser tabs and fal
   });
   assert.equal(ok3, false);
 });
+
+test('flush canvas, slim 30px top utility bar, and editorial 700 prose typography rules remain intact', () => {
+  const polishCss = fs.readFileSync(path.join(root, 'src/renderer/assets/dev-design-polish.css'), 'utf8');
+  const readingCss = fs.readFileSync(path.join(root, 'src/renderer/assets/dev-chat-reading.css'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(root, 'src/renderer/assets/dev-desktop-shell.css'), 'utf8');
+
+  // Flush full-bleed canvas (no floating box card margin or radius)
+  assert.match(shellCss, /\[data-shine-floating-canvas="true"\][^{]*\{[^}]*margin:\s*0\s*!important;[^}]*border-radius:\s*0\s*!important;/s);
+  assert.match(polishCss, /\.shine-ag2-canvas\s*\{[^}]*border-radius:\s*0\s*!important;[^}]*box-shadow:\s*none\s*!important;/s);
+
+  // Compressed 30px canvas utility strip with underline tabs & seamless TitleBar surface
+  assert.match(polishCss, /\[data-shine-titlebar\][^\{]*\.shine-ag2-titlebar[^\{]*\{[^}]*background-color:\s*var\(--shine-bg-canvas\)\s*!important;/s);
+  assert.match(polishCss, /\.shine-ag2-canvas-tabs\s*\{[^}]*height:\s*30px;/s);
+  assert.match(polishCss, /\.shine-ag2-canvas-tab\.is-active::after\s*\{/);
+
+  // Grounded editorial prose contrast & true 700 Windows bold hierarchy
+  assert.match(readingCss, /--wbr-body-lh:\s*1\.64;/);
+  assert.match(readingCss, /\.markdown-renderer__body\.markdown-body\s+h1[\s\S]*?font-weight:\s*700;/);
+  assert.match(polishCss, /\.markdown-renderer__body\s+strong,[\s\S]*?font-weight:\s*700\s*!important;/);
+  assert.match(polishCss, /\.markdown-renderer__body\s+table\s*\{/);
+});

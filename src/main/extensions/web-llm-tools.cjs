@@ -538,6 +538,8 @@ function createToolRuntime(options = {}) {
         additionalDirectories,
         directoryAccessMode,
         homeDir,
+        access: TOOLS[name].readOnly ? 'read' : 'write',
+        skillReadRoots: options.skillReadRoots,
       });
       if (accessCheck.blacklisted) {
         return { decision: 'deny', reason: accessCheck.reason };

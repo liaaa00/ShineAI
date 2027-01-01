@@ -13,6 +13,7 @@ const toolGatePolicy = require('../src/main/extensions/tool-gate-policy.cjs');
 const executionPolicy = require('../src/main/extensions/execution-policy.cjs');
 const webTools = require('../src/main/extensions/web-llm-tools.cjs');
 const { WebLlmAdapter } = require('../src/main/extensions/web-llm-adapter.cjs');
+const { executeViewImage } = require('../src/main/extensions/openai-view-image.cjs');
 
 test('directory-access enforces workspace / extended (homedir) / full while keeping system blacklist protected', () => {
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'shine-dir-access-'));
@@ -277,6 +278,157 @@ test('WebLlmAdapter & web-llm-tools enforce 3-tier directoryAccessMode and suppo
   }
 });
 
+test('installed ShineAI skills directories allow read-only access in workspace mode while keeping writes, credentials, and symlink escapes blocked', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'shine-skill-ro-'));
+  const workspace = path.join(tmpBase, 'workspace');
+  const dataDir = path.join(tmpBase, 'ShineAI', 'Desktop');
+  const skillsDir = path.join(dataDir, 'skills');
+  const skillRefDir = path.join(skillsDir, 'dir_novel-to-drama', 'references');
+  const outsideDir = path.join(tmpBase, 'outside-secret');
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.mkdirSync(skillRefDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+
+  const refFile = path.join(skillRefDir, 'adaptation.md');
+  const envFile = path.join(skillsDir, 'dir_novel-to-drama', '.env');
+  const keyFile = path.join(skillsDir, 'dir_novel-to-drama', 'id_rsa');
+  const outsideFile = path.join(outsideDir, 'private.txt');
+  fs.writeFileSync(refFile, '# Adaptation guide\n');
+  fs.writeFileSync(envFile, 'SECRET=1\n');
+  fs.writeFileSync(keyFile, 'PRIVATE KEY\n');
+  fs.writeFileSync(outsideFile, 'do not leak\n');
+
+  try {
+    // 1. Read access to installed skill reference is allowed in workspace mode
+    const readRes = directoryAccess.checkPathAccess(refFile, {
+      workspaceRoot: workspace,
+      directoryAccessMode: 'workspace',
+      access: 'read',
+      skillReadRoots: [skillsDir],
+    });
+    assert.equal(readRes.allowed, true);
+    assert.equal(readRes.skillReadOnly, true);
+
+    // 2. Write / default access to installed skill reference stays blocked in workspace mode
+    const writeRes = directoryAccess.checkPathAccess(refFile, {
+      workspaceRoot: workspace,
+      directoryAccessMode: 'workspace',
+      access: 'write',
+      skillReadRoots: [skillsDir],
+    });
+    assert.equal(writeRes.allowed, false);
+    const defaultRes = directoryAccess.checkPathAccess(refFile, {
+      workspaceRoot: workspace,
+      directoryAccessMode: 'workspace',
+      skillReadRoots: [skillsDir],
+    });
+    assert.equal(defaultRes.allowed, false);
+
+    // 3. Credentials / .env inside skills dir remain blocked even for read
+    assert.equal(
+      directoryAccess.checkPathAccess(envFile, {
+        workspaceRoot: workspace,
+        directoryAccessMode: 'workspace',
+        access: 'read',
+        skillReadRoots: [skillsDir],
+      }).allowed,
+      false
+    );
+    assert.equal(
+      directoryAccess.checkPathAccess(keyFile, {
+        workspaceRoot: workspace,
+        directoryAccessMode: 'workspace',
+        access: 'read',
+        skillReadRoots: [skillsDir],
+      }).allowed,
+      false
+    );
+
+    // 4. Env var SHINEAI_DATA_DIR resolves <dataDir>/skills automatically
+    const envRoots = directoryAccess.resolveShineAiSkillReadRoots({
+      env: { SHINEAI_DATA_DIR: dataDir },
+    });
+    assert.ok(envRoots.includes(skillsDir));
+    assert.equal(
+      directoryAccess.checkPathAccess(refFile, {
+        workspaceRoot: workspace,
+        directoryAccessMode: 'workspace',
+        access: 'read',
+        env: { SHINEAI_DATA_DIR: dataDir },
+      }).allowed,
+      true
+    );
+
+    // 5. Symlink escape inside skillsDir pointing to outsideDir is blocked
+    const linkDir = path.join(skillsDir, 'dir_novel-to-drama', 'escape-link');
+    let linked = false;
+    try {
+      fs.symlinkSync(outsideDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+      linked = true;
+    } catch {}
+    if (linked) {
+      const escapedTarget = path.join(linkDir, 'private.txt');
+      assert.equal(
+        directoryAccess.checkPathAccess(escapedTarget, {
+          workspaceRoot: workspace,
+          directoryAccessMode: 'workspace',
+          access: 'read',
+          skillReadRoots: [skillsDir],
+        }).allowed,
+        false,
+        'symlink escape out of skillsDir must be blocked'
+      );
+    }
+
+    // 6. ClaudeSdkAdapter additionalDirectories includes existing skillReadRoots in workspace mode
+    const claudeDirs = directoryAccess.resolveClaudeAdditionalDirectories({
+      workingDirectory: workspace,
+      directoryAccessMode: 'workspace',
+      skillReadRoots: [skillsDir],
+    });
+    assert.ok(claudeDirs.includes(skillsDir));
+
+    // 7. WebLlmAdapter tool runtime allows Read/LS/Grep on skill references in workspace mode, keeps Write/Edit ask
+    const rtWs = webTools.createToolRuntime({
+      workspaceRoot: workspace,
+      permissionMode: 'balanced',
+      directoryAccessMode: 'workspace',
+      skillReadRoots: [skillsDir],
+      approvals: null,
+    });
+    assert.equal(rtWs.decide({ name: 'Read', input: { file_path: refFile } }).decision, 'allow');
+    assert.equal(rtWs.decide({ name: 'LS', input: { path: skillRefDir } }).decision, 'allow');
+    assert.equal(rtWs.decide({ name: 'Grep', input: { pattern: 'Adaptation', path: skillRefDir } }).decision, 'allow');
+    assert.equal(rtWs.decide({ name: 'Write', input: { file_path: refFile, content: 'overwrite' } }).decision, 'ask');
+    assert.equal(rtWs.decide({ name: 'Edit', input: { file_path: refFile, old_string: 'a', new_string: 'b' } }).decision, 'ask');
+
+    // 8. openai-view-image forwards { access: 'read' } to pathGuard.assertPathAllowed
+    const imgPath = path.join(skillRefDir, 'sample.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    let observedOpts = null;
+    const imgResult = await executeViewImage(
+      {
+        assertPathAllowed(target, label, opts) {
+          observedOpts = opts;
+          const check = directoryAccess.checkPathAccess(target, {
+            workspaceRoot: workspace,
+            directoryAccessMode: 'workspace',
+            skillReadRoots: [skillsDir],
+            access: opts?.access,
+          });
+          if (!check.allowed) throw new Error(check.reason || 'blocked');
+          return check.resolvedPath;
+        },
+      },
+      { file_path: imgPath }
+    );
+    assert.deepEqual(observedOpts, { access: 'read' });
+    assert.match(imgResult, /^Image loaded: sample\.png/);
+  } finally {
+    try { fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+  }
+});
+
 test('src/main/index.js has all directory-access patches applied and idempotent', () => {
   const main = fs.readFileSync(new URL('../src/main/index.js', import.meta.url), 'utf8');
   const rerun = patchDirectoryAccessMain(main);
@@ -296,6 +448,14 @@ test('src/main/index.js has all directory-access patches applied and idempotent'
     '/* shine-dir-access-cli-sp */',
     '/* shine-dir-access-cli-sp-preset */',
     '/* shine-dir-access-hot-status */',
+    '/* shine-dir-access-skill-ro-sig */',
+    '/* shine-dir-access-skill-ro-rze */',
+    '/* shine-dir-access-skill-ro-read */',
+    '/* shine-dir-access-skill-ro-glob */',
+    '/* shine-dir-access-skill-ro-grep */',
+    '/* shine-dir-access-skill-ro-gze-sig */',
+    '/* shine-dir-access-skill-ro-gze */',
+    '/* shine-dir-access-skill-ro-acp-read */',
   ]) {
     assert.ok(main.includes(marker), `Missing marker ${marker}`);
   }
